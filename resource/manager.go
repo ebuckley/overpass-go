@@ -75,7 +75,9 @@ func (m *Manager) PushStackFrame() {
 }
 
 // PopStackFrame closes the current scope, discarding any named sets that
-// were never explicitly propagated out via CopyOutward/MoveOutward.
+// were never explicitly propagated out via UnionInward/CopyInward/
+// SubtractFromInward/MoveAllInward (the primitives that write into the
+// parent frame).
 func (m *Manager) PopStackFrame() {
 	if len(m.frames) == 1 {
 		panic("PopStackFrame: no frame to pop below the top-level frame")
@@ -94,11 +96,28 @@ func (m *Manager) parent() *frame {
 	return m.frames[len(m.frames)-2]
 }
 
-// GetSet reads a named set from the current frame. It returns nil if no set
-// of that name has been published in this scope, mirroring get_set's
-// const Set* (nullable) return.
+// GetSet reads a named set, searching the current frame and then every
+// enclosing frame outward to the root, mirroring
+// Runtime_Stack_Frame::get_set's recursive parent walk (§1.5) — a name
+// bound in an outer scope stays visible from inside a nested block unless
+// shadowed by a same-named set in an inner frame. It returns nil if no set
+// of that name has been published anywhere on the stack.
 func (m *Manager) GetSet(name string) *datatypes.Set {
-	return m.top().sets[name]
+	for i := len(m.frames) - 1; i >= 0; i-- {
+		if set, ok := m.frames[i].sets[name]; ok {
+			return set
+		}
+	}
+	return nil
+}
+
+// getLocal reads a named set from the current frame only, without walking
+// outward — the "found directly here" half of the two-step lookup several
+// C++ primitives use (check the current frame's own map first, only fall
+// back to an outward walk if absent there).
+func (m *Manager) getLocal(name string) (*datatypes.Set, bool) {
+	set, ok := m.top().sets[name]
+	return set, ok
 }
 
 // SwapSet publishes a result into the current frame: the named set is
@@ -113,84 +132,159 @@ func (m *Manager) SwapSet(name string, set *datatypes.Set) {
 	existing.Swap(set)
 }
 
-// CopyOutward copies the current frame's named set into the parent frame
-// under the same name, leaving the current frame's copy untouched.
-func (m *Manager) CopyOutward(name string) {
-	set := m.top().sets[name]
-	if set == nil {
+// Six scoping primitives, corrected 2026-07-11 to match the direction and
+// two-name signature of the real C++ Runtime_Stack_Frame methods (verified
+// against resource_manager.cc and every real call site in union.cc,
+// difference.cc, complete.cc) — an earlier pass had all six backwards
+// (current->parent instead of parent->current) and collapsed each to a
+// single shared name, which cannot express real call sites like
+// `copy_inward((*it)->get_result_name(), get_result_name())` where the
+// source name (a substatement's own `into`) and the destination name (the
+// enclosing statement's own `into`) legitimately differ.
+//
+// Simplification kept from the earlier pass: these six primitives resolve
+// their outward-facing operand against the *immediate* parent frame only,
+// not the full ancestor chain C++'s move_outward/copy_outward technically
+// reach through (via Runtime_Stack_Frame::get_set's full recursion). Every
+// control-flow statement in the engine pushes exactly one frame per block,
+// so a lookup starting at the immediate parent is what every real call site
+// needs; only a pathological multiply-nested-with-an-unshadowed-name case
+// would ever require reaching past it, and none of the statements this
+// rewrite ports do. GetSet itself (used for ordinary named-input lookups,
+// not these six primitives) does walk the full chain, matching C++ exactly.
+
+// CopyOutward reads outerName from the parent frame (or treats it as empty
+// if unset) and writes a copy into the current frame under innerName,
+// leaving the parent's copy untouched — Runtime_Stack_Frame::copy_outward.
+func (m *Manager) CopyOutward(outerName, innerName string) {
+	set, ok := m.parent().sets[outerName]
+	if !ok {
 		set = datatypes.NewSet()
 	}
 	dup := datatypes.NewSet()
 	dup.Swap(datatypes.Union(set, datatypes.NewSet()))
-	m.parent().sets[name] = dup
+	m.top().sets[innerName] = dup
 }
 
-// MoveOutward moves (rather than copies) the current frame's named set into
-// the parent frame, clearing it from the current frame.
-func (m *Manager) MoveOutward(name string) {
-	set := m.top().sets[name]
-	if set == nil {
+// MoveOutward moves (rather than copies) outerName from the parent frame
+// into the current frame under innerName, clearing it from the parent —
+// Runtime_Stack_Frame::move_outward. Used to seed a block's working
+// accumulator from whatever the enclosing scope already had bound to that
+// name, while simultaneously clearing the parent's binding so a subsequent
+// UnionInward/CopyInward back into the parent starts from empty.
+func (m *Manager) MoveOutward(outerName, innerName string) {
+	set, ok := m.parent().sets[outerName]
+	if !ok {
 		set = datatypes.NewSet()
 	}
-	m.parent().sets[name] = set
-	delete(m.top().sets, name)
+	m.top().sets[innerName] = set
+	delete(m.parent().sets, outerName)
 }
 
-// CopyInward copies the parent frame's named set into the current frame,
-// overwriting whatever the current frame had under that name.
-func (m *Manager) CopyInward(name string) {
-	set := m.parent().sets[name]
-	if set == nil {
+// CopyInward copies localName — read from the current frame directly if
+// present there, else from GetSet's outward walk — into the parent frame
+// under outerName, overwriting whatever the parent had bound there —
+// Runtime_Stack_Frame::copy_inward.
+func (m *Manager) CopyInward(localName, outerName string) {
+	set, ok := m.getLocal(localName)
+	if !ok {
+		if found := m.GetSet(localName); found != nil {
+			set = found
+			ok = true
+		}
+	}
+	if !ok || set == nil {
 		set = datatypes.NewSet()
 	}
 	dup := datatypes.Union(set, datatypes.NewSet())
-	m.top().sets[name] = dup
+	m.parent().sets[outerName] = dup
 }
 
-// UnionInward unions the parent frame's named set into the current frame's
-// named set (index,id-deduplicated), used by statements that fold an outer
-// set into an inner accumulator.
-func (m *Manager) UnionInward(name string) {
-	inner := m.top().sets[name]
-	if inner == nil {
-		inner = datatypes.NewSet()
+// UnionInward unions localName (current frame first, then GetSet's outward
+// walk) into the parent frame's outerName set in place, and reports whether
+// any element not already present in the parent's set was added —
+// Runtime_Stack_Frame::union_inward, whose bool return value `complete`'s
+// fixed-point loop uses to detect convergence.
+func (m *Manager) UnionInward(localName, outerName string) bool {
+	source := m.GetSet(localName)
+	if source == nil {
+		return false
 	}
-	outer := m.parent().sets[name]
-	if outer == nil {
-		outer = datatypes.NewSet()
+	target, ok := m.parent().sets[outerName]
+	if !ok || target == nil {
+		target = datatypes.NewSet()
 	}
-	m.top().sets[name] = datatypes.Union(inner, outer)
+	before := countElements(target)
+	merged := datatypes.Union(target, source)
+	m.parent().sets[outerName] = merged
+	return countElements(merged) > before
 }
 
-// SubtractFromInward removes every element present in the parent frame's
-// named set from the current frame's named set.
-func (m *Manager) SubtractFromInward(name string) {
-	inner := m.top().sets[name]
-	if inner == nil {
-		inner = datatypes.NewSet()
+// countElements sums the length of every container in a Set, used only to
+// detect whether UnionInward actually grew the parent's accumulator.
+func countElements(s *datatypes.Set) int {
+	n := 0
+	for _, v := range s.Nodes {
+		n += len(v)
 	}
-	outer := m.parent().sets[name]
-	if outer == nil {
-		outer = datatypes.NewSet()
+	for _, v := range s.Ways {
+		n += len(v)
 	}
-	m.top().sets[name] = datatypes.Subtract(inner, outer)
+	for _, v := range s.Relations {
+		n += len(v)
+	}
+	for _, v := range s.AtticNodes {
+		n += len(v)
+	}
+	for _, v := range s.AtticWays {
+		n += len(v)
+	}
+	for _, v := range s.AtticRelations {
+		n += len(v)
+	}
+	for _, v := range s.Areas {
+		n += len(v)
+	}
+	for _, v := range s.Deriveds {
+		n += len(v)
+	}
+	return n
 }
 
-// MoveAllInward moves every named set from the parent frame into the current
-// frame except those listed in except, used when entering a block that
-// should see the whole enclosing scope verbatim (e.g. `union`'s body).
+// SubtractFromInward removes every element of localName (current frame
+// first, then GetSet's outward walk) from the parent frame's outerName set,
+// in place — Runtime_Stack_Frame::substract_from_inward.
+func (m *Manager) SubtractFromInward(localName, outerName string) {
+	source := m.GetSet(localName)
+	if source == nil {
+		return
+	}
+	target, ok := m.parent().sets[outerName]
+	if !ok || target == nil {
+		target = datatypes.NewSet()
+	}
+	m.parent().sets[outerName] = datatypes.Subtract(target, source)
+}
+
+// MoveAllInward moves every named set bound directly in the current frame
+// (not the parent's) up into the parent frame, except those listed in
+// except — Runtime_Stack_Frame::move_all_inward[_except]. Used when leaving
+// a block whose substatements may have published to arbitrary named sets
+// that must become visible in the enclosing scope, while the block's own
+// declared result (already merged into the parent by UnionInward/
+// CopyInward/SubtractFromInward under its own name) is excluded to avoid
+// clobbering that already-correct value with the block's raw working copy.
 func (m *Manager) MoveAllInward(except ...string) {
 	skip := make(map[string]bool, len(except))
 	for _, n := range except {
 		skip[n] = true
 	}
-	p := m.parent()
-	for name, set := range p.sets {
+	for name, set := range m.top().sets {
 		if skip[name] {
 			continue
 		}
-		m.top().sets[name] = set
-		delete(p.sets, name)
+		m.parent().sets[name] = set
+		delete(m.top().sets, name)
 	}
 }
 

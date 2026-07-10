@@ -72,6 +72,25 @@ surface immediately once `query` (Phase 3) lands.
 All packages have unit tests, including a cross-package factory-registration smoke test
 (`statements/statements_test.go`); `go build ./...` / `go vet ./...` / `go test ./...` clean.
 
+**Correction (2026-07-11, while starting Phase 4):** the six two-frame scoping primitives
+(`CopyOutward`/`MoveOutward`/`UnionInward`/`CopyInward`/`SubtractFromInward`/`MoveAllInward`)
+had the direction backwards relative to the real `Runtime_Stack_Frame` methods they port —
+verified against `resource_manager.cc` and every real call site in `union.cc`/`difference.cc`/
+`complete.cc` while researching Phase 4. The original pass moved data current-frame→parent for
+all six and collapsed each to a single shared name; the real contract is parent→current for
+`CopyOutward`/`MoveOutward` and current→parent for the other four, and every real call site
+needs two independent names (e.g. `copy_inward(child_result_name, own_result_name)`) since a
+substatement's own `into` and the enclosing statement's `into` legitimately differ.
+`UnionInward` also gained its C++ `bool` return (did the union add anything new?), since
+`complete`'s fixed-point loop needs it to detect convergence. `GetSet` was also fixed to walk
+the full enclosing-frame chain (`Runtime_Stack_Frame::get_set` recurses to parent), not just
+the current frame — nothing before Phase 4 exercised multi-frame lookups, so this was latent
+until now. No Phase 2/3 statement used these primitives, so the fix was contained to
+`resource/manager.go` + its tests. Kept simplification: the six primitives resolve their
+outward-facing operand against the *immediate* parent only, not C++'s full ancestor-chain
+walk — sufficient for every statement this rewrite ports, since each pushes exactly one frame
+per block.
+
 ### Phase 3 — `query` itself — done (2026-07-11)
 
 `query` and `has-kv` (`statements/query`). Highest-complexity, highest-coverage statement in
