@@ -72,10 +72,53 @@ surface immediately once `query` (Phase 3) lands.
 All packages have unit tests, including a cross-package factory-registration smoke test
 (`statements/statements_test.go`); `go build ./...` / `go vet ./...` / `go test ./...` clean.
 
-### Phase 3 — `query` itself — next
+### Phase 3 — `query` itself — done (2026-07-11)
 
-Highest-complexity, highest-coverage statement (178 golden cases). Do once the constraint
-interface and its cheap/expensive filter split (§1.4) are proven by Phase 2.
+`query` and `has-kv` (`statements/query`). Highest-complexity, highest-coverage statement in
+the C++ suite (178 golden cases) — the constraint interface and its cheap/expensive filter
+split (§1.4) proven out by Phase 2 carried over cleanly.
+
+- `datatypes`: added an additive `Tags map[string]string` field to `NodeSkeleton`/
+  `WaySkeleton`/`RelationSkeleton` — nothing in Phase 1/2 populated or read tags, so this was
+  a prerequisite for `has-kv` to mean anything.
+- `statements/query`: `has-kv` ports `Has_Kv_Statement`'s attribute set (`k`/`regk`/`v`/`regv`/
+  `modv`/`case`) and validation faithfully, including its literal error strings. `query` ports
+  `Query_Statement`'s type-bitmask parsing (node/way/relation/nwr/nw/wr/nr/area) and the
+  `AddStatement` dispatch that special-cases `has-kv` children (building an AND'd tag-predicate
+  set) from everything else (routed through `QueryConstraint()`, same attachment point Phase 2
+  statements already implement). `Execute` runs a per-type (node/way/relation) pipeline:
+  constraint-collect hook (wired, currently inert — no Phase 2 constraint overrides it) → id
+  list intersected across every constraint that offers one, else full scan via
+  `store.Transaction` → `FilterCheap` → tag predicate → `FilterExpensive` → merge into the
+  result set.
+
+**Documented simplifications** (deliberate, see `statements/query`'s package doc comment):
+- No global-bbox injection (`<osm-script bbox="...">`) — no `GlobalSettings` field for it yet;
+  revisit alongside Phase 8's `osm-script`.
+- has-kv clauses are strict AND-of-all-children, not C++'s `key_union` OR-merge-per-key
+  optimization quirk (query.cc:474-483) — simpler and matches ordinary user expectation of
+  `[k1=v1][k2=v2]`; the merge behavior was judged an internal tile-scan optimization detail,
+  not a documented contract.
+- Bare key + `modv="not"` means "key must be absent", the sensible reading — not C++'s
+  apparent fallthrough where it's silently treated identically to plain key-presence
+  (query.cc's `add_statement`, final `else` branch never consults `straight`). Judged an
+  engine oversight rather than load-bearing behavior; not reproduced.
+- No "Filters too weak" runtime soft error — exists in C++ to protect a production server from
+  an unbounded full-table scan; moot on this rewrite's full-scan test-only `store.Transaction`.
+  Revisit once a real indexed backend exists and unbounded scans become a real cost.
+- No closed-way filtering (`QUERY_CLOSED_WAY`) and no `type="area"`/`type="derived"` result
+  production — both moot until the area subsystem (Phase 6) exists; `type="area"` is accepted
+  and validated but yields zero results, mirroring `id-query`'s existing Phase 2 precedent.
+- No multi-chunk streaming/progress reporting — irrelevant without a real indexed backend.
+
+All packages have unit tests, including has-kv static-error/matching cases, AND semantics
+across multiple has-kv children (including same-key clauses, pinning the `key_union`
+divergence above), and integration tests nesting each Phase 2 constraint
+(`id-query`/`bbox-query`/`polygon-query`/`around`) inside `query` alongside tag filters;
+`go build ./...` / `go vet ./...` / `go test ./...` clean. Implemented by an independent
+subagent and reviewed by a second subagent with no shared context before commit (found no
+correctness bugs; two test-coverage gaps it flagged — way/relation tag-filter coverage and a
+same-key AND regression test — were added afterward).
 
 ### Phase 4 — Control-flow statements
 

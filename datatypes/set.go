@@ -24,12 +24,13 @@ type identifiable interface {
 	elementID() ObjectID
 }
 
-// NodeSkeleton is a node's identity, version, and coordinate.
+// NodeSkeleton is a node's identity, version, coordinate, and tags.
 type NodeSkeleton struct {
 	ID      ObjectID
 	Version uint32
 	Lat     float64
 	Lon     float64
+	Tags    map[string]string
 }
 
 func (s NodeSkeleton) elementID() ObjectID { return s.ID }
@@ -41,20 +42,22 @@ type RelationMember struct {
 	Role string
 }
 
-// WaySkeleton is a way's identity, version, and ordered node references.
+// WaySkeleton is a way's identity, version, ordered node references, and tags.
 type WaySkeleton struct {
 	ID       ObjectID
 	Version  uint32
 	NodeRefs []ObjectID
+	Tags     map[string]string
 }
 
 func (s WaySkeleton) elementID() ObjectID { return s.ID }
 
-// RelationSkeleton is a relation's identity, version, and members.
+// RelationSkeleton is a relation's identity, version, members, and tags.
 type RelationSkeleton struct {
 	ID      ObjectID
 	Version uint32
 	Members []RelationMember
+	Tags    map[string]string
 }
 
 func (s RelationSkeleton) elementID() ObjectID { return s.ID }

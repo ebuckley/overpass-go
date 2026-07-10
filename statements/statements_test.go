@@ -11,18 +11,21 @@ import (
 	_ "overpass-go/statements/bboxquery"
 	_ "overpass-go/statements/idquery"
 	_ "overpass-go/statements/polygonquery"
+	_ "overpass-go/statements/query"
 
 	"overpass-go/diagnostics"
 	"overpass-go/statement"
 )
 
 func TestAllLeafStatementsRegisterWithoutCollision(t *testing.T) {
-	names := []string{"id-query", "bbox-query", "polygon-query", "around"}
+	names := []string{"id-query", "bbox-query", "polygon-query", "around", "query", "has-kv"}
 	attrsByName := map[string]map[string]string{
 		"id-query":      {"type": "node", "ref": "1"},
 		"bbox-query":    {"s": "0", "n": "1", "w": "0", "e": "1"},
 		"polygon-query": {"bounds": "0 0 0 1 1 1 1 0"},
 		"around":        {"radius": "10", "lat": "0", "lon": "0"},
+		"query":         {"type": "node"},
+		"has-kv":        {"k": "amenity"},
 	}
 	for _, name := range names {
 		gs := &statement.GlobalSettings{Errors: diagnostics.NewErrorOutput()}
