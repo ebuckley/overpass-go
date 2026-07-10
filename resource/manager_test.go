@@ -9,13 +9,13 @@ import (
 )
 
 func newTestManager() *Manager {
-	return NewManager(Limits{}, diagnostics.NewErrorOutput())
+	return NewManager(Limits{}, diagnostics.NewErrorOutput(), nil)
 }
 
 func TestSwapSetPublishesResult(t *testing.T) {
 	m := newTestManager()
 	s := datatypes.NewSet()
-	s.Nodes[1] = []datatypes.Skeleton{{ID: 42}}
+	s.Nodes[1] = []datatypes.NodeSkeleton{{ID: 42}}
 
 	m.SwapSet("_", s)
 
@@ -35,7 +35,7 @@ func TestGetSetUnknownNameReturnsNil(t *testing.T) {
 func TestPushPopStackFrameScopesSets(t *testing.T) {
 	m := newTestManager()
 	s := datatypes.NewSet()
-	s.Nodes[1] = []datatypes.Skeleton{{ID: 1}}
+	s.Nodes[1] = []datatypes.NodeSkeleton{{ID: 1}}
 	m.SwapSet("_", s)
 
 	m.PushStackFrame()
@@ -62,7 +62,7 @@ func TestPopStackFrameBelowTopLevelPanics(t *testing.T) {
 func TestCopyInwardThenMoveOutward(t *testing.T) {
 	m := newTestManager()
 	outer := datatypes.NewSet()
-	outer.Nodes[1] = []datatypes.Skeleton{{ID: 7}}
+	outer.Nodes[1] = []datatypes.NodeSkeleton{{ID: 7}}
 	m.SwapSet("from", outer)
 
 	m.PushStackFrame()
@@ -73,7 +73,7 @@ func TestCopyInwardThenMoveOutward(t *testing.T) {
 	}
 
 	result := datatypes.NewSet()
-	result.Ways[1] = []datatypes.Skeleton{{ID: 99}}
+	result.Ways[1] = []datatypes.WaySkeleton{{ID: 99}}
 	m.SwapSet("into", result)
 	m.MoveOutward("into")
 	m.PopStackFrame()
@@ -87,12 +87,12 @@ func TestCopyInwardThenMoveOutward(t *testing.T) {
 func TestUnionInwardDedupes(t *testing.T) {
 	m := newTestManager()
 	outer := datatypes.NewSet()
-	outer.Nodes[1] = []datatypes.Skeleton{{ID: 1}, {ID: 2}}
+	outer.Nodes[1] = []datatypes.NodeSkeleton{{ID: 1}, {ID: 2}}
 	m.SwapSet("_", outer)
 
 	m.PushStackFrame()
 	inner := datatypes.NewSet()
-	inner.Nodes[1] = []datatypes.Skeleton{{ID: 2}, {ID: 3}}
+	inner.Nodes[1] = []datatypes.NodeSkeleton{{ID: 2}, {ID: 3}}
 	m.SwapSet("_", inner)
 
 	m.UnionInward("_")
@@ -106,12 +106,12 @@ func TestUnionInwardDedupes(t *testing.T) {
 func TestSubtractFromInward(t *testing.T) {
 	m := newTestManager()
 	outer := datatypes.NewSet()
-	outer.Nodes[1] = []datatypes.Skeleton{{ID: 2}}
+	outer.Nodes[1] = []datatypes.NodeSkeleton{{ID: 2}}
 	m.SwapSet("_", outer)
 
 	m.PushStackFrame()
 	inner := datatypes.NewSet()
-	inner.Nodes[1] = []datatypes.Skeleton{{ID: 1}, {ID: 2}, {ID: 3}}
+	inner.Nodes[1] = []datatypes.NodeSkeleton{{ID: 1}, {ID: 2}, {ID: 3}}
 	m.SwapSet("_", inner)
 
 	m.SubtractFromInward("_")
@@ -125,10 +125,10 @@ func TestSubtractFromInward(t *testing.T) {
 func TestMoveAllInwardExceptList(t *testing.T) {
 	m := newTestManager()
 	a := datatypes.NewSet()
-	a.Nodes[1] = []datatypes.Skeleton{{ID: 1}}
+	a.Nodes[1] = []datatypes.NodeSkeleton{{ID: 1}}
 	m.SwapSet("a", a)
 	b := datatypes.NewSet()
-	b.Nodes[1] = []datatypes.Skeleton{{ID: 2}}
+	b.Nodes[1] = []datatypes.NodeSkeleton{{ID: 2}}
 	m.SwapSet("b", b)
 
 	m.PushStackFrame()
@@ -143,7 +143,7 @@ func TestMoveAllInwardExceptList(t *testing.T) {
 }
 
 func TestHealthCheckPanicsOnTimeout(t *testing.T) {
-	m := NewManager(Limits{Timeout: 1 * time.Nanosecond}, diagnostics.NewErrorOutput())
+	m := NewManager(Limits{Timeout: 1 * time.Nanosecond}, diagnostics.NewErrorOutput(), nil)
 	time.Sleep(2 * time.Millisecond)
 
 	defer func() {
@@ -159,7 +159,7 @@ func TestHealthCheckPanicsOnTimeout(t *testing.T) {
 }
 
 func TestHealthCheckPanicsOnElementLimit(t *testing.T) {
-	m := NewManager(Limits{ElementLimit: 10}, diagnostics.NewErrorOutput())
+	m := NewManager(Limits{ElementLimit: 10}, diagnostics.NewErrorOutput(), nil)
 
 	m.HealthCheck(0, 5) // under budget, must not panic
 

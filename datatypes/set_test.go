@@ -4,9 +4,9 @@ import "testing"
 
 func TestSetSwap(t *testing.T) {
 	a := NewSet()
-	a.Nodes[1] = []Skeleton{{ID: 10}}
+	a.Nodes[1] = []NodeSkeleton{{ID: 10}}
 	b := NewSet()
-	b.Nodes[2] = []Skeleton{{ID: 20}}
+	b.Nodes[2] = []NodeSkeleton{{ID: 20}}
 
 	a.Swap(b)
 
@@ -20,7 +20,7 @@ func TestSetSwap(t *testing.T) {
 
 func TestSetClear(t *testing.T) {
 	s := NewSet()
-	s.Nodes[1] = []Skeleton{{ID: 10}}
+	s.Nodes[1] = []NodeSkeleton{{ID: 10}}
 	s.Areas[1] = []Area{{ID: 5}}
 
 	s.Clear()
@@ -35,7 +35,7 @@ func TestSetEmpty(t *testing.T) {
 	if !s.Empty() {
 		t.Fatalf("expected fresh set to be empty")
 	}
-	s.Ways[1] = []Skeleton{{ID: 1}}
+	s.Ways[1] = []WaySkeleton{{ID: 1}}
 	if s.Empty() {
 		t.Fatalf("expected set with a way to be non-empty")
 	}
@@ -43,9 +43,9 @@ func TestSetEmpty(t *testing.T) {
 
 func TestUnionDedupesByID(t *testing.T) {
 	a := NewSet()
-	a.Nodes[1] = []Skeleton{{ID: 1}, {ID: 2}}
+	a.Nodes[1] = []NodeSkeleton{{ID: 1}, {ID: 2}}
 	b := NewSet()
-	b.Nodes[1] = []Skeleton{{ID: 2}, {ID: 3}}
+	b.Nodes[1] = []NodeSkeleton{{ID: 2}, {ID: 3}}
 
 	u := Union(a, b)
 
@@ -61,9 +61,9 @@ func TestUnionDedupesByID(t *testing.T) {
 
 func TestUnionAcrossDifferentIndexes(t *testing.T) {
 	a := NewSet()
-	a.Nodes[1] = []Skeleton{{ID: 1}}
+	a.Nodes[1] = []NodeSkeleton{{ID: 1}}
 	b := NewSet()
-	b.Nodes[2] = []Skeleton{{ID: 2}}
+	b.Nodes[2] = []NodeSkeleton{{ID: 2}}
 
 	u := Union(a, b)
 
@@ -74,9 +74,9 @@ func TestUnionAcrossDifferentIndexes(t *testing.T) {
 
 func TestSubtractRemovesMatchingIDs(t *testing.T) {
 	a := NewSet()
-	a.Nodes[1] = []Skeleton{{ID: 1}, {ID: 2}, {ID: 3}}
+	a.Nodes[1] = []NodeSkeleton{{ID: 1}, {ID: 2}, {ID: 3}}
 	b := NewSet()
-	b.Nodes[1] = []Skeleton{{ID: 2}}
+	b.Nodes[1] = []NodeSkeleton{{ID: 2}}
 
 	d := Subtract(a, b)
 
@@ -92,7 +92,7 @@ func TestSubtractRemovesMatchingIDs(t *testing.T) {
 
 func TestSubtractIndexWithNoCounterpartIsKept(t *testing.T) {
 	a := NewSet()
-	a.Nodes[1] = []Skeleton{{ID: 1}}
+	a.Nodes[1] = []NodeSkeleton{{ID: 1}}
 	b := NewSet()
 
 	d := Subtract(a, b)

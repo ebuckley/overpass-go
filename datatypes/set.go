@@ -2,21 +2,62 @@
 // mirroring src/overpass_api/core/datatypes.h from the C++ engine.
 package datatypes
 
-// Index is a coarse spatial/temporal bucket key. The C++ engine distinguishes
-// Uint31_Index (ways/relations) from Uint32_Index (nodes); that split is
-// deferred until the data-access layer needs it.
+// Index is a coarse spatial/temporal bucket key. The C++ engine computes
+// real tile indices (Uint32_Index for nodes from lat/lon, Uint31_Index
+// parent tiles for ways/relations) so Block_Backend can range-scan
+// efficiently. That tile-index subsystem doesn't exist yet in this rewrite
+// (no indexed storage backend yet — see store.MemTransaction), so statements
+// built so far deposit their results under UnindexedBucket rather than a
+// real tile key. Real bucketing is added when the indexed storage layer is.
 type Index uint64
+
+// UnindexedBucket is the placeholder Index used by statements until real
+// tile-index computation exists.
+const UnindexedBucket Index = 0
 
 // ObjectID is an OSM element id (node/way/relation).
 type ObjectID uint64
 
-// Skeleton is the minimal identity+version record for a node/way/relation.
-// Tags and geometry are attached by later phases as the corresponding
-// statements are implemented.
-type Skeleton struct {
+// identifiable lets Union/Subtract work generically across node/way/relation
+// skeleton types by (index,id) rather than tripling the same logic.
+type identifiable interface {
+	elementID() ObjectID
+}
+
+// NodeSkeleton is a node's identity, version, and coordinate.
+type NodeSkeleton struct {
 	ID      ObjectID
 	Version uint32
+	Lat     float64
+	Lon     float64
 }
+
+func (s NodeSkeleton) elementID() ObjectID { return s.ID }
+
+// RelationMember is one member reference inside a RelationSkeleton.
+type RelationMember struct {
+	Type string // "node" | "way" | "relation"
+	Ref  ObjectID
+	Role string
+}
+
+// WaySkeleton is a way's identity, version, and ordered node references.
+type WaySkeleton struct {
+	ID       ObjectID
+	Version  uint32
+	NodeRefs []ObjectID
+}
+
+func (s WaySkeleton) elementID() ObjectID { return s.ID }
+
+// RelationSkeleton is a relation's identity, version, and members.
+type RelationSkeleton struct {
+	ID      ObjectID
+	Version uint32
+	Members []RelationMember
+}
+
+func (s RelationSkeleton) elementID() ObjectID { return s.ID }
 
 // Area is an entry in the areas half of a Set.
 type Area struct {
@@ -30,17 +71,17 @@ type Derived struct {
 }
 
 // Set is the plain aggregate every statement reads and writes: six
-// Index->[]Skeleton maps (nodes/ways/relations x current/attic) plus areas
+// Index->[]<Skeleton> maps (nodes/ways/relations x current/attic) plus areas
 // and deriveds. It intentionally has no behavior beyond Swap/Clear/Empty —
 // statements swap whole Sets rather than copy them (Go maps make this O(1)
 // already, same as the C++ std::map swap).
 type Set struct {
-	Nodes          map[Index][]Skeleton
-	Ways           map[Index][]Skeleton
-	Relations      map[Index][]Skeleton
-	AtticNodes     map[Index][]Skeleton
-	AtticWays      map[Index][]Skeleton
-	AtticRelations map[Index][]Skeleton
+	Nodes          map[Index][]NodeSkeleton
+	Ways           map[Index][]WaySkeleton
+	Relations      map[Index][]RelationSkeleton
+	AtticNodes     map[Index][]NodeSkeleton
+	AtticWays      map[Index][]WaySkeleton
+	AtticRelations map[Index][]RelationSkeleton
 	Areas          map[Index][]Area
 	Deriveds       map[Index][]Derived
 }
@@ -48,12 +89,12 @@ type Set struct {
 // NewSet returns an empty, ready-to-use Set.
 func NewSet() *Set {
 	return &Set{
-		Nodes:          make(map[Index][]Skeleton),
-		Ways:           make(map[Index][]Skeleton),
-		Relations:      make(map[Index][]Skeleton),
-		AtticNodes:     make(map[Index][]Skeleton),
-		AtticWays:      make(map[Index][]Skeleton),
-		AtticRelations: make(map[Index][]Skeleton),
+		Nodes:          make(map[Index][]NodeSkeleton),
+		Ways:           make(map[Index][]WaySkeleton),
+		Relations:      make(map[Index][]RelationSkeleton),
+		AtticNodes:     make(map[Index][]NodeSkeleton),
+		AtticWays:      make(map[Index][]WaySkeleton),
+		AtticRelations: make(map[Index][]RelationSkeleton),
 		Areas:          make(map[Index][]Area),
 		Deriveds:       make(map[Index][]Derived),
 	}
@@ -62,6 +103,27 @@ func NewSet() *Set {
 // Swap exchanges the full contents of s and other in place.
 func (s *Set) Swap(other *Set) {
 	*s, *other = *other, *s
+}
+
+// FilterMap returns a new Index->[]T map containing only the elements of m
+// for which keep returns true, dropping any index whose kept slice would be
+// empty. This is the shared building block every id/bbox/polygon/around
+// filter uses instead of hand-rolling the same map-of-slices walk per
+// element type.
+func FilterMap[T any](m map[Index][]T, keep func(T) bool) map[Index][]T {
+	result := make(map[Index][]T, len(m))
+	for idx, elems := range m {
+		var kept []T
+		for _, e := range elems {
+			if keep(e) {
+				kept = append(kept, e)
+			}
+		}
+		if len(kept) > 0 {
+			result[idx] = kept
+		}
+	}
+	return result
 }
 
 // Clear empties s in place.
@@ -76,34 +138,34 @@ func (s *Set) Empty() bool {
 		len(s.Areas) == 0 && len(s.Deriveds) == 0
 }
 
-func unionSkeletons(a, b []Skeleton) []Skeleton {
+func unionElements[T identifiable](a, b []T) []T {
 	seen := make(map[ObjectID]bool, len(a))
-	result := make([]Skeleton, 0, len(a)+len(b))
-	for _, sk := range a {
-		if !seen[sk.ID] {
-			seen[sk.ID] = true
-			result = append(result, sk)
+	result := make([]T, 0, len(a)+len(b))
+	for _, el := range a {
+		if !seen[el.elementID()] {
+			seen[el.elementID()] = true
+			result = append(result, el)
 		}
 	}
-	for _, sk := range b {
-		if !seen[sk.ID] {
-			seen[sk.ID] = true
-			result = append(result, sk)
+	for _, el := range b {
+		if !seen[el.elementID()] {
+			seen[el.elementID()] = true
+			result = append(result, el)
 		}
 	}
 	return result
 }
 
-func unionSkeletonMaps(a, b map[Index][]Skeleton) map[Index][]Skeleton {
-	result := make(map[Index][]Skeleton, len(a))
-	for idx, sk := range a {
-		result[idx] = append([]Skeleton(nil), sk...)
+func unionMaps[T identifiable](a, b map[Index][]T) map[Index][]T {
+	result := make(map[Index][]T, len(a))
+	for idx, el := range a {
+		result[idx] = append([]T(nil), el...)
 	}
-	for idx, sk := range b {
+	for idx, el := range b {
 		if existing, ok := result[idx]; ok {
-			result[idx] = unionSkeletons(existing, sk)
+			result[idx] = unionElements(existing, el)
 		} else {
-			result[idx] = append([]Skeleton(nil), sk...)
+			result[idx] = append([]T(nil), el...)
 		}
 	}
 	return result
@@ -113,12 +175,12 @@ func unionSkeletonMaps(a, b map[Index][]Skeleton) map[Index][]Skeleton {
 // and b, matching the dedup semantics documented for the `union` statement.
 func Union(a, b *Set) *Set {
 	return &Set{
-		Nodes:          unionSkeletonMaps(a.Nodes, b.Nodes),
-		Ways:           unionSkeletonMaps(a.Ways, b.Ways),
-		Relations:      unionSkeletonMaps(a.Relations, b.Relations),
-		AtticNodes:     unionSkeletonMaps(a.AtticNodes, b.AtticNodes),
-		AtticWays:      unionSkeletonMaps(a.AtticWays, b.AtticWays),
-		AtticRelations: unionSkeletonMaps(a.AtticRelations, b.AtticRelations),
+		Nodes:          unionMaps(a.Nodes, b.Nodes),
+		Ways:           unionMaps(a.Ways, b.Ways),
+		Relations:      unionMaps(a.Relations, b.Relations),
+		AtticNodes:     unionMaps(a.AtticNodes, b.AtticNodes),
+		AtticWays:      unionMaps(a.AtticWays, b.AtticWays),
+		AtticRelations: unionMaps(a.AtticRelations, b.AtticRelations),
 		Areas:          mergeAreas(a.Areas, b.Areas),
 		Deriveds:       mergeDeriveds(a.Deriveds, b.Deriveds),
 	}
@@ -146,29 +208,29 @@ func mergeDeriveds(a, b map[Index][]Derived) map[Index][]Derived {
 	return result
 }
 
-func subtractSkeletons(a, b []Skeleton) []Skeleton {
+func subtractElements[T identifiable](a, b []T) []T {
 	exclude := make(map[ObjectID]bool, len(b))
-	for _, sk := range b {
-		exclude[sk.ID] = true
+	for _, el := range b {
+		exclude[el.elementID()] = true
 	}
-	result := make([]Skeleton, 0, len(a))
-	for _, sk := range a {
-		if !exclude[sk.ID] {
-			result = append(result, sk)
+	result := make([]T, 0, len(a))
+	for _, el := range a {
+		if !exclude[el.elementID()] {
+			result = append(result, el)
 		}
 	}
 	return result
 }
 
-func subtractSkeletonMaps(a, b map[Index][]Skeleton) map[Index][]Skeleton {
-	result := make(map[Index][]Skeleton, len(a))
-	for idx, sk := range a {
+func subtractMaps[T identifiable](a, b map[Index][]T) map[Index][]T {
+	result := make(map[Index][]T, len(a))
+	for idx, el := range a {
 		if other, ok := b[idx]; ok {
-			if diff := subtractSkeletons(sk, other); len(diff) > 0 {
+			if diff := subtractElements(el, other); len(diff) > 0 {
 				result[idx] = diff
 			}
 		} else {
-			result[idx] = append([]Skeleton(nil), sk...)
+			result[idx] = append([]T(nil), el...)
 		}
 	}
 	return result
@@ -179,12 +241,12 @@ func subtractSkeletonMaps(a, b map[Index][]Skeleton) map[Index][]Skeleton {
 // semantics.
 func Subtract(a, b *Set) *Set {
 	return &Set{
-		Nodes:          subtractSkeletonMaps(a.Nodes, b.Nodes),
-		Ways:           subtractSkeletonMaps(a.Ways, b.Ways),
-		Relations:      subtractSkeletonMaps(a.Relations, b.Relations),
-		AtticNodes:     subtractSkeletonMaps(a.AtticNodes, b.AtticNodes),
-		AtticWays:      subtractSkeletonMaps(a.AtticWays, b.AtticWays),
-		AtticRelations: subtractSkeletonMaps(a.AtticRelations, b.AtticRelations),
+		Nodes:          subtractMaps(a.Nodes, b.Nodes),
+		Ways:           subtractMaps(a.Ways, b.Ways),
+		Relations:      subtractMaps(a.Relations, b.Relations),
+		AtticNodes:     subtractMaps(a.AtticNodes, b.AtticNodes),
+		AtticWays:      subtractMaps(a.AtticWays, b.AtticWays),
+		AtticRelations: subtractMaps(a.AtticRelations, b.AtticRelations),
 		Areas:          a.Areas,
 		Deriveds:       a.Deriveds,
 	}

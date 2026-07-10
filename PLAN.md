@@ -31,15 +31,48 @@ wait for real tests) still holds regardless of implementation language.
 
 All packages have unit tests; `go build ./...` / `go vet ./...` / `go test ./...` clean.
 
-### Phase 2 — Leaf filter/data statements — next
+### Phase 2 — Leaf filter/data statements — done (2026-07-11)
 
 `bbox-query`, `polygon-query`, `around`, `id-query`. Chosen first per spec §3.4 step 2:
 `query.test.cc`'s 178 golden-file cases exercise these combinatorially, so regressions
-surface immediately. This phase also forces the first real shape for the
-`Request_Context`/data-access indirection (spec §1.6), deliberately left unbuilt in Phase 1
-rather than stubbed out ahead of need.
+surface immediately once `query` (Phase 3) lands.
 
-### Phase 3 — `query` itself
+- `datatypes`: `Skeleton` split into typed `NodeSkeleton` (with lat/lon), `WaySkeleton`
+  (node refs), `RelationSkeleton` (members); `Union`/`Subtract` generalized via Go generics
+  keyed on element id. Added `FilterMap`, the shared building block every leaf statement's
+  filter uses instead of duplicating the same map-of-slices walk per element type.
+- `geo`: great-circle distance, cartesian conversion, cross-track line distance, bbox
+  matching (with antimeridian handling), ray-casting point-in-polygon — formulas and
+  constants taken verbatim from `geometry.cc`/`bbox_query.h`/`coord_query.cc` so distances
+  and areas match the C++ engine's numbers exactly.
+- `store`: `Transaction` interface + in-memory `MemTransaction` — this is the first real
+  shape for the `Request_Context`/data-access indirection (spec §1.6), wired into
+  `resource.Manager` via a `Transaction()` accessor. Deliberately a full-scan interface, not
+  the real engine's tile-indexed `Block_Backend` — that indexed storage subsystem doesn't
+  exist yet.
+- `statements/idquery`, `statements/bboxquery`, `statements/polygonquery`,
+  `statements/around`: each ported with its constructor's exact attribute defaults and
+  validation rules, and each exposing a `Query_Constraint` for later use inside `query`.
+
+**Documented simplifications** (deliberate, not accidental — see each package's doc comment):
+- No real tile-index (`Uint32_Index`/`Uint31_Index`) computation yet. Statements deposit
+  results under `datatypes.UnindexedBucket` rather than a real spatial bucket key.
+- `polygon-query`'s point-in-polygon is a direct ray-cast over the raw edge list
+  (mathematically equivalent to `check_area_block`), not the tile-indexed
+  `Aligned_Segment`/`Area_Block` machinery, which exists purely for performance at
+  production data scale.
+- Way membership in `bbox-query`/`polygon-query`/`around` is approximated as "any member
+  node matches" rather than true segment/geometry intersection (`Bbox_Double::intersects`,
+  `intersects_inner`). Relations aren't geometry-filtered at all yet (no member resolution).
+  `id-query`'s `type="area"` is accepted but yields no results — no area-DB backend exists
+  (tracked for Phase 6).
+- `around`'s cheap prefilter uses a direct expanded-bbox test per center/segment instead of
+  bucketing into tiles (`radius_lat_lons`) — same purpose, no tile index to bucket into.
+
+All packages have unit tests, including a cross-package factory-registration smoke test
+(`statements/statements_test.go`); `go build ./...` / `go vet ./...` / `go test ./...` clean.
+
+### Phase 3 — `query` itself — next
 
 Highest-complexity, highest-coverage statement (178 golden cases). Do once the constraint
 interface and its cheap/expensive filter split (§1.4) are proven by Phase 2.

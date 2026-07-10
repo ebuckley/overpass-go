@@ -10,6 +10,7 @@ import (
 
 	"overpass-go/datatypes"
 	"overpass-go/diagnostics"
+	"overpass-go/store"
 )
 
 // Limits mirrors the quota configuration parsed from <osm-script
@@ -37,16 +38,19 @@ type Manager struct {
 	startTime time.Time
 	elements  uint64
 	errors    *diagnostics.ErrorOutput
+	txn       store.Transaction
 }
 
 // NewManager returns a Manager with a single top-level frame, ready to
-// execute the root statement list.
-func NewManager(limits Limits, errs *diagnostics.ErrorOutput) *Manager {
+// execute the root statement list. txn may be nil for tests that never
+// touch data-fetching statements.
+func NewManager(limits Limits, errs *diagnostics.ErrorOutput, txn store.Transaction) *Manager {
 	return &Manager{
 		frames:    []*frame{newFrame()},
 		limits:    limits,
 		startTime: time.Now(),
 		errors:    errs,
+		txn:       txn,
 	}
 }
 
@@ -54,6 +58,14 @@ func NewManager(limits Limits, errs *diagnostics.ErrorOutput) *Manager {
 // statements can record runtime soft errors/remarks during Execute.
 func (m *Manager) Errors() *diagnostics.ErrorOutput {
 	return m.errors
+}
+
+// Transaction returns the data-access Transaction this Manager was
+// constructed with — the Go analogue of Resource_Manager::get_transaction(),
+// which Request_Context forwards data_index()/random_index() calls through
+// (spec §1.6).
+func (m *Manager) Transaction() store.Transaction {
+	return m.txn
 }
 
 // PushStackFrame opens a new scope, used on entry to any block-structured

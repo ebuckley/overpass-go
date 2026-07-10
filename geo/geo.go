@@ -1,0 +1,172 @@
+// Package geo implements the geometry math shared by the geo-filtering
+// statements (bbox-query, polygon-query, around): great-circle distance,
+// cartesian conversion, bbox matching with antimeridian handling, and
+// ray-casting point-in-polygon. Formulas and constants are taken verbatim
+// from src/overpass_api/core/geometry.cc and statements/{bbox_query,
+// coord_query}.h so distances/areas match the C++ engine's numbers exactly,
+// even though the tile-indexed acceleration structures those files also
+// contain (Aligned_Segment, Area_Block) are not reproduced here — see
+// PLAN.md for that documented simplification.
+package geo
+
+import "math"
+
+// Point is a lat/lon coordinate pair in degrees.
+type Point struct {
+	Lat float64
+	Lon float64
+}
+
+// degToArc converts degrees to radians: acos(0)/90 in the C++ source, i.e.
+// (pi/2)/90 = pi/180.
+const degToArc = math.Pi / 180
+
+// arcToMeter converts an angle in radians to a distance in meters, modeling
+// Earth so that the quarter-meridian (pole to equator) is exactly
+// 10,000,000 meters — the historical definition of the meter, NOT the
+// WGS84 mean radius. This must match around.cc's arc_to_meter exactly:
+// 10*1000*1000/acos(0) = 10,000,000/(pi/2) = 20,000,000/pi.
+const arcToMeter = 20000000.0 / math.Pi
+
+// GreatCircleDist returns the great-circle distance in meters between two
+// lat/lon points, using the exact formula and Earth-radius convention from
+// around.cc's great_circle_dist.
+func GreatCircleDist(a, b Point) float64 {
+	scalarProd := math.Cos((b.Lat-a.Lat)*degToArc) +
+		math.Cos(a.Lat*degToArc)*math.Cos(b.Lat*degToArc)*(math.Cos((b.Lon-a.Lon)*degToArc)-1)
+	if scalarProd > 1 {
+		scalarProd = 1
+	}
+	return math.Acos(scalarProd) * arcToMeter
+}
+
+// Vec3 is a 3D vector, used for the unit-sphere cartesian form of a Point.
+type Vec3 struct {
+	X, Y, Z float64
+}
+
+// Cartesian converts a lat/lon point to a unit-sphere vector, matching
+// around.cc's cartesian().
+func Cartesian(p Point) Vec3 {
+	latRad := p.Lat * degToArc
+	lonRad := p.Lon * degToArc
+	return Vec3{
+		X: math.Sin(latRad),
+		Y: math.Cos(latRad) * math.Sin(lonRad),
+		Z: math.Cos(latRad) * math.Cos(lonRad),
+	}
+}
+
+func cross(a, b Vec3) Vec3 {
+	return Vec3{
+		X: a.Y*b.Z - a.Z*b.Y,
+		Y: a.Z*b.X - a.X*b.Z,
+		Z: a.X*b.Y - a.Y*b.X,
+	}
+}
+
+func dot(a, b Vec3) float64 {
+	return a.X*b.X + a.Y*b.Y + a.Z*b.Z
+}
+
+func norm(a Vec3) float64 {
+	return math.Sqrt(dot(a, a))
+}
+
+// Segment is a great-circle arc between two lat/lon endpoints.
+type Segment struct {
+	First, Second Point
+}
+
+// GreatCircleLineDist returns the perpendicular great-circle distance in
+// meters from point to the infinite great circle passing through seg's two
+// endpoints (NOT clamped to the segment's arc), matching around.cc's
+// great_circle_line_dist.
+func GreatCircleLineDist(seg Segment, point Point) float64 {
+	a := Cartesian(seg.First)
+	b := Cartesian(seg.Second)
+	n := cross(a, b)
+	nn := norm(n)
+	if nn == 0 {
+		// Degenerate segment (coincident endpoints): fall back to point distance.
+		return GreatCircleDist(seg.First, point)
+	}
+	ratio := math.Abs(dot(Cartesian(point), n)) / nn
+	if ratio > 1 {
+		ratio = 1
+	}
+	return math.Asin(ratio) * arcToMeter
+}
+
+// BboxMatches reports whether (lat,lon) falls within the bbox
+// [south,north] x [west,east], with a 1e-8 degree tolerance and support for
+// an antimeridian-crossing bbox (east < west), matching
+// Bbox_Query_Statement::matches_bbox exactly.
+func BboxMatches(lat, lon, south, north, west, east float64) bool {
+	const eps = 1e-8
+	return lat >= south-eps && lat <= north+eps &&
+		((lon >= west-eps && lon <= east+eps) ||
+			(east < west && (lon >= west-eps || lon <= east+eps)))
+}
+
+// PointInPolygon reports whether point is inside the closed polygon defined
+// by edges (the edge from the last point back to the first is implicit, as
+// in polygon_query.cc). This is a standard even-odd ray-casting test; it is
+// mathematically the same crossing-count algorithm as
+// Coord_Query_Statement::check_area_block (which casts along lines of
+// constant longitude and toggles on latitude-crossings — the axes are
+// swapped relative to the textbook x/y presentation below, which is
+// immaterial to the result), just without that function's tile-indexed
+// segment storage.
+func PointInPolygon(point Point, edges []Point) bool {
+	inside := false
+	n := len(edges)
+	for i, j := 0, n-1; i < n; j, i = i, i+1 {
+		pi, pj := edges[i], edges[j]
+		if (pi.Lon > point.Lon) != (pj.Lon > point.Lon) {
+			intersectLat := (pj.Lat-pi.Lat)*(point.Lon-pi.Lon)/(pj.Lon-pi.Lon) + pi.Lat
+			if point.Lat < intersectLat {
+				inside = !inside
+			}
+		}
+	}
+	return inside
+}
+
+// BoundsOf returns the [south,north] x [west,east] bbox spanning points, and
+// ok=false if points is empty (mirroring covers_large_area's degenerate
+// case).
+func BoundsOf(points []Point) (south, north, west, east float64, ok bool) {
+	if len(points) == 0 {
+		return 0, 0, 0, 0, false
+	}
+	south, north = 100, -100
+	west, east = 200, -200
+	for _, p := range points {
+		if p.Lat < south {
+			south = p.Lat
+		}
+		if p.Lat > north {
+			north = p.Lat
+		}
+		if p.Lon < west {
+			west = p.Lon
+		}
+		if p.Lon > east {
+			east = p.Lon
+		}
+	}
+	return south, north, west, east, true
+}
+
+// CoversLargeArea reports whether the bbox spanning points exceeds 1.0
+// square degree, matching polygon_query.cc's covers_large_area threshold
+// (also reused by around/bbox constraints' analogous "prefer_ranges vs
+// ids_useful" area heuristic).
+func CoversLargeArea(points []Point) bool {
+	south, north, west, east, ok := BoundsOf(points)
+	if !ok || north < south || east < west {
+		return false
+	}
+	return (north-south)*(east-west) > 1.0
+}

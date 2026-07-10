@@ -27,7 +27,7 @@ func newExecFuncStatement(errs *diagnostics.ErrorOutput, fn func(rman *resource.
 
 func TestRunTopLevelExecutesInOrder(t *testing.T) {
 	errs := diagnostics.NewErrorOutput()
-	rman := resource.NewManager(resource.Limits{}, errs)
+	rman := resource.NewManager(resource.Limits{}, errs, nil)
 
 	var order []int
 	stmts := []statement.Statement{
@@ -45,7 +45,7 @@ func TestRunTopLevelExecutesInOrder(t *testing.T) {
 
 func TestRunTopLevelRecoversResourceError(t *testing.T) {
 	errs := diagnostics.NewErrorOutput()
-	rman := resource.NewManager(resource.Limits{}, errs)
+	rman := resource.NewManager(resource.Limits{}, errs, nil)
 
 	stmts := []statement.Statement{
 		newExecFuncStatement(errs, func(rman *resource.Manager) {
@@ -61,7 +61,7 @@ func TestRunTopLevelRecoversResourceError(t *testing.T) {
 
 func TestRunTopLevelDoesNotSwallowUnknownPanics(t *testing.T) {
 	errs := diagnostics.NewErrorOutput()
-	rman := resource.NewManager(resource.Limits{}, errs)
+	rman := resource.NewManager(resource.Limits{}, errs, nil)
 
 	stmts := []statement.Statement{
 		newExecFuncStatement(errs, func(rman *resource.Manager) {
