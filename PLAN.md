@@ -206,10 +206,57 @@ an untested-but-correct latent gap). Implemented by an independent subagent and 
 second subagent with no shared context before commit; review found no correctness bugs.
 `go build ./...` / `go vet ./...` / `go test ./...` clean.
 
-### Phase 5 — Synthesis statements
+### Phase 5 — Synthesis statements — done (2026-07-11)
 
-`make`, `convert`, `set-prop`. Largest existing C++ test file (`make.test.cc`, 133 cases) —
-get the make-vs-convert cardinality distinction (one-total vs one-per-element) right early.
+`statements/setprop`, `statements/make`, `statements/convert`.
+
+- `datatypes`: added an additive `Tags map[string]string` field to `Derived` (no geometry
+  field — see below).
+- `resource`: added `Manager.DispenseDerivedID()`, a per-Manager monotonically increasing
+  counter (starts at 1) standing in for `dispense_derived_id()`; doesn't replicate whatever
+  id-space-collision-avoidance offset the real engine uses, since nothing here shares an
+  id-space between derived and real elements yet.
+- `statements/setprop`: a from-scratch reinterpretation of `Set_Prop_Statement`'s observable
+  contract (four `keytype` modes: tag/id/geometry/generic; the `!key` delete-key form is "tag"
+  mode with no attached evaluator) using `evaluator.Evaluator` instead of the real engine's
+  `Set_Prop_Task`/`Element_With_Context` machinery — `Apply(...)` is the processing step
+  `make`/`convert` call once per derived element being built, not a port of `get_task()`.
+- `statements/make`: one derived element total, per make.cc's exact `AddStatement`
+  uniqueness rules (at most one id/geometry/generic prop, no duplicate explicit key, always
+  append despite recording an error) and id-dispensing fallback.
+- `statements/convert`: **one derived element per source element** — the central quirk this
+  phase exists to get right. Per-element evaluator context (so a prop's evaluator sees "the
+  current element") is implemented by temporarily `SwapSet`-shadowing `convert`'s own `from`
+  binding with a single-element scratch set for the duration of each element's prop
+  evaluation, then restoring the true original afterward — a deliberate design, not a port,
+  documented in the package doc comment; callers wanting per-element tag access must point
+  their evaluator's `from` at the same name as `convert`'s own `from`.
+
+**Documented simplifications** (deliberate, see each package's doc comment):
+- No geometry support anywhere in this phase — `datatypes.Derived` has no geometry field,
+  `keytype="geometry"` set-props are accepted but `Apply` is a complete no-op for them.
+- `ModeID`'s `Apply` silently ignores a non-numeric evaluator result (ParseUint failure) —
+  this rewrite's evaluator language has no numeric type, so there's no equivalent of the real
+  engine's `Eval_Task` numeric-coercion failure mode to reproduce.
+- `ModeGeneric`'s tag-copying is a from-scratch design (source = `From()` if set, else the
+  caller's current-element set name; copies every tag not in `declaredKeys`), not a port of
+  `Set_Prop_Generic_Task`.
+- `convert`'s known C++ copy-paste bug is preserved verbatim, not fixed: its
+  geometry-uniqueness static error says `"A make statement can have at most one set-prop
+  statement of subtype setting the geometry."` (says "make", not "convert" — matches
+  convert.cc:80 exactly), continuing this rewrite's practice (see Phase 3's has-kv section)
+  of preserving observable C++ text quirks rather than silently correcting them.
+- `for`'s prop-language style grouping and the rest of the evaluator surface remain out of
+  scope (Phase 4b's boundary still holds).
+
+Independent review (subagent, no shared context with the implementer) found two real bugs
+before commit, both fixed: `setprop.Apply`'s `ModeID` branch had no first-wins guard (a
+second id-mode prop would silently overwrite the first's id, unlike
+`Set_Prop_Plain_Task::process`'s `if (!id_set)` guard); and `Key()` reported a key-bearing
+statement even when the required `k` attribute was left empty, misrouting a
+already-erroring set-prop into the key-collision uniqueness check instead of the
+id/geometry/generic checks C++'s null `get_key()` would produce. Both are covered by
+regression tests. `go build ./...` / `go vet ./...` / `go test ./...` clean.
 
 ### Phase 6 — Area subsystem
 

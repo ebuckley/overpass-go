@@ -11,13 +11,16 @@ import (
 	_ "overpass-go/statements/around"
 	_ "overpass-go/statements/bboxquery"
 	_ "overpass-go/statements/complete"
+	_ "overpass-go/statements/convert"
 	_ "overpass-go/statements/difference"
 	_ "overpass-go/statements/foreach"
 	_ "overpass-go/statements/idquery"
 	_ "overpass-go/statements/ifelse"
+	_ "overpass-go/statements/make"
 	_ "overpass-go/statements/polygonquery"
 	_ "overpass-go/statements/query"
 	_ "overpass-go/statements/retro"
+	_ "overpass-go/statements/setprop"
 	_ "overpass-go/statements/union"
 
 	"overpass-go/diagnostics"
@@ -30,6 +33,7 @@ func TestAllLeafStatementsRegisterWithoutCollision(t *testing.T) {
 		"union", "foreach", "complete", "difference",
 		"if", "else", "retro",
 		"eval-literal", "tag-value", "eval-binary-op",
+		"set-prop", "make", "convert",
 	}
 	attrsByName := map[string]map[string]string{
 		"id-query":       {"type": "node", "ref": "1"},
@@ -48,6 +52,9 @@ func TestAllLeafStatementsRegisterWithoutCollision(t *testing.T) {
 		"eval-literal":   {},
 		"tag-value":      {"k": "amenity"},
 		"eval-binary-op": {"op": "=="},
+		"set-prop":       {"keytype": "id"},
+		"make":           {"type": "sample"},
+		"convert":        {"type": "sample"},
 	}
 	for _, name := range names {
 		gs := &statement.GlobalSettings{Errors: diagnostics.NewErrorOutput()}

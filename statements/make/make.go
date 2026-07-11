@@ -1,0 +1,131 @@
+// Package make ports Make_Statement (make.cc/make.h): the `make type(...)`
+// statement that builds exactly one derived element from its set-prop
+// children and publishes it as the sole member of a fresh result set. See
+// statements/convert for the sibling statement that instead produces one
+// derived element per source element — the cardinality distinction PLAN.md's
+// Phase 5 section calls out as the single most important thing to get right
+// in this phase.
+package make
+
+import (
+	"fmt"
+
+	"overpass-go/datatypes"
+	"overpass-go/resource"
+	"overpass-go/statement"
+	"overpass-go/statements/setprop"
+)
+
+func init() {
+	statement.Register("make", New)
+}
+
+// Statement is the Go port of Make_Statement.
+type Statement struct {
+	statement.Base
+	into string
+	typ  string
+
+	evaluators []*setprop.Statement
+
+	idEvaluator       *setprop.Statement
+	geometryEvaluator *setprop.Statement
+	genericEvaluator  *setprop.Statement
+}
+
+// New constructs a make statement. Bad attributes are recorded as static
+// errors on gs.Errors; construction always finishes normally (§1.1).
+func New(lineNumber int, attributes map[string]string, gs *statement.GlobalSettings) statement.Statement {
+	full := map[string]string{"into": "_", "type": ""}
+	statement.EvalAttributesArray("make", full, attributes, gs.Errors)
+
+	s := &Statement{into: full["into"], typ: full["type"]}
+	s.Init(lineNumber, gs.Errors, s)
+
+	if full["type"] == "" {
+		gs.Errors.AddStaticError(`The attribute type must be set to a nonempty string.`)
+	}
+
+	return s
+}
+
+func (s *Statement) Name() string       { return "make" }
+func (s *Statement) ResultName() string { return s.into }
+
+// AddStatement mirrors make.cc:52-87: a non-set-prop child is rejected
+// outright (and not appended); a set-prop child is classified by explicit
+// key / id-mode / geometry-mode / generic-mode, each with its own
+// at-most-one-of-a-kind static error, then appended unconditionally
+// regardless of which (if any) error branch fired.
+func (s *Statement) AddStatement(child statement.Statement, text string) {
+	sp, ok := child.(*setprop.Statement)
+	if !ok {
+		s.Errors.AddStaticError(fmt.Sprintf("Element <%s> cannot appear as sub-element of <%s>.", child.Name(), s.Name()))
+		return
+	}
+
+	if key, hasKey := sp.Key(); hasKey {
+		for _, existing := range s.evaluators {
+			if existingKey, existingHasKey := existing.Key(); existingHasKey && existingKey == key {
+				s.Errors.AddStaticError(fmt.Sprintf("A key cannot be added twice to an element: %q", key))
+			}
+		}
+	} else if sp.Mode() == setprop.ModeID {
+		if s.idEvaluator == nil {
+			s.idEvaluator = sp
+		} else {
+			s.Errors.AddStaticError(`A make statement can have at most one set-prop statement of subtype setting the id.`)
+		}
+	} else if sp.Mode() == setprop.ModeGeometry {
+		if s.geometryEvaluator == nil {
+			s.geometryEvaluator = sp
+		} else {
+			s.Errors.AddStaticError(`A make statement can have at most one set-prop statement of subtype setting the geometry.`)
+		}
+	} else {
+		// Only ModeGeneric remains: Tag (has a key), ID, and Geometry are
+		// exhausted above.
+		if s.genericEvaluator == nil {
+			s.genericEvaluator = sp
+		} else {
+			s.Errors.AddStaticError(`A make statement can have at most one any-key set-prop statement.`)
+		}
+	}
+
+	s.evaluators = append(s.evaluators, sp)
+}
+
+// Execute mirrors make.cc:90-128, adapted to this rewrite's simplified
+// setprop.Apply design: build one derived element from every set-prop child
+// (in the order they were added — later tag-mode props overwrite earlier
+// ones on the same key, though AddStatement's duplicate-key check makes that
+// rare in valid queries), then publish it as the sole element of a fresh
+// result set. currentElementSetName is passed as "" to every Apply call,
+// since make has no source element — a generic-mode prop with no explicit
+// `from` on a make is therefore a no-op, per setprop's documented design.
+func (s *Statement) Execute(rman *resource.Manager) {
+	declaredKeys := map[string]bool{}
+	for _, ev := range s.evaluators {
+		if key, ok := ev.Key(); ok {
+			declaredKeys[key] = true
+		}
+	}
+
+	tags := map[string]string{}
+	var id datatypes.ObjectID
+	idSet := false
+	for _, ev := range s.evaluators {
+		ev.Apply(rman, "", tags, &idSet, &id, declaredKeys)
+	}
+
+	if !idSet {
+		id = rman.DispenseDerivedID()
+	}
+
+	into := datatypes.NewSet()
+	into.Deriveds[datatypes.UnindexedBucket] = append(into.Deriveds[datatypes.UnindexedBucket],
+		datatypes.Derived{Type: s.typ, ID: id, Tags: tags})
+
+	rman.SwapSet(s.into, into)
+	rman.HealthCheck(0, 1)
+}

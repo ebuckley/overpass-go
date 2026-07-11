@@ -33,12 +33,13 @@ func newFrame() *frame {
 
 // Manager is the Resource_Manager every statement reads/writes through.
 type Manager struct {
-	frames    []*frame
-	limits    Limits
-	startTime time.Time
-	elements  uint64
-	errors    *diagnostics.ErrorOutput
-	txn       store.Transaction
+	frames      []*frame
+	limits      Limits
+	startTime   time.Time
+	elements    uint64
+	errors      *diagnostics.ErrorOutput
+	txn         store.Transaction
+	derivedNext datatypes.ObjectID
 }
 
 // NewManager returns a Manager with a single top-level frame, ready to
@@ -58,6 +59,18 @@ func NewManager(limits Limits, errs *diagnostics.ErrorOutput, txn store.Transact
 // statements can record runtime soft errors/remarks during Execute.
 func (m *Manager) Errors() *diagnostics.ErrorOutput {
 	return m.errors
+}
+
+// DispenseDerivedID returns a fresh, monotonically increasing id, used by
+// `make`/`convert` (Phase 5) when no `::id` set-prop fixed an explicit id —
+// the Go analogue of Global_Settings::dispense_derived_id(). Simplified:
+// starts at 1 and increments by 1 per Manager instance, rather than
+// replicating whatever id-space offset convention the real engine uses to
+// avoid colliding with genuine element ids — nothing in this rewrite yet
+// shares an id-space between derived and real elements that would need it.
+func (m *Manager) DispenseDerivedID() datatypes.ObjectID {
+	m.derivedNext++
+	return m.derivedNext
 }
 
 // Transaction returns the data-access Transaction this Manager was

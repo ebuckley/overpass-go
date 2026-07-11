@@ -67,10 +67,13 @@ type Area struct {
 	ID ObjectID
 }
 
-// Derived is a synthetic element produced by make/convert.
+// Derived is a synthetic element produced by make/convert. There is
+// deliberately no geometry field yet (see statements/make, statements/convert
+// package docs for the Phase 5 simplification this implies) — only tags.
 type Derived struct {
 	Type string
 	ID   ObjectID
+	Tags map[string]string
 }
 
 // Set is the plain aggregate every statement reads and writes: six
