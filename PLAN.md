@@ -166,16 +166,45 @@ Implemented by an independent subagent and reviewed by a second subagent with no
 context before commit; the review found no correctness bugs.
 `go build ./...` / `go vet ./...` / `go test ./...` clean.
 
-### Phase 4b — Minimal Evaluator sub-language, then `for`/`if`/`else`/`retro` — next
+### Phase 4b — Minimal Evaluator sub-language, `if`/`else`, `retro` — done (2026-07-11)
 
-Not yet started. Needs its own scoping pass before implementation: at minimum
-`tag_value`/`runtime_value` (read a tag or a fixed literal), `binary_operators` (`==`/`!=`/
-comparisons), and enough of the evaluator `Statement`-subclass machinery (§1.2 — evaluators
-*are* `Statement`s structurally, attached to a parent via the same `add_statement`/
-`get_query_constraint`-less path) to support `if`'s single required child and `retro`'s single
-timestamp child. `for`'s grouping-by-evaluator-value and the full aggregator/string-endomorphism
-surface (used by `make`/`convert`'s prop evaluators, Phase 5) can follow incrementally — don't
-block `if`/`retro` on the whole expression language landing at once.
+`evaluator` (new top-level package, not under `statements/` since it's a shared sub-language
+rather than a statement), `statements/ifelse`, `statements/retro`.
+
+- `evaluator`: a deliberately minimal `Evaluator` interface (`statement.Statement` +
+  `EvalString(rman) string`, collapsing the real engine's two-phase
+  `Prepare_Task_Context`/`Eval_Task` design to one direct call — nothing here yet needs the
+  query-planning benefit that split exists for) and three concrete evaluators: `Literal`
+  (fixed string), `TagValue` (reads a tag from the first element — by sorted index, for
+  determinism — of a named set, standing in for the real per-current-element evaluation
+  context; exactly right for the only currently-supported shape, a `foreach` body's
+  single-element-per-iteration set), `BinaryOp` (`==`/`!=` string comparison only, out of the
+  full `binary_operators.h` surface). None of these correspond 1:1 to single C++ classes;
+  said explicitly in the package doc comment.
+- `statements/ifelse`: `If`/`Else` (bundled in one file, matching if.cc/if.h) ported
+  line-for-line — the criterion/else/newer `AddStatement` state machine and `evals_to_true`'s
+  exact truthiness rule (empty string is false; a string that parses as float 0 is false;
+  everything else, including non-numeric text, is true).
+- `statements/retro`: ported line-for-line, substituting `time.Parse(time.RFC3339, ...)` for
+  the real engine's bespoke `Timestamp` grammar. Deliberately does **not** add a
+  desired-timestamp concept to `resource.Manager` — nothing in this rewrite yet reads one (no
+  attic-data-aware statement exists), so `retro`'s only currently-observable effect is the
+  documented silent no-op on a missing/empty/unparseable timestamp evaluator, else running its
+  substatement block once inside a pushed-then-popped frame. Add real desired-timestamp
+  propagation once Phase 6/7 lands a consumer.
+
+**Still deferred:** `for` (grouping-by-evaluator-value is materially more complex than a single
+required child, and nothing yet needs it) and the rest of the C++ evaluator surface
+(aggregators, string/geometry endomorphisms, ternary, per-member) — extend `evaluator` op by op
+as later phases (`make`/`convert`'s prop evaluators in Phase 5, `changed`/`compare` in Phase 7)
+need specific pieces, rather than trying to land the full ~3700-line C++ subsystem at once.
+
+All three packages have unit tests, including quirk-pinning tests (non-numeric-truthy-string
+for `if`, silent-no-op-on-falsy-timestamp for `retro`) and a determinism test proving
+`TagValue`'s sorted-index rule actually matters (added after independent review flagged it as
+an untested-but-correct latent gap). Implemented by an independent subagent and reviewed by a
+second subagent with no shared context before commit; review found no correctness bugs.
+`go build ./...` / `go vet ./...` / `go test ./...` clean.
 
 ### Phase 5 — Synthesis statements
 
