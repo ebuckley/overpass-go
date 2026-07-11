@@ -139,10 +139,43 @@ subagent and reviewed by a second subagent with no shared context before commit 
 correctness bugs; two test-coverage gaps it flagged — way/relation tag-filter coverage and a
 same-key AND regression test — were added afterward).
 
-### Phase 4 — Control-flow statements
+### Phase 4a — Control-flow statements without an Evaluator dependency — done (2026-07-11)
 
-`union`, `foreach`, `for`, `if`/`else`, `complete`, `retro`, `difference`. Depend on
-`Resource_Manager` scoping being correct; individually low complexity.
+`union`, `foreach`, `complete`, `difference` (`statements/union`, `statements/foreach`,
+`statements/complete`, `statements/difference`). Ported line-for-line onto the corrected
+`Resource_Manager` scoping primitives (see Phase 1's correction note above) — exact attribute
+defaults, exact static-error wording, exact `AddStatement` branching per statement (`union`/
+`difference` reject-and-drop a bad child, `complete` appends unconditionally after recording
+the `"newer"` error), and `complete`'s exact off-by-one do-while loop condition
+(`++cnt <= max_loop_num`, checked only after the body runs at least once).
+
+**Scope split from the original phase list:** `for`, `if`/`else`, and `retro` are deferred out
+of Phase 4 — all three fundamentally depend on the C++ `Evaluator` expression sub-language
+(`for` groups by an evaluator's value; `if`/`else` branches on an evaluator; `retro` resolves
+its timestamp via an evaluator), and no evaluator subsystem exists yet in this rewrite. The
+spec document itself flags the evaluator sub-language as out of scope "unless the rewrite's
+scope grows to include them" (§2, closing section) and doesn't analyze it. This isn't only a
+Phase 4 concern — `make`/`convert`'s `Set_Prop_Statement`s (Phase 5) and `changed`/`compare`
+(Phase 7) also need it — so building a minimal evaluator subsystem is now its own prerequisite
+phase rather than something to smuggle into Phase 4. See Phase 4b below.
+
+Each package has unit tests, including a `complete` test pinning the exact number of body
+executions for a small `maxnum`, and a `difference` test proving a pre-existing `into` binding
+survives untouched when zero substatements are given (the documented zero-substatement quirk).
+Implemented by an independent subagent and reviewed by a second subagent with no shared
+context before commit; the review found no correctness bugs.
+`go build ./...` / `go vet ./...` / `go test ./...` clean.
+
+### Phase 4b — Minimal Evaluator sub-language, then `for`/`if`/`else`/`retro` — next
+
+Not yet started. Needs its own scoping pass before implementation: at minimum
+`tag_value`/`runtime_value` (read a tag or a fixed literal), `binary_operators` (`==`/`!=`/
+comparisons), and enough of the evaluator `Statement`-subclass machinery (§1.2 — evaluators
+*are* `Statement`s structurally, attached to a parent via the same `add_statement`/
+`get_query_constraint`-less path) to support `if`'s single required child and `retro`'s single
+timestamp child. `for`'s grouping-by-evaluator-value and the full aggregator/string-endomorphism
+surface (used by `make`/`convert`'s prop evaluators, Phase 5) can follow incrementally — don't
+block `if`/`retro` on the whole expression language landing at once.
 
 ### Phase 5 — Synthesis statements
 

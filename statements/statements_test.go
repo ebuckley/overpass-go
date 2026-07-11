@@ -1,5 +1,5 @@
-// Package statements_test is a smoke test that all four leaf statements
-// register with the shared statement.Factory cleanly when imported
+// Package statements_test is a smoke test that every statement package
+// registers with the shared statement.Factory cleanly when imported
 // together — each statement's own package test only imports itself, so
 // nothing else exercises the combined registry.
 package statements_test
@@ -9,16 +9,23 @@ import (
 
 	_ "overpass-go/statements/around"
 	_ "overpass-go/statements/bboxquery"
+	_ "overpass-go/statements/complete"
+	_ "overpass-go/statements/difference"
+	_ "overpass-go/statements/foreach"
 	_ "overpass-go/statements/idquery"
 	_ "overpass-go/statements/polygonquery"
 	_ "overpass-go/statements/query"
+	_ "overpass-go/statements/union"
 
 	"overpass-go/diagnostics"
 	"overpass-go/statement"
 )
 
 func TestAllLeafStatementsRegisterWithoutCollision(t *testing.T) {
-	names := []string{"id-query", "bbox-query", "polygon-query", "around", "query", "has-kv"}
+	names := []string{
+		"id-query", "bbox-query", "polygon-query", "around", "query", "has-kv",
+		"union", "foreach", "complete", "difference",
+	}
 	attrsByName := map[string]map[string]string{
 		"id-query":      {"type": "node", "ref": "1"},
 		"bbox-query":    {"s": "0", "n": "1", "w": "0", "e": "1"},
@@ -26,6 +33,10 @@ func TestAllLeafStatementsRegisterWithoutCollision(t *testing.T) {
 		"around":        {"radius": "10", "lat": "0", "lon": "0"},
 		"query":         {"type": "node"},
 		"has-kv":        {"k": "amenity"},
+		"union":         {},
+		"foreach":       {},
+		"complete":      {},
+		"difference":    {},
 	}
 	for _, name := range names {
 		gs := &statement.GlobalSettings{Errors: diagnostics.NewErrorOutput()}
