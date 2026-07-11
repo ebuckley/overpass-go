@@ -258,11 +258,55 @@ already-erroring set-prop into the key-collision uniqueness check instead of the
 id/geometry/generic checks C++'s null `get_key()` would produce. Both are covered by
 regression tests. `go build ./...` / `go vet ./...` / `go test ./...` clean.
 
-### Phase 6 — Area subsystem
+### Phase 6 — Area subsystem — done (2026-07-11)
 
-`make-area`, `area-query`, `coord-query`, `pivot`, `map-to-area`. Do this after writing
-tests that pin down current (quirky, sometimes silent-failure) C++ behavior — this cluster
-has the least live test coverage today (`area_query.test.cc`'s `main()` is commented out).
+`statements/makearea`, `statements/pivot`, `statements/maptoarea`, `statements/areaquery`,
+`statements/coordquery`.
+
+**Top-level design decision for the whole phase:** the real engine has a persistent, by-id
+area database (`area_transaction`) independent of any named `Set`; this rewrite doesn't build
+one. Areas exist only as contents of an ordinary named `Set` (`datatypes.Area` gained `Tags`
+and `Rings [][]geo.Point`), exactly like nodes/ways/relations — `make-area` publishes into a
+named set via `into`, and `area-query`/`coord-query` take an (invented, not in the real C++)
+`areas` attribute naming which set of candidate areas to test membership against, rather than
+doing an implicit global lookup. `id-query`'s and `query`'s existing `type="area"` handling
+stay exactly as inert as already documented (Phases 2/3) — they need a by-id index this
+rewrite still doesn't have.
+
+- `geo`: added `PointInRings` (even-odd across multiple rings, reusing the existing
+  `PointInPolygon` ray-cast — no new geometry primitives needed).
+- `statements/makearea`: a from-scratch (not ported) single-ring way-chaining algorithm —
+  greedily extends a chain from any starting way by repeatedly finding an unused way sharing
+  the chain's open end, re-scanning all remaining ways every step (so input order doesn't
+  matter). Tags/id come from a `pivot` named set's first element (way/relation only, via the
+  `+2.4e9`/`+3.6e9` id-offset convention below); a failure to close the ring, an unresolvable
+  node, or **leftover unattached ways** all produce a non-fatal `RuntimeRemark` and a
+  zero-ring Area, mirroring the C++ engine's silent-failure quirk rather than a hard error.
+- `statements/pivot` / `statements/maptoarea`: the inverse id-offset mapping (way ids
+  `+2_400_000_000`, relation ids `+3_600_000_000`) matching pivot.cc's exact boundary checks
+  (including its own shared gap at id exactly `3_600_000_000`, preserved not "fixed").
+  `map-to-area`'s synthesized Areas are id-placeholders only (no Tags/Rings) — building real
+  geometry there would just duplicate `make-area`'s ring-chaining for no benefit.
+- `statements/areaquery` / `statements/coordquery`: `geo.PointInRings`-based membership
+  tests, OR semantics across multiple candidate areas. `area-query` mirrors `bbox-query`'s
+  standalone-nodes-only / `FilterCheap`+`FilterExpensive`-via-`QueryConstraint` shape exactly.
+
+**Documented simplifications:** no multipolygon/multi-ring `make-area`, no node-pivot id
+convention (only way/relation pivots produce offset ids — pivot ids `≤ 2.4e9` are silently
+skipped by both `makearea` and `pivot`, a deliberately shared, matching gap), no `ref`
+(explicit single-area-id) attribute on `area-query` (needs a by-id index), no true
+segment/polygon intersection for way membership (same "any member node inside" approximation
+Phase 2's bbox-query/around/polygon-query already established).
+
+Independent review (subagent, no shared context with the implementer) hand-traced the
+ring-chaining algorithm against a scrambled-input-order case (found correct) and the id-offset
+boundary arithmetic (found correct, including the intentionally-matched C++ gap), then caught
+two real issues before commit: `makearea`'s ring-closing check didn't verify every way in
+`from` was actually consumed, so a valid ring plus one unrelated leftover way was silently
+accepted as a success instead of a chaining failure (fixed, now checked, regression test
+added); `area-query` had a dead, misleadingly-documented `from` attribute that nothing ever
+read (removed — `areas` already covers the same "which named set to test against" role the
+real C++ `input` attribute plays). `go build ./...` / `go vet ./...` / `go test ./...` clean.
 
 ### Phase 7 — Metadata/temporal statements
 

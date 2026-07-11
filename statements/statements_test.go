@@ -8,15 +8,20 @@ import (
 	"testing"
 
 	_ "overpass-go/evaluator"
+	_ "overpass-go/statements/areaquery"
 	_ "overpass-go/statements/around"
 	_ "overpass-go/statements/bboxquery"
 	_ "overpass-go/statements/complete"
 	_ "overpass-go/statements/convert"
+	_ "overpass-go/statements/coordquery"
 	_ "overpass-go/statements/difference"
 	_ "overpass-go/statements/foreach"
 	_ "overpass-go/statements/idquery"
 	_ "overpass-go/statements/ifelse"
 	_ "overpass-go/statements/make"
+	_ "overpass-go/statements/makearea"
+	_ "overpass-go/statements/maptoarea"
+	_ "overpass-go/statements/pivot"
 	_ "overpass-go/statements/polygonquery"
 	_ "overpass-go/statements/query"
 	_ "overpass-go/statements/retro"
@@ -34,6 +39,7 @@ func TestAllLeafStatementsRegisterWithoutCollision(t *testing.T) {
 		"if", "else", "retro",
 		"eval-literal", "tag-value", "eval-binary-op",
 		"set-prop", "make", "convert",
+		"make-area", "pivot", "map-to-area", "area-query", "coord-query",
 	}
 	attrsByName := map[string]map[string]string{
 		"id-query":       {"type": "node", "ref": "1"},
@@ -55,6 +61,11 @@ func TestAllLeafStatementsRegisterWithoutCollision(t *testing.T) {
 		"set-prop":       {"keytype": "id"},
 		"make":           {"type": "sample"},
 		"convert":        {"type": "sample"},
+		"make-area":      {},
+		"pivot":          {},
+		"map-to-area":    {},
+		"area-query":     {},
+		"coord-query":    {"lat": "0", "lon": "0"},
 	}
 	for _, name := range names {
 		gs := &statement.GlobalSettings{Errors: diagnostics.NewErrorOutput()}

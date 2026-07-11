@@ -133,6 +133,20 @@ func PointInPolygon(point Point, edges []Point) bool {
 	return inside
 }
 
+// PointInRings reports whether point is inside an odd number of the given
+// rings — the simplified even-odd multipolygon rule statements/makearea's
+// Area.Rings uses (see datatypes.Area's doc comment): no outer/inner ring
+// role distinction, just "inside an odd number of rings."
+func PointInRings(point Point, rings [][]Point) bool {
+	inside := false
+	for _, ring := range rings {
+		if PointInPolygon(point, ring) {
+			inside = !inside
+		}
+	}
+	return inside
+}
+
 // BoundsOf returns the [south,north] x [west,east] bbox spanning points, and
 // ok=false if points is empty (mirroring covers_large_area's degenerate
 // case).

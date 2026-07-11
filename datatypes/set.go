@@ -2,6 +2,8 @@
 // mirroring src/overpass_api/core/datatypes.h from the C++ engine.
 package datatypes
 
+import "overpass-go/geo"
+
 // Index is a coarse spatial/temporal bucket key. The C++ engine computes
 // real tile indices (Uint32_Index for nodes from lat/lon, Uint31_Index
 // parent tiles for ways/relations) so Block_Backend can range-scan
@@ -62,9 +64,21 @@ type RelationSkeleton struct {
 
 func (s RelationSkeleton) elementID() ObjectID { return s.ID }
 
-// Area is an entry in the areas half of a Set.
+// Area is an entry in the areas half of a Set. Rings is zero or more closed
+// polygon rings (each a []geo.Point, first point not required to repeat
+// last); a point is considered inside the area when it's inside an odd
+// number of rings (a simplified even-odd multipolygon rule — see
+// statements/makearea's package doc for the Phase 6 simplifications this
+// implies: no true outer/inner ring role distinction, no multi-polygon
+// relation support beyond what falls out of this rule incidentally).
+// There is no persistent, by-id area index anywhere in this rewrite (see
+// Phase 6 in PLAN.md) — Areas only ever exist as contents of a named Set,
+// produced by make-area and consumed by area-query/coord-query/pivot/
+// map-to-area via ordinary named-set references.
 type Area struct {
-	ID ObjectID
+	ID    ObjectID
+	Tags  map[string]string
+	Rings [][]geo.Point
 }
 
 // Derived is a synthetic element produced by make/convert. There is
