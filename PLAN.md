@@ -350,10 +350,84 @@ intuitive-looking convention, rather than the C++'s actual exclusive-since/inclu
 the C++ contract and this spec's own quirk-preservation goal). `go build ./...` /
 `go vet ./...` / `go test ./...` clean.
 
-### Phase 8 — Root container and output layer
+### Phase 8 — Root container and output layer — done (2026-07-11)
 
-`osm-script`, `print`/`out`, `local`/`ll`/`llb`. Last, since they're exercised indirectly by
-every other phase's tests already and carry the least standalone risk.
+`statements/osmscript`, `statements/print`.
+
+**Top-level scope decision:** neither statement's real job — `osm-script` selecting/configuring
+an `Output_Handler` and injecting a global bbox limitation; `print` serializing a `Set` to
+XML/JSON/CSV through one — has any infrastructure to plug into in this rewrite. There is no
+output/serialization layer anywhere in the codebase; every statement built across all eight
+phases has been tested by asserting on `Set` contents directly, never on serialized text (the
+spec's own recommended test strategy, §3.3 item 1). Building a real output layer now would be
+a substantial new subsystem outside "rewrite the query-execution engine," the scope this whole
+project has targeted. `local`/`ll`/`llb` (`Localize_Statement`, a third output-formatting
+statement) is skipped entirely rather than stubbed — it has zero existing C++ test coverage
+and the same "no output layer" gap.
+
+- `resource`: added `Manager.SetLimits`, a small additive seam — `osm-script` is the one
+  statement in the whole engine that doesn't fit the usual "operates on an already-constructed
+  Manager" shape, since in the real engine it's the thing that owns setting the timeout/
+  element-limit quota in the first place (`rman.set_limits(...)` is the first line of its
+  `execute()`). `SetLimits` lets it do the same here without restructuring how every other
+  statement's tests construct their `resource.Manager`.
+- `statements/osmscript`: ports `eval_number_with_suffix`'s `timeout`/`element-limit` parsing
+  faithfully (base-0 leading integer, then `ki`/`Mi`/`Gi`/`k`/`M`/`G` suffix multipliers,
+  matching whitespace-before-suffix variants) — genuinely useful, testable logic, not deferred.
+  `bbox`/`output`/`output-config`/`date`/`from`/`augmented` are accepted as plain strings with
+  no behavioral wiring (each needs infrastructure — global-bbox injection, output-handler
+  selection, diff-mode — that earlier phases already documented as absent).
+- `statements/print`: attribute parsing/validation only (`from`/`mode`/`limit`/`order`/bbox),
+  plus the one genuinely observable in-memory effect worth implementing: `mode="count"` counts
+  elements per category into an exported `LastCounts` field — a from-scratch design standing
+  in for "print something," not a port. Every other `mode` value is a real `Execute` no-op
+  beyond its already-validated construction (nothing to print without an output channel).
+  `order="qt"` is accepted but behaves identically to `"asc"` — no quadtile spatial index
+  exists to sort by.
+
+Independent review (subagent, no shared context with the implementer) hand-traced the
+suffix-number parser against several C++ edge cases (unrecognized suffix, non-numeric input,
+hex/negative/overflow inputs) and the `SetLimits`/`HealthCheck` interaction, finding no
+correctness bugs — only one weak test assertion (a bbox-validation test that checked
+`HasStaticError()` without pinning the exact message), tightened afterward. `go build ./...` /
+`go vet ./...` / `go test ./...` clean.
+
+## Status: all eight planned phases complete (2026-07-11)
+
+Every phase in this plan has been implemented, independently reviewed, and committed. What's
+deliberately NOT here, by design, tracked above at the point each was deferred rather than
+silently dropped:
+
+- **`for`** (Phase 4b) — needs grouping-by-evaluator-value; nothing downstream needed it yet.
+- **`timeline`/`compare`** (Phase 7) — need full per-element version history (an attic/
+  versioning subsystem) this rewrite's single-current-version data model doesn't have.
+- **`local`/`ll`/`llb`** (Phase 8) — output-formatting statements with no serialization layer
+  to plug into, and zero existing C++ test coverage to pin behavior against.
+- **The full C++ evaluator expression sub-language** (aggregators, string/geometry
+  endomorphisms, ternary, per-member) — `evaluator`'s three types (`Literal`/`TagValue`/
+  `BinaryOp`) cover exactly what `if`/`retro`/`set-prop` needed; extend op-by-op if a later
+  consumer needs more, rather than front-loading the whole ~3700-line C++ subsystem.
+  Front-end parsing (XML/QL text → statement tree) was out of scope from the start (§1.1's
+  contract is the `Statement` tree API itself; every test in this rewrite constructs
+  statements directly via their Go `New` functions, matching the spec's §3.3 item 1 unit-test
+  strategy) — a real front-end would need its own pass.
+- **Real tile-indexed storage** (`Block_Backend`, `Uint32_Index`/`Uint31_Index` computation) —
+  every statement built across all eight phases operates against `store.Transaction`'s
+  full-scan interface instead; this is the single most consistent simplification running
+  through the whole rewrite, documented starting in Phase 1.
+- **A persistent, by-id area database** (Phase 6) — areas exist only as contents of ordinary
+  named `Set`s.
+- **Any output/serialization layer** (Phase 8) — no XML/JSON/CSV writer exists; every
+  statement is tested by asserting on `Set` contents directly.
+
+Every phase's implementation was done by an independent subagent from a brief informed by
+direct C++ source reading, then reviewed by a second subagent with no shared context, with any
+findings fixed (and regression-tested) before committing. Two cross-cutting bugs were caught
+this way and are worth remembering for anyone extending this codebase: Phase 1's scoping
+primitives had their direction backwards for several phases before Phase 4 caught it (fixed
+before any statement depended on them), and Phase 7's `changed`/`user` both had subtly wrong
+boundary/validation logic relative to the real C++ contract that only surfaced under
+independent review, not the implementer's own testing.
 
 ## Test strategy
 

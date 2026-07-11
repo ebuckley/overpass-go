@@ -23,8 +23,10 @@ import (
 	_ "overpass-go/statements/makearea"
 	_ "overpass-go/statements/maptoarea"
 	_ "overpass-go/statements/newer"
+	_ "overpass-go/statements/osmscript"
 	_ "overpass-go/statements/pivot"
 	_ "overpass-go/statements/polygonquery"
+	_ "overpass-go/statements/print"
 	_ "overpass-go/statements/query"
 	_ "overpass-go/statements/retro"
 	_ "overpass-go/statements/setprop"
@@ -44,6 +46,7 @@ func TestAllLeafStatementsRegisterWithoutCollision(t *testing.T) {
 		"set-prop", "make", "convert",
 		"make-area", "pivot", "map-to-area", "area-query", "coord-query",
 		"newer", "changed", "user",
+		"osm-script", "print",
 	}
 	attrsByName := map[string]map[string]string{
 		"id-query":       {"type": "node", "ref": "1"},
@@ -73,6 +76,8 @@ func TestAllLeafStatementsRegisterWithoutCollision(t *testing.T) {
 		"newer":          {"than": "2020-01-01T00:00:00Z"},
 		"changed":        {},
 		"user":           {"type": "node", "uid": "1"},
+		"osm-script":     {},
+		"print":          {},
 	}
 	for _, name := range names {
 		gs := &statement.GlobalSettings{Errors: diagnostics.NewErrorOutput()}

@@ -81,6 +81,22 @@ func (m *Manager) Transaction() store.Transaction {
 	return m.txn
 }
 
+// SetLimits replaces the quota configuration in place — the Go analogue of
+// Resource_Manager::set_limits, which the real engine's osm-script root
+// statement (Phase 8) calls at the very start of execute() to install the
+// timeout/element-limit values it parsed from its own attributes. Unlike
+// most of this rewrite's statements, `osm-script` doesn't fit the usual
+// "operates on an already-constructed Manager" shape cleanly, since in the
+// real engine it's the thing that owns setting these limits in the first
+// place; this setter is the minimal seam that lets it do so without
+// restructuring how Manager is constructed. Existing elapsed time (m.elements/
+// m.startTime) is left untouched — only the budget itself changes, so a
+// HealthCheck call right after SetLimits is judged against the new budget
+// using whatever time/space has already been spent so far.
+func (m *Manager) SetLimits(limits Limits) {
+	m.limits = limits
+}
+
 // PushStackFrame opens a new scope, used on entry to any block-structured
 // statement (union, foreach, for, if, complete, retro).
 func (m *Manager) PushStackFrame() {
