@@ -26,13 +26,17 @@ type identifiable interface {
 	elementID() ObjectID
 }
 
-// NodeSkeleton is a node's identity, version, coordinate, and tags.
+// NodeSkeleton is a node's identity, version, coordinate, tags, and metadata
+// (User/Timestamp — see the doc comment on WaySkeleton's Timestamp field for
+// what this simplifies away).
 type NodeSkeleton struct {
-	ID      ObjectID
-	Version uint32
-	Lat     float64
-	Lon     float64
-	Tags    map[string]string
+	ID        ObjectID
+	Version   uint32
+	Lat       float64
+	Lon       float64
+	Tags      map[string]string
+	User      string
+	Timestamp int64 // Unix seconds; 0 means "unknown/unset"
 }
 
 func (s NodeSkeleton) elementID() ObjectID { return s.ID }
@@ -44,22 +48,36 @@ type RelationMember struct {
 	Role string
 }
 
-// WaySkeleton is a way's identity, version, ordered node references, and tags.
+// WaySkeleton is a way's identity, version, ordered node references, tags,
+// and metadata (User/Timestamp). The real engine stores full version
+// history per element (OSM_Element_Metadata_Skeleton records, one per
+// version, in a separate changelog/meta index) so statements like `user`'s
+// criterion="touched" and `changed`'s since/until range queries can inspect
+// every historical edit; this rewrite's store only ever holds one (the
+// current) version per element, so User/Timestamp here reflect only "the
+// current version's metadata" — see statements/user, statements/changed,
+// statements/newer package docs (Phase 7) for what this simplifies away.
 type WaySkeleton struct {
-	ID       ObjectID
-	Version  uint32
-	NodeRefs []ObjectID
-	Tags     map[string]string
+	ID        ObjectID
+	Version   uint32
+	NodeRefs  []ObjectID
+	Tags      map[string]string
+	User      string
+	Timestamp int64 // Unix seconds; 0 means "unknown/unset"
 }
 
 func (s WaySkeleton) elementID() ObjectID { return s.ID }
 
-// RelationSkeleton is a relation's identity, version, members, and tags.
+// RelationSkeleton is a relation's identity, version, members, tags, and
+// metadata (User/Timestamp — see WaySkeleton's Timestamp doc comment for
+// what this simplifies away).
 type RelationSkeleton struct {
-	ID      ObjectID
-	Version uint32
-	Members []RelationMember
-	Tags    map[string]string
+	ID        ObjectID
+	Version   uint32
+	Members   []RelationMember
+	Tags      map[string]string
+	User      string
+	Timestamp int64 // Unix seconds; 0 means "unknown/unset"
 }
 
 func (s RelationSkeleton) elementID() ObjectID { return s.ID }

@@ -308,11 +308,47 @@ added); `area-query` had a dead, misleadingly-documented `from` attribute that n
 read (removed — `areas` already covers the same "which named set to test against" role the
 real C++ `input` attribute plays). `go build ./...` / `go vet ./...` / `go test ./...` clean.
 
-### Phase 7 — Metadata/temporal statements
+### Phase 7 — Metadata/temporal statements — done (2026-07-11)
 
-`changed`, `user`, `newer`, `timeline`, `compare`. `changed` is the most branch-heavy
-statement in the engine and has zero existing tests — write tests pinning current behavior
-before implementing.
+`statements/newer`, `statements/changed`, `statements/user`.
+
+**Prerequisite data-model extension:** `datatypes.NodeSkeleton`/`WaySkeleton`/`RelationSkeleton`
+gained `User string` and `Timestamp int64` (Unix seconds, 0 = unset) fields. Their doc
+comments spell out the resulting simplification: this rewrite's store only ever holds one
+(current) version per element, not the real engine's full per-version metadata history
+(`OSM_Element_Metadata_Skeleton` records via a changelog/attic index) — so these fields
+reflect only "the current version's metadata."
+
+- `statements/newer`: filters by `Timestamp >= than`; standalone `Execute` is a literal
+  no-op (matches the spec's documented quirk), only usable as a `Query_Constraint`. An
+  empty/unparseable `than` is a static error, matching newer.cc exactly.
+- `statements/changed`: filters by a `(since, until]` range — **exclusive since, inclusive
+  until**, which looks backwards next to the usual half-open convention but is what
+  changed.cc's own two-argument case does (`get_since`/`get_until` both add 1 to the raw
+  attribute value). Deliberately does not port the "auto" keyword, `behave_trivial`, or any
+  diff/attic-mode branching — changed.cc is the most branch-heavy statement in the C++ suite
+  precisely because of that branching, none of which has a counterpart in this rewrite's
+  data model.
+- `statements/user`: `uid`/`uid_N`/`name`/`name_N` (arbitrary arity, mirroring id-query's
+  `ref_N` pattern) matched as raw strings against the `User` field — no separate
+  numeric-uid-vs-username distinction. Exactly one of the uid*/name* attribute families must
+  be given (an XOR, matching user.cc's own validation). `criterion="touched"` is accepted but
+  behaves identically to `"last"` — a direct, documented consequence of the single-version
+  data model (no history to distinguish "currently authored by" from "ever touched by").
+
+**Deferred, not attempted:** `timeline` (one derived element per known version) and `compare`
+(diff/adiff-mode-only delta computation) both fundamentally need per-element version history
+this rewrite doesn't store — building that is a much larger undertaking (effectively an attic/
+versioning subsystem) than this phase's scope, and neither has any existing C++ test coverage
+to pin behavior against either.
+
+Independent review (subagent, no shared context with the implementer) caught two real bugs,
+both fixed and covered by regression tests before commit: `changed`'s since/until boundary
+direction was backwards (an earlier draft had inclusive-since/exclusive-until, the more
+intuitive-looking convention, rather than the C++'s actual exclusive-since/inclusive-until);
+`user` only required "at least one" of uid/name rather than "exactly one" (looser than both
+the C++ contract and this spec's own quirk-preservation goal). `go build ./...` /
+`go vet ./...` / `go test ./...` clean.
 
 ### Phase 8 — Root container and output layer
 

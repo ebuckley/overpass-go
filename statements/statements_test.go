@@ -11,6 +11,7 @@ import (
 	_ "overpass-go/statements/areaquery"
 	_ "overpass-go/statements/around"
 	_ "overpass-go/statements/bboxquery"
+	_ "overpass-go/statements/changed"
 	_ "overpass-go/statements/complete"
 	_ "overpass-go/statements/convert"
 	_ "overpass-go/statements/coordquery"
@@ -21,12 +22,14 @@ import (
 	_ "overpass-go/statements/make"
 	_ "overpass-go/statements/makearea"
 	_ "overpass-go/statements/maptoarea"
+	_ "overpass-go/statements/newer"
 	_ "overpass-go/statements/pivot"
 	_ "overpass-go/statements/polygonquery"
 	_ "overpass-go/statements/query"
 	_ "overpass-go/statements/retro"
 	_ "overpass-go/statements/setprop"
 	_ "overpass-go/statements/union"
+	_ "overpass-go/statements/user"
 
 	"overpass-go/diagnostics"
 	"overpass-go/statement"
@@ -40,6 +43,7 @@ func TestAllLeafStatementsRegisterWithoutCollision(t *testing.T) {
 		"eval-literal", "tag-value", "eval-binary-op",
 		"set-prop", "make", "convert",
 		"make-area", "pivot", "map-to-area", "area-query", "coord-query",
+		"newer", "changed", "user",
 	}
 	attrsByName := map[string]map[string]string{
 		"id-query":       {"type": "node", "ref": "1"},
@@ -66,6 +70,9 @@ func TestAllLeafStatementsRegisterWithoutCollision(t *testing.T) {
 		"map-to-area":    {},
 		"area-query":     {},
 		"coord-query":    {"lat": "0", "lon": "0"},
+		"newer":          {"than": "2020-01-01T00:00:00Z"},
+		"changed":        {},
+		"user":           {"type": "node", "uid": "1"},
 	}
 	for _, name := range names {
 		gs := &statement.GlobalSettings{Errors: diagnostics.NewErrorOutput()}
