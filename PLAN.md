@@ -429,6 +429,125 @@ before any statement depended on them), and Phase 7's `changed`/`user` both had 
 boundary/validation logic relative to the real C++ contract that only surfaced under
 independent review, not the implementer's own testing.
 
+## Phase 9 — `recurse` (prerequisite for the QL parser) — done (2026-07-12)
+
+`statements/recurse`, ported from `recurse.h`/`.cc` (`recurse.test.cc`'s 36 golden cases are
+integration-level, requiring a real generated grid DB fixture the C++ suite builds at test time —
+not reproducible as fixed unit-test data — so this package's own tests instead pin the same
+*behavioral* categories those golden cases exercise, per the spec's §3.3 unit-test strategy, over
+a small hand-built graph). Covers all 19 `RECURSE_*` type constants from recurse.cc — not just the
+~15 that have a standalone QL criterion form (`Criterion_Maker_1`: `w`/`way_link`/`way_cnt`/`r`/
+`bn`/`bw`/`br`), but also `down`/`down-rel`/`up`/`up-rel` (`Criterion_Maker_2`'s `<`/`<<`/`>`/`>>`,
+never standalone in QL) — both are ordinary `type=` attribute values at the statement-tree level
+this phase operates at, and `>` (`rel(1);>;out;`) is one of the most common real-world query
+shapes, so leaving them out would have been a real gap for Phase 10 to inherit. XML `type=`
+attribute parsing, role restriction (`role`/`role-restricted`), position restrictions (`pos`), and
+member-index bounds (`lower`/`upper`) all match recurse.cc's constructor exactly, including two
+verbatim-preserved C++ error-message bugs (the `type` error lists only 12 of 19 accepted values;
+the role error is missing a space before "or") and the spec's documented quirk that an unknown
+`type` is a static error the constructor doesn't bail on, silently yielding an empty `Execute`
+result instead of erroring at run time. Exposes a `QueryConstraint` like every other leaf
+statement — `CollectNodes`/`Collect` are the first real implementation of `query`'s step-1
+"constraint-provided collection" hook (wired since Phase 3 but dead code until now).
+`CollectNodes` for `type="down"`/`"down-rel"` uses a separate node computation
+(`constraintDownNodes`, porting `recurse_down_nodes`) from the one `Execute` uses (`computeDown`/
+`computeDownRel`, porting `add_nw_member_objects`) — the two genuinely differ in the real engine
+(only `Execute`'s path unions the input's own ways into the node computation), a distinction the
+independent review below caught was being collapsed into one shared code path.
+
+Chosen as a prerequisite phase (not folded into Phase 10) because it's an execution-engine gap,
+not a parsing concern — the spec's own catalog (§2) documents it and `recurse.test.cc` has real
+coverage, it just never got ported. Real-world QL is close to unusable without it (`rel(1);>;
+out;` is one of the most common query shapes), so the QL parser (Phase 10) needs it to exist
+first rather than parsing syntax it can't execute.
+
+**Documented simplifications** (deliberate, see the package doc comment):
+- No tile-indexed `Ranges<Uint31_Index>`/`Ranges<Uint32_Index>` prefetch machinery
+  (`get_node_ranges`/`get_way_ranges`/`get_relation_ranges`) — every traversal is one full scan of
+  `store.Transaction`, the same simplification every prior phase carries.
+- No role-string-to-id dictionary (`determine_role_id`): role matching is direct string equality
+  against `datatypes.RelationMember.Role`, so there's no "role never used anywhere, so its id is
+  undefined" failure mode to reproduce — an unrecognized role naturally yields an empty result
+  through ordinary filtering instead, the same observable outcome.
+- `CollectNodes`/`Collect` always return `true` ("handled") whenever the `from` input set exists,
+  even for a type/element combination that produces nothing — this matches
+  `Recurse_Constraint::get_data`'s node overload (which has no final `else` and always returns
+  `true`) but deliberately does not reproduce its way+relation overload's narrower `false` case for
+  a few genuinely-unhandled type/element combinations (including `type="node-wr"`, which
+  recurse.cc's own `get_data` never special-cases at all — a real, if narrow, upstream gap). Every
+  type this package supports produces a deterministic, possibly-empty result, so there's no
+  meaningful "not handled, please full-scan instead" case worth bug-for-bug preserving.
+- `statement.QueryConstraint.Collect`'s `ids` parameter is typed `[]datatypes.Index` (a
+  spatial-bucket key) rather than `[]datatypes.ObjectID` (an element id) — a pre-existing mismatch
+  in `statement/constraint.go` inherited from Phase 1, invisible until now since no earlier
+  statement implemented `Collect`. It can't express an id restriction, so this package's `Collect`
+  ignores it (every current caller passes nil anyway); left as-is rather than widening shared
+  infrastructure beyond this phase's scope — flagged here for whoever touches it next.
+
+Implemented by an independent subagent from a brief informed by direct C++ source reading
+(`recurse.h`/`.cc`, the spec's recurse catalog entry, and `recurse.test.cc` for the type/behavior
+catalog). Independent review (second subagent, no shared context with the implementer, verified
+by hand-tracing against `recurse.cc`/`collect_members.cc` and one throwaway empirical repro)
+caught one real bug before commit: `computeDownRel` (`down-rel`/`>>`) published the union of
+input's own ways and the relation-derived ways as the *way* result, when `recurse.cc`'s
+`RECURSE_DOWN_REL` branch of `execute()` (and `Recurse_Constraint::get_data`'s
+`RECURSE_DOWN_REL`/`QUERY_WAY` branch) only ever publish relation-derived ways — input's own
+ways are unioned into a throwaway set solely to seed node computation, never the way result
+itself (fixed, regression test added: `TestDownRelWayInputDoesNotLeakIntoWayResult`). Review also
+caught that `CollectNodes` shared one node-computation code path for `type="down"`/`"down-rel"`
+between the `Execute` and `QueryConstraint` entry points, when the real engine's `get_data` (used
+only by the `QueryConstraint` path) deliberately omits the input's-own-ways union that
+`execute()`'s path includes (fixed by adding `constraintDownNodes`, a port of
+`recurse_down_nodes`; regression test added: `TestDownQueryConstraintNodesExcludeInputOwnWayNodes`).
+A third finding — the role-restriction error message's claimed verbatim-preserved bug list
+included dropping `"way-relation"` from the value list, but the real C++ string does include it;
+that omission was a transcription error introduced during the port, not a real quirk — was also
+fixed (message and its pinning test corrected). `go build ./...` / `go vet ./...` /
+`go test ./...` clean.
+
+## Phase 10 — Overpass QL text parser (new top-level `ql` package) — planned
+
+Scope: QL text → the existing `Statement` tree via `statement.Create`/`AddStatement`, matching
+spec §1.7's "one factory, one tree" contract. The XML front-end (`expat`/SAX → `Statement` tree)
+is explicitly out of scope for this plan — deferred as a separately-scoped phase if ever needed;
+QL is what "type a query into it" means in practice (Overpass Turbo, ad-hoc queries).
+
+- **10a — Lexer.** Port `Comment_Replacer`+`Whitespace_Compressor`+`Tokenizer`
+  (`expat/map_ql_input.cc`) as one rune-by-rune state machine yielding `Token{Text, Line, Col}`.
+  Exact rules to preserve: `//`/`/* */` stripped respecting quote state, whitespace collapsed
+  respecting quote state, identifiers `[A-Za-z_]\w*`, numbers (with `.`/`e-?` exponent, unary
+  minus only when a digit follows, else falls through to the `->` probe), single/double-quoted
+  strings with backslash escapes kept raw (unescaping deferred to the token consumer, matching
+  `get_text_token`), two-char operator probes (`::`, `==`, `!=`, `||`, `&&`, `<<`/`<=`,
+  `>>`/`>=`, `->`), everything else single-rune tokens.
+- **10b — Token-tree expression parser.** Port `Token_Tree`/`Token_Node_Ptr`
+  (`frontend/tokenizer_utils.cc`) — the shared precedence-climbing parser used both for
+  criterion argument lists (`(around:100)`, `(id:1,2,3)`) and the evaluator expression language
+  (`if`, set-prop values). Produces a parse-time tree distinct from `evaluator.Evaluator`
+  (runtime evaluation vs. pure syntax), with accessors mirroring `function_name()`/`lhs()`/
+  `rhs()`.
+- **10c — `parse_statement`/`parse_query` core.** Type-keyword + filter-chain grammar:
+  `node`/`way`/`relation`/`nwr`/`nw`/`wr`/`nr`/`derived`/`area`, `.from` set references,
+  `[k=v]`/`[k!=v]`/`[k~re]`/`[!k]` bracket filters → `has-kv` variants, `(...)` criterion
+  clauses dispatched to a Go `Criterion_Maker`-style registry keyed by QL keyword (separate
+  from `statement.Register`'s tag-name registry), `->.into` output naming. Wires criteria for
+  every already-ported leaf statement (id-query, around, user, newer, changed, bbox/polygon)
+  plus recurse's two criterion forms from Phase 9.
+- **10d — Control-flow blocks.** `collect_substatements`/`collect_substatements_and_probe` →
+  union `(...)`/`{...}`, difference `(A - B)`, `foreach{...}`, `complete(maxnum){...}`,
+  `if`/`else`, `retro` — statements already exist (Phase 4a/4b), pure grammar wiring.
+- **10e — Synthesis statements.** `make`/`convert` QL form (`make foo::=1, x=y;`) layered on
+  the Phase 10b expression parser feeding `evaluator`/`setprop`.
+- **10f — Area subsystem QL syntax.** `is_in(lat,lon)` → coord-query, `map_to_area`, area
+  criterion form for area-query.
+- **10g — Root/output.** `[out:json][timeout:25];` settings header → osm-script attributes,
+  `out` statement modifiers (`body`/`geom`/`qt`/count/limit) → print.
+
+Each sub-phase gets unit tests parsing QL snippets and asserting on the resulting `Statement`
+tree shape (mirrors this project's existing per-statement test style); 10c+10d together are the
+first point a realistic multi-statement query becomes parseable end-to-end, so integration tests
+land there.
+
 ## Test strategy
 
 Per statement: unit tests against a fixed `attributes` map + fake in-memory

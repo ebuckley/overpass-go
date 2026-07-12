@@ -28,6 +28,7 @@ import (
 	_ "overpass-go/statements/polygonquery"
 	_ "overpass-go/statements/print"
 	_ "overpass-go/statements/query"
+	_ "overpass-go/statements/recurse"
 	_ "overpass-go/statements/retro"
 	_ "overpass-go/statements/setprop"
 	_ "overpass-go/statements/union"
@@ -41,6 +42,7 @@ func TestAllLeafStatementsRegisterWithoutCollision(t *testing.T) {
 	names := []string{
 		"id-query", "bbox-query", "polygon-query", "around", "query", "has-kv",
 		"union", "foreach", "complete", "difference",
+		"recurse",
 		"if", "else", "retro",
 		"eval-literal", "tag-value", "eval-binary-op",
 		"set-prop", "make", "convert",
@@ -59,6 +61,7 @@ func TestAllLeafStatementsRegisterWithoutCollision(t *testing.T) {
 		"foreach":        {},
 		"complete":       {},
 		"difference":     {},
+		"recurse":        {"type": "way-node"},
 		"if":             {},
 		"else":           {},
 		"retro":          {},
