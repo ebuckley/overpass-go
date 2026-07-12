@@ -505,43 +505,98 @@ that omission was a transcription error introduced during the port, not a real q
 fixed (message and its pinning test corrected). `go build ./...` / `go vet ./...` /
 `go test ./...` clean.
 
-## Phase 10 — Overpass QL text parser (new top-level `ql` package) — planned
+## Phase 10 — Overpass QL text parser (new top-level `ql` package) — in progress
 
 Scope: QL text → the existing `Statement` tree via `statement.Create`/`AddStatement`, matching
 spec §1.7's "one factory, one tree" contract. The XML front-end (`expat`/SAX → `Statement` tree)
 is explicitly out of scope for this plan — deferred as a separately-scoped phase if ever needed;
 QL is what "type a query into it" means in practice (Overpass Turbo, ad-hoc queries).
 
-- **10a — Lexer.** Port `Comment_Replacer`+`Whitespace_Compressor`+`Tokenizer`
-  (`expat/map_ql_input.cc`) as one rune-by-rune state machine yielding `Token{Text, Line, Col}`.
-  Exact rules to preserve: `//`/`/* */` stripped respecting quote state, whitespace collapsed
-  respecting quote state, identifiers `[A-Za-z_]\w*`, numbers (with `.`/`e-?` exponent, unary
-  minus only when a digit follows, else falls through to the `->` probe), single/double-quoted
-  strings with backslash escapes kept raw (unescaping deferred to the token consumer, matching
-  `get_text_token`), two-char operator probes (`::`, `==`, `!=`, `||`, `&&`, `<<`/`<=`,
-  `>>`/`>=`, `->`), everything else single-rune tokens.
-- **10b — Token-tree expression parser.** Port `Token_Tree`/`Token_Node_Ptr`
-  (`frontend/tokenizer_utils.cc`) — the shared precedence-climbing parser used both for
-  criterion argument lists (`(around:100)`, `(id:1,2,3)`) and the evaluator expression language
-  (`if`, set-prop values). Produces a parse-time tree distinct from `evaluator.Evaluator`
-  (runtime evaluation vs. pure syntax), with accessors mirroring `function_name()`/`lhs()`/
-  `rhs()`.
-- **10c — `parse_statement`/`parse_query` core.** Type-keyword + filter-chain grammar:
-  `node`/`way`/`relation`/`nwr`/`nw`/`wr`/`nr`/`derived`/`area`, `.from` set references,
-  `[k=v]`/`[k!=v]`/`[k~re]`/`[!k]` bracket filters → `has-kv` variants, `(...)` criterion
-  clauses dispatched to a Go `Criterion_Maker`-style registry keyed by QL keyword (separate
-  from `statement.Register`'s tag-name registry), `->.into` output naming. Wires criteria for
-  every already-ported leaf statement (id-query, around, user, newer, changed, bbox/polygon)
-  plus recurse's two criterion forms from Phase 9.
-- **10d — Control-flow blocks.** `collect_substatements`/`collect_substatements_and_probe` →
-  union `(...)`/`{...}`, difference `(A - B)`, `foreach{...}`, `complete(maxnum){...}`,
-  `if`/`else`, `retro` — statements already exist (Phase 4a/4b), pure grammar wiring.
-- **10e — Synthesis statements.** `make`/`convert` QL form (`make foo::=1, x=y;`) layered on
-  the Phase 10b expression parser feeding `evaluator`/`setprop`.
-- **10f — Area subsystem QL syntax.** `is_in(lat,lon)` → coord-query, `map_to_area`, area
-  criterion form for area-query.
-- **10g — Root/output.** `[out:json][timeout:25];` settings header → osm-script attributes,
-  `out` statement modifiers (`body`/`geom`/`qt`/count/limit) → print.
+### 10a — Lexer — done (2026-07-12)
+
+`ql.Lexer` (`ql/lexer.go`), a new top-level package (not under `statements/` — a shared
+front-end subsystem, like `evaluator` is a shared sub-language subsystem). Ports the combined
+character-level semantics of `Comment_Replacer`+`Whitespace_Compressor`+`Tokenizer`
+(`expat/map_ql_input.cc`) as a single rune-by-rune state machine — a deliberate shape change
+from the C++'s three composed streaming layers (which exist there to support a single-pass
+`std::istream`; this rewrite always has the whole QL source as an in-memory string, so there's
+no reason to keep that architecture) rather than a change in observable behavior. Preserves:
+`//`/`/* */` comment stripping respecting quote state (a comment marker inside a string literal
+is left alone, and vice versa — verified this holds under independent review, including for
+adversarial constructions like a comment containing what looks like a string quote), whitespace
+collapsing, identifiers `[A-Za-z_]\w*`, numbers (digit-leading or `-`+digit/`.`, `.` and `e-?`
+exponent parts, with a bare `-` not followed by a digit/`.` correctly falling through to the
+`->` two-char probe instead), single/double-quoted strings with backslash escapes kept raw
+(unescaping is 10b/10c's concern, matching the C++ split between `Tokenizer::get`'s raw output
+and `get_text_token`'s decoding), two-char operator probes (`::`, `==`, `!=`, `||`, `&&`,
+`<<`/`<=`, `>>`/`>=`, `->`) with correct fallback to the 1-char form, and one token per Unicode
+codepoint for everything else — including matching the C++'s own leading-byte-only UTF-8 length
+detection (`cppUTF8Len`) rather than Go's fully-validating `utf8.DecodeRuneInString`, so
+malformed (not merely truncated) UTF-8 groups into the same token boundaries C++ would produce.
+An unterminated `/* ...` block comment or unterminated quoted string consumes to EOF without
+error, matching the C++'s own lack of an unterminated-comment/-string error path.
+
+**Documented simplifications** (two obscure C++ line/col bookkeeping quirks, deliberately not
+reproduced — see the package doc comment and `Lexer`'s in-code comments for the exact spots):
+a `//` comment that hits EOF without a trailing newline still double-counts a line in C++, with
+no observable effect since no token follows it to carry the miscounted position; and C++'s
+`Comment_Replacer` undercounts the column (and, for an escaped literal newline, skips a line
+increment) for the character immediately following a `\` inside a quoted string, a genuine C++
+bookkeeping bug rather than an intentional quirk, not worth reproducing since no golden fixture
+in this rewrite compares diagnostic column numbers.
+
+Implemented by an independent subagent from a brief informed by direct C++ source reading
+(`map_ql_input.cc`, `tokenizer_utils.h`). Independent review (second subagent, no shared
+context, verified by hand-tracing plus a throwaway empirical repro against the compiled C++
+branch in question) caught one real divergence before commit: the lexer's "everything else"
+token branch used Go's fully-validating `utf8.DecodeRuneInString` for malformed UTF-8, which
+rejects bad continuation bytes and disagrees with C++'s byte-count-only leading-byte check on
+where token boundaries fall for genuinely malformed (not just truncated) input — fixed by adding
+`cppUTF8Len`/`advanceCppBytes`, an exact port of the C++'s leading-byte-and-remaining-length
+logic (regression test added: `TestMalformedUTF8MatchesCppByteCountNotFullValidation`). Review
+also flagged the escaped-character line/col undercount above (a real, if narrow, additional
+divergence beyond the already-documented `//`-at-EOF one) as worth documenting explicitly rather
+than leaving implicit, and a missing regression test pinning that `/* */` doesn't nest (no bug
+found there — added `TestBlockCommentsDoNotNest` as coverage for a property a future refactor
+could easily break). `go build ./...` / `go vet ./...` / `go test ./...` clean; `ql` package
+coverage 99%+.
+
+### 10b — Token-tree expression parser — planned
+
+Port `Token_Tree`/`Token_Node_Ptr` (`frontend/tokenizer_utils.cc`) — the shared
+precedence-climbing parser used both for criterion argument lists (`(around:100)`,
+`(id:1,2,3)`) and the evaluator expression language (`if`, set-prop values). Produces a
+parse-time tree distinct from `evaluator.Evaluator` (runtime evaluation vs. pure syntax), with
+accessors mirroring `function_name()`/`lhs()`/`rhs()`.
+
+### 10c — `parse_statement`/`parse_query` core — planned
+
+Type-keyword + filter-chain grammar: `node`/`way`/`relation`/`nwr`/`nw`/`wr`/`nr`/`derived`/
+`area`, `.from` set references, `[k=v]`/`[k!=v]`/`[k~re]`/`[!k]` bracket filters → `has-kv`
+variants, `(...)` criterion clauses dispatched to a Go `Criterion_Maker`-style registry keyed
+by QL keyword (separate from `statement.Register`'s tag-name registry), `->.into` output
+naming. Wires criteria for every already-ported leaf statement (id-query, around, user, newer,
+changed, bbox/polygon) plus recurse's two criterion forms from Phase 9.
+
+### 10d — Control-flow blocks — planned
+
+`collect_substatements`/`collect_substatements_and_probe` → union `(...)`/`{...}`, difference
+`(A - B)`, `foreach{...}`, `complete(maxnum){...}`, `if`/`else`, `retro` — statements already
+exist (Phase 4a/4b), pure grammar wiring.
+
+### 10e — Synthesis statements — planned
+
+`make`/`convert` QL form (`make foo::=1, x=y;`) layered on the Phase 10b expression parser
+feeding `evaluator`/`setprop`.
+
+### 10f — Area subsystem QL syntax — planned
+
+`is_in(lat,lon)` → coord-query, `map_to_area`, area criterion form for area-query.
+
+### 10g — Root/output — planned
+
+`[out:json][timeout:25];` settings header → osm-script attributes, `out` statement modifiers
+(`body`/`geom`/`qt`/count/limit) → print.
 
 Each sub-phase gets unit tests parsing QL snippets and asserting on the resulting `Statement`
 tree shape (mirrors this project's existing per-statement test style); 10c+10d together are the
