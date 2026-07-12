@@ -561,13 +561,53 @@ found there — added `TestBlockCommentsDoNotNest` as coverage for a property a 
 could easily break). `go build ./...` / `go vet ./...` / `go test ./...` clean; `ql` package
 coverage 99%+.
 
-### 10b — Token-tree expression parser — planned
+### 10b — Token-tree expression parser — done (2026-07-12)
 
-Port `Token_Tree`/`Token_Node_Ptr` (`frontend/tokenizer_utils.cc`) — the shared
-precedence-climbing parser used both for criterion argument lists (`(around:100)`,
-`(id:1,2,3)`) and the evaluator expression language (`if`, set-prop values). Produces a
-parse-time tree distinct from `evaluator.Evaluator` (runtime evaluation vs. pure syntax), with
-accessors mirroring `function_name()`/`lhs()`/`rhs()`.
+`ql.Tree`/`ql.NodePtr` (`ql/tree.go`, same package as the 10a lexer), ported from
+`Token_Tree`/`Token_Node_Ptr` (`frontend/tokenizer_utils.cc` lines 200-543) — a generic,
+statement-agnostic precedence-climbing (shunting-yard-style) expression-tree builder consumed
+by later sub-phases for both criterion argument lists (`(around:100)`, `(id:1,2,3)`) and,
+eventually, the evaluator expression language (`if`, set-prop values). Produces a parse-time
+tree distinct from `evaluator.Evaluator` (runtime evaluation vs. pure syntax). Array-based tree
+representation ported faithfully (not just its behavior): index 0 is a permanent sentinel root,
+and a `Lhs`/`Rhs` of 0 means "no child" throughout, matching the C++'s `std::vector<Token_Node>`
++ index-as-pointer shape exactly, since later phases need to walk this tree structurally.
+
+Ported exactly, including several easy-to-get-backwards quirks verified correct by independent
+review's hand-tracing: the operator-priority table (`,`=1 lowest through `::`=15 highest) and
+its stack-pop-while-`>=`-priority precedence-climbing loop; the "any open-bracket-type on the
+stack satisfies any closer" quirk (`(a]` closes cleanly, no type-checking, matching the C++'s
+lack of it); `parenthesisExpected`'s early-return-without-consuming behavior for an unmatched
+closer (vs. recording `"Unmatched X"` and continuing when not expected); the split-leading-minus
+quirk, where a lexer token like `"-5"` (Phase 10a's lexer always folds a leading `-` into a
+number when a digit/`.` follows, regardless of context) gets re-split into a binary `-` node
+plus its numeric remainder whenever a left operand already exists at the attachment point —
+verified `3-5` and `3 - 5` produce structurally identical trees; and the splice-copy second
+constructor (`NewSplicedTree`, ports `Token_Tree(root, exclude)` + `add_tree_node`), which
+recursively copies a subtree while promoting one excluded node's own `Rhs`-subtree into its
+place. The four `Assert*`/`FunctionName` accessor methods and `FindLeftmostToken`/
+`FindLeftmostButOne` free functions are ported with exact C++ error-message text, including the
+`"Operator expected, but \"X\"found."` missing-space typo.
+
+**Documented simplification:** this rewrite's `diagnostics.ErrorOutput.AddStaticError` (the
+established error-recording convention throughout every prior phase) is message-only — no line
+number parameter exists in that channel yet, unlike the C++'s `add_parse_error(msg, line)`. Every
+parse error's exact message text is preserved, but not threaded with a line number; each `Node`
+still carries its source `Token`'s `Line`/`Col`, so the information isn't lost, just not yet
+plumbed into `diagnostics`. Revisit if/when a later sub-phase's error reporting needs it.
+
+Implemented by an independent subagent from a brief informed by direct C++ source reading
+(`tokenizer_utils.cc`/`.h`) that included a full hand-trace of the precedence-climbing algorithm
+and every quirk above, since this is exactly the kind of fiddly stack/index logic where a small
+mistake produces a plausible-but-wrong tree for some inputs and not others. Independent review
+(second subagent, no shared context, verified via its own hand-traces plus throwaway empirical
+tests against the real package, all removed afterward) found no correctness bugs — every
+scenario it specifically targeted (precedence nesting, the split-minus quirk, bracket-type
+mismatch, the `.`-vs-`(` branch difference in `AssertHasArguments`/`AssertHasInputSet`, the two
+claimed-dead-code branches) checked out. Only a minor test-coverage gap was flagged (the
+splice constructor's "excluded node absent from the subtree → faithful full copy" path had no
+dedicated test) and was closed afterward (`TestNewSplicedTreeExcludeNotPresentYieldsFaithfulCopy`).
+`go build ./...` / `go vet ./...` / `go test ./...` clean; `ql` package coverage 97%+.
 
 ### 10c — `parse_statement`/`parse_query` core — planned
 
