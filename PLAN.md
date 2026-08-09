@@ -505,7 +505,7 @@ that omission was a transcription error introduced during the port, not a real q
 fixed (message and its pinning test corrected). `go build ./...` / `go vet ./...` /
 `go test ./...` clean.
 
-## Phase 10 — Overpass QL text parser (new top-level `ql` package) — in progress
+## Phase 10 — Overpass QL text parser (new top-level `ql` package) — done (2026-07-12)
 
 Scope: QL text → the existing `Statement` tree via `statement.Create`/`AddStatement`, matching
 spec §1.7's "one factory, one tree" contract. The XML front-end (`expat`/SAX → `Statement` tree)
@@ -609,39 +609,284 @@ splice constructor's "excluded node absent from the subtree → faithful full co
 dedicated test) and was closed afterward (`TestNewSplicedTreeExcludeNotPresentYieldsFaithfulCopy`).
 `go build ./...` / `go vet ./...` / `go test ./...` clean; `ql` package coverage 97%+.
 
-### 10c — `parse_statement`/`parse_query` core — planned
+### 10c-1 — `parse_statement`/`parse_query` core + criterion registry — done (2026-07-12)
 
-Type-keyword + filter-chain grammar: `node`/`way`/`relation`/`nwr`/`nw`/`wr`/`nr`/`derived`/
-`area`, `.from` set references, `[k=v]`/`[k!=v]`/`[k~re]`/`[!k]` bracket filters → `has-kv`
-variants, `(...)` criterion clauses dispatched to a Go `Criterion_Maker`-style registry keyed
-by QL keyword (separate from `statement.Register`'s tag-name registry), `->.into` output
-naming. Wires criteria for every already-ported leaf statement (id-query, around, user, newer,
-changed, bbox/polygon) plus recurse's two criterion forms from Phase 9.
+`ql.ParseStatement` (`ql/parser.go`, ported from `map_ql_parser.cc`'s `parse_statement`/
+`parse_query`/`parse_full_recurse`/`probe_into`/`probe_from`) plus the criterion-maker registry
+(`ql/criterion.go`, ported from `Statement::Criterion_Maker` + `Factory::create_criterion`).
+Covers the type-keyword + filter-chain grammar: `node`/`way`/`relation`(+`rel` alias)/`nwr`/
+`nw`/`wr`/`nr`/`derived`/`area`, both `.from` word orders (`.foo node[...]` and `node.foo[...]`,
+which are two independent checks in the C++, not one), all six bracket-filter shapes
+(`[k]`/`[!k]`/`[k=v]`/`[k!=v]`/`[k~re]`/`[~kre~vre]`, each with the optional `,i`) → the
+corresponding `has-kv` attribute combination, `(...)` criterion clauses dispatched through the
+registry (including the numeric-override rule that infers `bbox` for a bare comma-rooted number
+list and `id` for a bare single number), `->.into` naming, the bare recurse operators
+`<`/`<<`/`>`/`>>` → Phase 9's `recurse`, and all five of `parse_query`'s result shapes (empty /
+single-clause collapse / standalone-criterion / wrapped-criterion / general wrapped-substatement
+case). Quirks preserved: `[k=]`'s clause is silently dropped rather than matching the empty
+string (so `node[amenity=];` degrades into the "An empty query is not allowed" error), and
+`create_query_substatement`'s item branch hard-codes `into="_"` regardless of the `into` handed
+to it.
 
-### 10d — Control-flow blocks — planned
+The registry lives in package `ql` (not `statement`) because leaf-statement packages must import
+it to self-register their QL keyword, and the `statement*` packages must never depend on `ql`.
+Only `id` is wired this sub-phase (`statements/idquery/criterion.go`, porting
+`Id_Query_Statement::Criterion_Maker`), as an end-to-end proof of the mechanism — a criterion
+resolving to any other keyword records `"Unknown query clause"`, which is itself what pins that
+dispatch picked the right keyword (see `TestBareNumberListYieldsBboxNotID`).
 
-`collect_substatements`/`collect_substatements_and_probe` → union `(...)`/`{...}`, difference
-`(A - B)`, `foreach{...}`, `complete(maxnum){...}`, `if`/`else`, `retro` — statements already
-exist (Phase 4a/4b), pure grammar wiring.
+**New statement:** `statements/item` (`Item_Statement`, `item.h`/`.cc`) — not previously ported,
+but both a bare `.foo;` and a `type.from[...]` query's implicit set restriction resolve to it, so
+it was a prerequisite rather than a Phase 10d concern. Its `QueryConstraint` is the first one that
+delivers `query`'s candidate elements out of a *named set* rather than out of the store, which
+makes one long-standing design difference observable for the first time: the C++'s Sets hold
+tagless skeletons and `query.cc` re-reads tags from the DB (`Tag_Store`) at filter time, whereas
+here tags live in the skeleton and travel with the set (PLAN's Phase 3 note). Every set built by
+a real statement holds store-fetched skeletons, so the two agree in any actual pipeline — they
+differ only for a set whose skeletons never came from the store, which is unreachable from QL and
+was only reachable via a hand-built test fixture (one such fixture existed, and was the one
+failing test this sub-phase closed out with). Documented on `item.Statement.QueryConstraint`.
 
-### 10e — Synthesis statements — planned
+**Documented simplifications** (all in `ql/parser.go`'s doc comments): `readRawIdentifier` skips
+`get_identifier_token`'s `[A-Za-z_]`-leading validation (nothing in this grammar depends on
+rejecting a malformed set name); `expectAfter` is a single-target port of `clear_until_after`
+rather than its full 5-arity overload family (only the always-consume shape this grammar needs);
+`readTextToken` decodes `\n`/`\t` and takes every other backslash escape literally, but doesn't
+decode `\uXXXX` (`decode_to_utf8`'s job, deferred until something needs it); and the five
+`Statement_Text` has-kv shapes are collapsed into one Go `clause` type since all five build the
+same `has-kv` statement. Statements this phase doesn't implement (union/foreach/if/make/out/…)
+aren't special-cased at all, so their leading keyword falls through to type validation and
+records `Unknown type "…"` — the same thing the real `parse_statement` does with a keyword it
+doesn't recognize, since it has no syntax-error catch-all.
 
-`make`/`convert` QL form (`make foo::=1, x=y;`) layered on the Phase 10b expression parser
-feeding `evaluator`/`setprop`.
+`go build ./...` / `go vet ./...` / `go test ./...` clean; `ql` package coverage 96.8%
+(remaining uncovered lines are unreachable defensive branches), `statements/item` 100%.
 
-### 10f — Area subsystem QL syntax — planned
+### 10c-2 — remaining criterion makers — done (2026-07-12)
 
-`is_in(lat,lon)` → coord-query, `map_to_area`, area criterion form for area-query.
+Every other already-ported leaf statement now registers its QL criterion form against 10c-1's
+registry, each as a `criterion.go` alongside the statement it builds (the file layout
+`statements/idquery/criterion.go` established): `around` (around.cc:392-448), `bbox`
+(bbox_query.cc:99-139), `poly` (polygon_query.cc:228-243), `newer` (newer.cc:134-148), `changed`
+(changed.cc:37-80), `user`/`uid`/`user_touched`/`uid_touched` — one maker, four keywords
+(user.cc:269-319) — and recurse's two makers (recurse.cc:61-209 and 212-250): `w`/`way_link`/
+`way_cnt`/`r`/`bn`/`bw`/`br` plus the four operators as criteria. With this, every criterion
+keyword the C++ registers outside the area subsystem (10f's `area`/`pivot`) is wired.
 
-### 10g — Root/output — planned
+`decode_json` (frontend/decode_text.cc:65-95) is now `ql.DecodeJSON`, exported because the makers
+live outside package `ql` and need it for exactly the tokens the C++ decodes (around's radius,
+poly's bounds, the timestamps, user's names, recurse's role) — `readTextToken`'s previously
+private version was the same function.
 
-`[out:json][timeout:25];` settings header → osm-script attributes, `out` statement modifiers
-(`body`/`geom`/`qt`/count/limit) → print.
+Quirks and divergences preserved (each with an in-code comment at the spot):
+- Argument lists come off the comma spine right-to-left, and the makers differ in whether they
+  reverse them: id-query, user and around's coordinates do, recurse's role/position list does
+  not — so `(w:2,3)` produces `pos="3,2"`. Order carries no meaning downstream, but the
+  attribute map is observable, so it's reproduced rather than tidied.
+- `user`'s emit loop never advances past the first user before numbering, so `users[0]` lands in
+  both the unnumbered attribute and the `_1` one (`name="Alice"`, `name_1="Alice"`,
+  `name_2="Bob"`). Harmless — both implementations collect into a set — but preserved.
+- `poly` and `newer` answer malformed input with a bare `return 0` and no diagnostic at all;
+  `(newer);` therefore parses to no statement and no error, exactly as in the C++.
+- Two `roles.back()` reads in recurse's maker are unguarded in the C++ and reachable with an
+  empty vector (`rel(r.s:1-2)` takes the numeric-range branch, which pushes no role) — undefined
+  behavior rather than intent, so this port substitutes an empty role, which recurse's own
+  role validation then handles.
+- The C++'s "A recursion of type 'way_cnt' or 'way_link' must have a parameter." error sits
+  inside a branch that re-tests an already-true condition, making it unreachable; it has no
+  counterpart here.
+- Recurse's `Criterion_Maker_2` input-set branch is ported but unreachable through this grammar
+  in either implementation: a criterion clause opening with an operator has no left operand, so
+  `(>.foo)` parses the operator as unary with `.foo` as its *right* child, and `(.foo>)`
+  dispatches on a leftmost `.` registered under no keyword ("Unknown query clause"). The
+  statement form `.foo >;` is how a non-default input set is written. Kept, since silently
+  dropping a dead C++ branch is exactly the sort of divergence this port avoids.
+- `(changed)` passes `since=until="auto"` straight through as the C++ does, and this rewrite's
+  `changed` deliberately doesn't implement `auto` (PLAN Phase 7 / the package doc), so
+  `node(changed);` surfaces changed's own invalid-timestamp error. That's the documented gap
+  reporting itself, not a parser bug — special-casing it in the maker would only relabel it.
 
-Each sub-phase gets unit tests parsing QL snippets and asserting on the resulting `Statement`
-tree shape (mirrors this project's existing per-statement test style); 10c+10d together are the
-first point a realistic multi-statement query becomes parseable end-to-end, so integration tests
-land there.
+Tests: `ql/criterion_makers_test.go`, one QL snippet per keyword parsed *and executed* against a
+fixture store, plus each maker's error paths pinned to their exact C++ message text. Phase
+10c-1's `TestBareNumberListYieldsBboxNotID` (which pinned the numeric-override rule indirectly,
+via "Unknown query clause", because bbox had no maker yet) is superseded by
+`TestBboxCriterionFromBareNumberList`, which asserts on the resulting bbox-query directly.
+`gofmt`/`go build ./...` / `go vet ./...` / `go test ./...` clean; every criterion maker at 100%
+line coverage except three unreachable defensive branches (two `default: return nil`s and the
+dead input-set branch above).
+
+### 10d-1 — Control-flow blocks without an evaluator condition — done (2026-07-12)
+
+`ql/blocks.go`, porting `collect_substatements` (map_ql_parser.cc:71-92),
+`collect_substatements_and_probe` (94-140), `parse_union` (467-490), `parse_foreach` (493-513)
+and `parse_complete` (557-584): union `(a;b;)`, difference `(a; - b;)` (the same grammar, probed
+for a `-` between the first two operands), `foreach.from->.into{...}` and
+`complete(maxnum).from->.into{...}`. Both block spellings (`{...}` and `(...)`) are accepted
+wherever the C++ accepts them, with the closer chosen from whichever opener turned up.
+`parse_statement` gained the depth parameter it needs for the C++'s own 1024-level nesting limit
+(`parseStatementAt`; `ParseStatement` is now its depth-0 entry point), including the C++'s
+non-uniform increments — `parse_complete` passes `depth` where `parse_foreach` passes `depth+1`,
+reproduced as-is since it is only observable at the limit.
+
+`expectAfter` grew into `expectOneOf`, covering `clear_until_after`'s 1- and 2-target forms with
+an explicit consume/don't-consume flag (the block-opener probe must not consume, so that the
+matching closer can be chosen). The 3- and 4-target overloads still aren't ported — nothing in
+the grammar reaches them.
+
+**Deliberate divergence (a hang the C++ has):** both C++ `collect_substatements` loops re-test
+only the closing token, so when `parse_statement` returns without consuming anything — which is
+exactly what its own nesting-depth bail-out does — the C++ spins forever. Every loop here goes
+through `parseSubstatement`, which reports whether the call consumed input, and breaks if it
+didn't. `TestNestingDepthLimit` pins both the message and that the parse terminates.
+
+Also documented: this rewrite still has no top-level script loop
+(`generic_parse_and_validate_map_ql`), so a *sequence* of statements (`node[x]; out;`) is not yet
+parseable — `ParseStatement` parses exactly one. That driver belongs with 10g's settings header.
+The earlier note under "Each sub-phase gets unit tests" claiming 10c+10d would make a realistic
+multi-statement query parseable was therefore too optimistic by one sub-phase; a realistic
+*single* statement (union of filtered queries with criteria, into a named set) does work now, and
+is pinned as `TestIntegrationUnionOfFilteredQueries`.
+
+`gofmt`/`go build ./...` / `go vet ./...` / `go test ./...` clean; `ql` package coverage 97.1%.
+
+### 10d-2 — `if`/`else`/`retro` — done (2026-07-12)
+
+`parseIf`/`parseRetro` in `ql/blocks.go`, porting parse_if (map_ql_parser.cc:586-621) and
+parse_retro (624-648). Structurally the same as 10d-1's blocks; what unblocked them was the
+evaluator-expression parser (10e-1 below), which their `(<expr>)` condition goes through. The
+`else` half is attached the way the C++ attaches it — a marker `else` statement followed by the
+else block's own statements, all flat children of the same `if`, which is exactly the shape
+statements/ifelse's `AddStatement` already switched on. Preserved: the C++ emits that marker only
+for a *non-empty* else block, so `if (...) {...} else {}` produces the same tree as no else at
+all.
+
+One consequence worth pinning (and pinned): `parse_if` attaches its condition only if one was
+built, so an empty condition (`if () {...}`) lets the block's first statement land in the
+criterion slot, where `if` reports "An If statement must have an Evaluator as first sub-statement."
+That is the C++'s behavior too, not a gap in the port.
+
+### 10e-1 — QL evaluator-expression parser — done (2026-07-12)
+
+`ql/value.go` (`ParseValueTree` + the `createEvaluator` dispatch and its `RegisterEvaluator`
+registry — the third registry in this rewrite, after statement names and QL criteria), plus the
+makers that populate it: `evaluator/ql.go` (fixed value, `t["key"]` tag lookup, `==`/`!=`) and
+`statements/setprop/ql.go` (the `=`/`!` property assignments, which are *evaluators* in the C++
+grammar, not a statement form). Ports parse_value_tree (map_ql_parser.cc:146-156), the dispatch
+half of `Statement::Factory::create_evaluator` (statement.cc:218-312), and the individual makers
+at tag_value.cc:28-50 / 137-172, evaluator.h:400-420 + binary_operators.cc:41-63, and
+set_prop.cc:28-113.
+
+**This is a small port of a small subsystem, on purpose.** The `evaluator` package is itself a
+documented stand-in (PLAN's Phase 4b) for the C++'s ~20-file expression sub-language, so this
+parser reaches exactly the three evaluators that exist. Not ported, each with its reason in
+`ql/value.go`'s doc comment:
+
+- `Return_Type_Checker` — every evaluator here is string-valued, so the check always passes.
+- `QL_Context`'s element-context half (`assert_element_in_context`, evaluator.cc:31-45). The C++
+  rejects an evaluator that reads "the current element" where there is no current element; this
+  rewrite's tag lookup reads the first element of a *named set* instead (evaluator's package doc),
+  so there is no context in which it is meaningless. `EvalContext` keeps only the distinction that
+  does change behavior — make's property list vs. convert's vs. everything else — which is what
+  set-prop's own maker gates on.
+- The maker-*list* per token and `stmt_from_tree_node`'s ambiguity detection: with one maker per
+  token there is nothing to disambiguate.
+- `maker_by_func_name` (the `func(args)` form) and the `.`-rooted member/runtime-value forms: no
+  such evaluator exists here to register.
+
+**Two divergences that are visible to a user**, both reported rather than silently mis-handled:
+a computed tag key (`t[t["ref"]]`) is a static error, since this rewrite's `tag-value` takes its
+key as an attribute rather than as a child evaluator; and `::=::`'s right-hand `::` (the C++'s
+Evaluator_Generic, "the element's whole tag set") is accepted as a token by set-prop's maker
+rather than sent to a maker that would reject it, because generic mode reads its source set
+directly inside set-prop's own Apply.
+
+### 10e-2 — `make`/`convert` — done (2026-07-12)
+
+`ql/synthesis.go`, porting parse_make (map_ql_parser.cc:823-872). The property list is not a
+grammar construct of its own: it is one comma-rooted expression walked down its comma spine, with
+each element handed to 10e-1's evaluator dispatch, where set-prop's maker claims `=` and `!`.
+That indirection is the C++'s design, and it is why `make` needs no knowledge of property syntax.
+All six property spellings work end to end (`k=v`, `!k`, `::id=`, `::geom=`, `::=` and
+`src::=` — note the named-source form puts the set name to the *left* of the `::`, since
+set_prop.cc reads it from that node's own left child).
+
+`readIdentifierToken` (an exact port of get_identifier_token, tokenizer_utils.cc:72-93 — validates
+the `[A-Za-z_]` lead, records "kind expected - 'X' found.", and does *not* consume on failure) was
+added for make's element class name, and `probe_into`/`probe_from` were switched onto it too,
+retiring 10c-1's documented "no identifier validation" simplification.
+
+### 10f — Area subsystem QL syntax — done (2026-07-12)
+
+`ql/area.go` (parse_coord_query, map_ql_parser.cc:989-1014, and parse_map_to_area, 1016-1028) for
+the `is_in;` / `is_in(lat,lon);` / `map_to_area;` statement forms, plus two criterion makers
+against 10c-1's registry: `statements/areaquery/criterion.go` (area_query.cc:404-427) and
+`statements/pivot/criterion.go` (pivot.cc:34-47).
+
+Both makers surface a pre-existing engine gap rather than papering over it, and both gaps are
+pinned by a test:
+
+- `node(area:3600000001)` builds the `ref` attribute exactly as the C++ does, and area-query
+  rejects it — `ref` needs the by-id area database this rewrite deliberately doesn't have
+  (Phase 6). The C++'s `from` maps onto this rewrite's `areas` attribute.
+- `way(pivot.zone)` parses, and then `query` rejects the pivot statement as a sub-element:
+  statements/pivot doesn't port `Pivot_Constraint`, so pivot can't yet be used as a filter.
+  Porting that constraint is an execution-engine change, out of scope for a parser phase. The
+  criterion is registered anyway, so the failure reads as the engine gap it is rather than as an
+  unknown query clause.
+
+### 10g — Root/output — done (2026-07-12)
+
+`ql/script.go`: `ParseScript` (generic_parse_and_validate_map_ql, map_ql_parser.cc:1362-1404) —
+the entry point an actual caller wants, turning a whole query text into one `osm-script` root with
+every top-level statement attached — plus the `[key:value]` settings header (parse_setup, 388-463,
+including its key rewriting: `maxsize`→`element-limit`, `out`→`output`, `diff`/`adiff`→`from` plus
+`date` and, for `adiff`, `augmented="deletions"`) and the `out` statement (parse_output, 725-809).
+
+Two divergences, both forced by the missing serialization layer and both reported:
+
+- `[out:<format>]` is accepted as given. The C++ resolves the format through
+  `Output_Handler_Parser::get_format_parser`, errors on an unknown one, and stores the handler's
+  `dump_config()` as an `output-config` attribute; there are no output handlers here, so nothing
+  could tell json from qwerty.
+- `out geom` / `bb` / `center` / `noids` record a static error naming the missing layer, rather
+  than being silently accepted. They configure output shaping that cannot happen (statements/print's
+  package doc). The C++'s modifier→attribute mapping is otherwise the identity here, since this
+  rewrite's print takes the QL spellings (`ids`, `skel`, …) as its own mode values; `quirks` is
+  passed through unchanged and rejected by print's own validation.
+
+`TestIntegrationRealisticQuery` is the end-to-end proof of the whole phase — settings header, a
+union of a bbox-filtered tag query and a way query into a named set, a recurse off that set, and
+`out count` — parsed from text and executed against a fixture store.
+
+## Status: Phase 10 complete (2026-07-12)
+
+QL text now parses to a `Statement` tree end to end. `gofmt`/`go build ./...` / `go vet ./...` /
+`go test ./...` clean; `ql` package coverage 97.1%, with every criterion and evaluator maker at or
+near 100% — what remains uncovered is unreachable defensive branches.
+
+**What a QL query can use today:** the settings header; `node`/`way`/`relation`(+`rel`)/`nwr`/
+`nw`/`wr`/`nr`/`derived`/`area` with all six bracket-filter shapes; every criterion keyword the
+C++ registers except `if` (`id`, `bbox`, `poly`, `around`, `user`/`uid`(+`_touched`), `newer`,
+`changed`, recurse's seven named forms and four operators, `area`, `pivot`); both `.from` word
+orders and `->.into`; union, difference, `foreach`, `complete`, `if`/`else`, `retro`; `make`/
+`convert` with all property spellings; `is_in`/`map_to_area`; and `out` with its mode/order/limit/
+bbox modifiers.
+
+**What it cannot, and why** (all pre-existing engine gaps this phase reports rather than hides):
+`for` (needs grouping-by-evaluator-value), `timeline`/`compare` (need version history), `local`
+(needs the localization layer), the `(if: …)` query filter (no `filter` statement was ported),
+`out geom`/`bb`/`center`/`noids` and output formats (no serialization layer), `(area:<ref>)` (no
+by-id area database), `(pivot)` as a filter (no `Pivot_Constraint`), `changed`'s bare/`auto` form
+(no diff-mode timestamps), and evaluator expressions beyond a literal, `t["k"]`, `==` and `!=`.
+
+The XML front-end (`expat`/SAX → `Statement` tree) remains explicitly out of scope, as stated at
+the top of Phase 10.
+
+Each sub-phase got unit tests parsing QL snippets and asserting on the resulting `Statement` tree
+(mirrors this project's existing per-statement test style), and — from 10c onward — executing it
+against a fixture store, since the tree shape alone doesn't prove the attribute mapping is right.
+The two integration tests worth knowing about are `TestIntegrationUnionOfFilteredQueries` (10d-1,
+one realistic statement) and `TestIntegrationRealisticQuery` (10g, a whole query text).
 
 ## Test strategy
 
