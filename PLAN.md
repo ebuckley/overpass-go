@@ -199,6 +199,13 @@ required child, and nothing yet needs it) and the rest of the C++ evaluator surf
 as later phases (`make`/`convert`'s prop evaluators in Phase 5, `changed`/`compare` in Phase 7)
 need specific pieces, rather than trying to land the full ~3700-line C++ subsystem at once.
 
+> **Superseded by Phase 11.** `for`, the operators (including the ternary), the element-property
+> evaluators and the string endomorphisms all landed there; the aggregators, the geometry
+> evaluators and the per-member evaluators are still deferred, with current reasons in Phase 11f.
+> Phase 11 also replaced this sub-phase's `EvalString(rman)` signature with a per-element one, so
+> `evaluator` is no longer the "minimal stand-in" described above — its package doc comment is the
+> current map.
+
 All three packages have unit tests, including quirk-pinning tests (non-numeric-truthy-string
 for `if`, silent-no-op-on-falsy-timestamp for `retro`) and a determinism test proving
 `TagValue`'s sorted-index rule actually matters (added after independent review flagged it as
@@ -399,6 +406,7 @@ deliberately NOT here, by design, tracked above at the point each was deferred r
 silently dropped:
 
 - **`for`** (Phase 4b) — needs grouping-by-evaluator-value; nothing downstream needed it yet.
+  *(Done in Phase 11e.)*
 - **`timeline`/`compare`** (Phase 7) — need full per-element version history (an attic/
   versioning subsystem) this rewrite's single-current-version data model doesn't have.
 - **`local`/`ll`/`llb`** (Phase 8) — output-formatting statements with no serialization layer
@@ -407,6 +415,9 @@ silently dropped:
   endomorphisms, ternary, per-member) — `evaluator`'s three types (`Literal`/`TagValue`/
   `BinaryOp`) cover exactly what `if`/`retro`/`set-prop` needed; extend op-by-op if a later
   consumer needs more, rather than front-loading the whole ~3700-line C++ subsystem.
+  *(Phase 11 did most of this: the operators, ternary, element properties and string
+  endomorphisms are in, `BinaryOp` is gone. Aggregators, geometry and per-member remain — see
+  Phase 11f.)*
   Front-end parsing (XML/QL text → statement tree) was out of scope from the start (§1.1's
   contract is the `Statement` tree API itself; every test in this rewrite constructs
   statements directly via their Go `New` functions, matching the spec's §3.3 item 1 unit-test
@@ -887,6 +898,301 @@ Each sub-phase got unit tests parsing QL snippets and asserting on the resulting
 against a fixture store, since the tree shape alone doesn't prove the attribute mapping is right.
 The two integration tests worth knowing about are `TestIntegrationUnionOfFilteredQueries` (10d-1,
 one realistic statement) and `TestIntegrationRealisticQuery` (10g, a whole query text).
+
+## Phase 11 — Evaluator sub-language, `filter`, `for` — done (2026-08-10)
+
+Chosen as the next phase because it was the largest remaining *behavioral* gap with no
+infrastructure blocker: unlike the output layer, version history, tile-indexed storage or the
+by-id area database, nothing here needed a subsystem this rewrite lacks. It closes three gaps
+Phase 10 had to report as unavailable — the `(if: …)` query filter, `for`, and "evaluator
+expressions beyond a literal, `t["k"]`, `==` and `!=`".
+
+The `evaluator` package is no longer the "deliberately minimal stand-in" of Phase 4b. Its package
+doc comment is now the map of what is and is not there; read it first.
+
+### 11a — Per-element evaluation context + the coercion rules
+
+`evaluator/context.go` and `evaluator/number.go`.
+
+`Evaluator.EvalString(rman)` became `EvalString(rman, ctx *EvalContext)`. This is the change
+everything else in the phase rests on: `filter` and `for` both mean "evaluate this expression once
+per element", which the old signature could not express.
+
+- `EvalContext` ports `Element_With_Context` (evaluator.h:35-51). The C++ struct carries five
+  pointers (object, tags, geometry, meta, user_name) because a Set there holds bare skeletons and
+  the rest is fetched separately at filter time; here tags and metadata are skeleton fields that
+  travel with the set, and there is no geometry, so it collapses to "which element, under which
+  Index". A nil `*EvalContext` means "no current element", matching if.cc:67 / retro.cc:62 calling
+  `Eval_Task::eval(0)`; every accessor is nil-receiver-safe for the same reason the C++ overloads
+  fall back to the no-element form. Deliberately absent: any attic/current distinction (no version
+  history) and any member position (the four `eval(pos, …)` overloads driving per_member/per_vertex
+  are not ported).
+- `number.go` ports data/utils.h:46-127 — `try_int64`, `try_double`,
+  `string_represents_boolean_true` and `to_string`. Each is a real port rather than a delegation to
+  `strconv`, because Go and C disagree in ways that would silently change every comparison and
+  arithmetic operator built on them. **Every expectation was verified against a compiled C
+  program, not read off the standard.** The divergences corrected, each named at the spot: Go
+  accepts `_` digit separators at base 0 and C does not; Go accepts the `0o` octal prefix and C
+  does not (`0b` is *not* excluded — glibc's strtoll takes it as a GNU extension, so Go and the
+  real engine already agree); C99 strtod reads a hex significand with no binary exponent (`0x10`
+  is 16.0) where Go's ParseFloat needs the `p`; and C++ ignores errno, so an out-of-range literal
+  succeeds with the clamped value (`1e999` is `+Inf`), which means `ErrRange` has to be treated as
+  success. `to_string` matches `setprecision(14)` exactly for every finite value; the non-finite
+  spellings are C's (`inf`/`-inf`/`nan`/`-nan`, including glibc printing the sign bit of a
+  hardware NaN) rather than Go's `+Inf`/`NaN`.
+- The base-0 rule is preserved rather than tidied, and it reaches into user-visible arithmetic:
+  `"0x10" + "0"` is `16` and `"010" + "0"` is `8`.
+
+**Two things this sub-phase fixed rather than added:**
+
+- `statements/ifelse`'s `evalsToTrue` used `strconv.ParseFloat` directly, which disagrees with
+  `try_double` on leading whitespace — so `" 0"` was truthy here and falsy in the real engine. It
+  now routes through the ported `StringRepresentsBooleanTrue`.
+- `statements/convert` no longer shadows its own `from`-named set with a single-element scratch set
+  to give a prop's evaluator access to "the current element". That was a documented Phase 5 hack
+  which forced callers to point an evaluator's `from` at convert's own `from`; `setprop.Apply` now
+  takes an `EvalContext` and convert builds one per source element, which is what convert.cc does
+  via `Set_With_Context::get_context`. The requirement it imposed is gone with it.
+
+`TagValue` is now a deliberate hybrid, documented on the type: given a context it reads that
+element's tags (the C++ behavior exactly), and with no context it falls back to the Phase 4b
+named-set rule, which `if`, `retro` and `convert` still depend on.
+
+### 11b — The operator evaluators
+
+`evaluator/operators.go`, replacing the minimal `BinaryOp` (`eval-binary-op`) with the real
+family: the twelve infix operators of binary_operators.h/.cc (`&&`, `||`, `==`, `!=`, `<`, `<=`,
+`>`, `>=`, `+`, `-`, `*`, `/`), the two prefix operators of unary_operators.h/.cc (`!`, unary `-`),
+and ternary_operator.h/.cc's `?:`.
+
+Shape difference, deliberate: C++ generates each operator as its own class from one template
+family, each supplying a `stmt_name`, a `stmt_operator` and a `process()`. Go has no such
+template, so each family is one struct driven by a table, with all fifteen C++ statement names
+registered against it. The observable contract — one distinct statement name per operator, each
+with its own semantics — is unchanged.
+
+Ported exactly, including the parts that are easy to get wrong:
+
+- The **coercion ladder** every comparison and arithmetic operator walks: try both operands as
+  int64, then as double, and only then as strings. Which rung is used is observable — `"1" == "1.0"`
+  is true (double rung), `"10" < "9"` is false (int rung) while `"10a" < "9a"` is true (string
+  rung).
+- A **NaN operand** compares false under every relational operator and must not fall through to
+  the string rung, where `"nan" < "nan"` would be answerable.
+- `+` is the only arithmetic operator with a string fallback (it concatenates); `-`, `*` and `/`
+  answer `"NaN"`. `/` carries the C++'s own comment "On purpose no int64 detection", so `7/2` is
+  `3.5` and `1/0` is `"inf"`.
+- False is the string `"0"`, not the empty string the old `BinaryOp` returned. Both are falsy, so
+  an `if` branched the same either way, but the valuation itself is observable — `t["x"] == "y"`
+  used as a `make` property now writes `"0"`.
+- Only the ternary's *selected* branch is evaluated; both operands of `&&`/`||` are always
+  evaluated, which the C++ doc comments call out explicitly. A ternary with no condition at all is
+  `"0"`, not `""` (ternary_operator.cc:112-113).
+
+**Retired simplification:** ql/value.go's registry held one maker per token, on the stated grounds
+that "with one maker per token there is nothing to disambiguate". That stopped being true here —
+`-` is claimed by both binary minus and unary negate, and `!` by both logical not and set-prop's
+delete-key property form. The registry is now a maker list per token and `stmtFromTreeNode` ports
+`stmt_from_tree_node`'s real selection rule (statement.cc:163-190): first maker that accepts wins,
+and if a later one also accepts, both results are discarded for an ambiguity error. The two shared
+tokens resolve by different means — `-` by subtree structure (`applicable_by_subtree_structure`),
+`!` by context — and both paths are pinned by a test. The ambiguity branch itself is unreachable
+for these operators and is ported anyway, including that its message names the node's *left
+child's* token (which reads correctly only for the function-call form it was written for) and that
+a node with no left child resolves to the tree's sentinel, so it says `Function name ""` rather
+than crashing.
+
+**One grammar property, found while testing and confirmed against the C++ tree builder:** two
+adjacent bare `-` tokens cannot spell double negation. `tokenizer_utils.cc:272` always gives `-`
+binary priority and "unary" only ever means "this node ended up with no left child", so in
+`"5" - -"3"` the second `-` claims the first as its left child and the first is left with no right
+operand. The spellings that work are `"5" - (-"3")` and `5 - -3` (where the lexer folds the minus
+into the numeric literal). This is the real grammar, not a gap in the port; pinned as
+`TestAdjacentBareMinusTokensCannotNest`.
+
+### 11c — Element-property evaluators
+
+`evaluator/properties.go`, porting tag_value.h/.cc's element-dependent evaluators (`id`, `type`,
+`version`, `timestamp`, `changeset`, `uid`, `user`, `is_tag`, and the whole `eval-prop-count`
+family) and item_geometry.h's `is_closed`, `lat`, `lon`.
+
+**Retired simplification:** these are all spelled as function calls, so this sub-phase added
+`maker_by_func_name` — the `func(args)` form — to ql/value.go's dispatch, which was previously in
+that file's not-ported list. `Function "X" not known` is its diagnostic.
+
+- `count_tags`, `count_members`, `count_distinct_members`, `count_by_role` and
+  `count_distinct_by_role` are one statement (`eval-prop-count`) with a `type` attribute, exactly
+  as in the C++, where the type value is literally the function name minus its `count_` prefix.
+  The per-element-type rules are ported as they are: a way's members are its node references and
+  only the unrestricted modes count them, so every `members_type`- or role-restricted count over a
+  way is `0`; `"rels"` is an accepted alias for `"relations"`.
+- `is_closed()` answers the literal `"NaW"` for anything that is not a way — and `"NaW"` is a
+  non-empty non-numeric string, therefore *truthy*, so `(if: is_closed())` keeps every node and
+  relation it sees. Preserved and pinned at both the unit and the QL level.
+
+**Structurally inert, and pinned as such so the gap cannot go unnoticed:** `uid()` and
+`changeset()` always return `""`. That is the same answer the C++ gives for an element whose
+metadata was not fetched, and here there is genuinely nothing to report — the skeletons carry a
+user *name* and a timestamp but no numeric user id and no changeset id. Adding those two fields is
+a data-model change that wants doing together with `statements/user`'s documented
+uid-matched-as-a-string simplification (Phase 7) rather than piecemeal.
+
+**Not a divergence, though it looks like one:** `lat()`/`lon()` answer for a node and are `"NaN"`
+for every other element type. The C++ reads the element's *geometry* center and returns exactly
+`"NaN"` when there is no geometry; there is no geometry subsystem here, and a node is the one
+element whose coordinates are part of its skeleton. The C++'s seven-fixed-decimal formatting is
+kept.
+
+**Documented divergence:** the C++ dedupes `distinct_members` with `std::unique` after sorting by
+`(type, ref)` only, so its notion of "distinct" is whatever `Relation_Entry`'s own equality
+compares; this dedupes by `(type, ref)`, which is what the sort implies and what the name means.
+
+### 11d — `filter` and the `(if: …)` query criterion
+
+`statements/filter` (new package), porting filter.cc/filter.h and its `Criterion_Maker`. This is
+the sub-phase the rest exists for: `(if: t["x"] == "y")` is common real QL, and it was reported as
+unavailable at the end of Phase 10.
+
+It was done ahead of 11c because 11b already made it work — a tag comparison needs nothing from
+the element-property evaluators.
+
+- The constraint is expensive-filter-only (`delivers_data` is always `ids_required`: an evaluator
+  says nothing about *which* elements to fetch), and evaluates the criterion once per element of
+  every container.
+- `can_standalone()` is false, so even a single `(if: …)` clause is wrapped in a `query` rather
+  than emitted as the whole statement.
+- `Filter_Statement` is an `Output_Statement` whose output name is always `"_"`: its constructor
+  accepts no attributes at all and never calls `set_output`. Ported as-is, which is why a
+  standalone `filter` publishes an empty set under `"_"` — filter.cc:167-176 filters an *empty*
+  Set through the cheap (no-op) phase and transfers that.
+- The maker's second, non-obvious shape is ported and tested: when the expression's root operator
+  binds looser than `:` (only `,`, `=` and `?` do), the subtree root is that operator rather than
+  the `:`, and the criterion comes from a spliced copy with the leftmost-but-one node removed.
+  `(if: a ? b : c)` is the realistic case.
+
+**Documented divergence:** the C++ leaves behind a map entry whose element vector became empty
+(`eval_elems` swaps the filtered vector into place); this drops such an index, following
+`datatypes.FilterMap`, which every other constraint in this rewrite already uses. It is visible
+only as "does this Set report itself empty", and dropping empties is the more useful answer.
+
+Also not ported: the `Requested_Context`/`Prepare_Task_Context` prefetch (the C++ asks the
+criterion which of tags/geometry/metadata it needs and fetches exactly that for the whole set
+before looping). Element data travels with the set here, so there is nothing to prefetch — this is
+the same reason 11a collapsed the two-phase task design to one call.
+
+### 11e — `for`
+
+`statements/forstmt` (named that way because `for` is a Go keyword, as `ifelse` is for `if`), plus
+`parseFor` in ql/blocks.go. `for` was deferred in Phase 4b and has been on the deferred list ever
+since; `for` is no longer an `Unknown type`.
+
+Runs its body once per *distinct value* of an evaluator over the input set, with each group bound
+under `into` — contrast `foreach`'s per-element. Groups run in **sorted key order**, because the
+C++ collects them into a `std::map< std::string, Set >`; that is the only ordering the statement
+offers. The `from`/`into` and base-set selection (including the `from == into` case) follow
+`foreach`'s already-ported shape.
+
+Quirks preserved: a first child that is not an evaluator is dropped and the slot stays *open*, so
+the next child is offered it and can produce the same error again; the non-first branch is guarded
+by `else if (statement)`, so a nil child there is silently ignored; and with no evaluator at all
+`execute` returns before touching any set, so a pre-existing `into` binding survives. That nil
+case is real rather than theoretical — `parse_for` calls `add_statement` unconditionally even when
+its condition failed to parse, which is how `for () {...}` produces for's own "must have an
+Evaluator as first sub-statement" error.
+
+**Documented divergence, and the one thing to know about this port:** the C++ also publishes each
+group's key as a per-set runtime value (`rman.set_value(get_result_name(), "val", …)`), which a
+body reads back as `.into.val`. That is not ported, because neither the runtime-value evaluators
+nor the `.`-rooted QL form that spells them exists here. So the grouping is faithful — the right
+elements are grouped, and the body runs once per group in sorted order — but the body cannot yet
+ask *which* group it is in. Adding it needs a per-set key-value store on `resource.Manager` plus a
+runtime-value evaluator.
+
+Also not ported: `collect_for_targets_by_container` (for.cc:89-108), the variant driven by a
+container-valued evaluator such as `keys()`, which groups one element into several groups at once.
+No container-valued evaluator exists here — `Evaluator` has only a string form.
+
+### 11f — String endomorphisms (aggregators deferred)
+
+`evaluator/endomorphisms.go`, porting string_endomorphisms.h/.cc's six single-argument functions:
+`number()`, `is_number()`, `suffix()`, `abs()`, `date()` and `is_date()`. They share
+`PrefixOperator`'s one-evaluator-child structure (the C++ shares `Evaluator_Unary_Function` for
+the same reason), so only their `process()` differs.
+
+They needed two more utils.h helpers, both ported with a `strtod`-grammar prefix scanner and both
+verified against a compiled C program: `try_starts_with_double` (a leading numeric *prefix*, and —
+unlike `try_double` — a range error is a *failure*, so `"1e999"` is not a number here) and
+`double_suffix`. The scanner reproduces strtod's back-off behavior: an exponent marker with no
+digits is not consumed, so `"1e"` is the number 1 with suffix `"e"`, and `"0x"` is the number 0
+with suffix `"x"`.
+
+The prefix rule is what makes these useful and is worth knowing: `"5km"` *is* a number to
+`number()` and `is_number()`, which is not the question `try_double` asks. `suffix("30 mph")` is
+`"mph"`.
+
+`date()` returns the C++'s own packed fraction, not a timestamp —
+`year + month/16 + day/512 + hour/16384 + minute/1048576 + second/67108864` — preserved verbatim,
+with the expected values in the test taken from running the C++ formula at its own
+`setprecision(14)`. It is monotonic in the date, which is all the comparison operators need. Its
+scan is deliberately lenient (up to six integers, skipping any run of non-digits between them, so
+a bare `"2020"` is a valid date), and its invalid answer is `"NaD"` — which, like `is_closed()`'s
+`"NaW"`, is truthy.
+
+**Deferred, not attempted** — this is the part of the phase that was scoped down:
+
+- **The aggregators** (`count`, `min`, `max`, `sum`, `set`, `u`, `gcat`; aggregators.h/.cc). These
+  evaluate an inner evaluator over every element of a *named set* and combine the results, so they
+  need per-set iteration inside an evaluator plus the `.`-rooted QL dispatch that spells
+  `.setname.count(…)` — which ql/value.go still does not port. `gcat` additionally needs geometry.
+- **The geometry evaluators** (`geom`, `center`, `hull`, `length`, the `lrs_*` family, `pt`/`lstr`/
+  `poly`, `per_vertex`; geometry_endomorphisms.h, explicit_geometry.h, item_geometry.h) — blocked
+  on the same missing geometry subsystem this rewrite has documented since Phase 5.
+- **The per-member evaluators** (`per_member`, `pos`, `role`, `mtype`, `ref`; per_member.h) — need
+  the member-position context `EvalContext` deliberately omits.
+- **`keys()`** — container-valued, and `Evaluator` has only a string form.
+- **The `::` generic evaluator** (`Evaluator_Generic`) — `set-prop`'s generic mode reads its source
+  set directly inside its own `Apply`, which is the Phase 10e-1 decision this inherits. `"::"` is
+  therefore still the token used to reach ql/value.go's "cannot be used as binary operator"
+  fallback in tests.
+
+### Cross-cutting fix: `substatement_error`'s message text
+
+Found while porting the operator evaluators, which use it. Every C++ statement that rejects a
+child routes through `Statement::substatement_error` (statement.cc:88-93), whose text is:
+
+```
+Element "X" cannot be subelement of element "Y".
+```
+
+This rewrite had been recording `Element <X> cannot appear as sub-element of <Y>.` — a message
+that **appears nowhere in the C++ source** — in all nine places that reject a child (`union`,
+`difference`, `query`, `make`, `convert`, `set-prop`, the old `BinaryOp`, and `statement.Base`'s
+default `AddStatement`), plus seven tests pinning it. Against this project's first stated
+convention ("Keep the exact error message text of the C++ engine") that is a systematic fidelity
+bug, and it was a fork in the road for 11b: a faithful operator port and the existing codebase
+disagreed. Fixed repo-wide instead — `statement.SubstatementError(parent, child)` is now the one
+place the text lives, and every call site and pinning test was updated.
+
+### Status
+
+`gofmt` / `go build ./...` / `go vet ./...` / `go test ./...` clean. `ql` package coverage 97.0%,
+`evaluator` 75.9% in its own run (the remainder is `ql.go`, exercised from the `ql` package's tests
+and so not counted, plus trivial accessors), `statements/filter` 75.0% (same reason —
+`criterion.go` is driven from `ql`), `statements/forstmt` 91.9%.
+
+**What Phase 10's closing "what it cannot, and why" list no longer contains:** the `(if: …)` query
+filter, `for`, and evaluator expressions beyond a literal/`t["k"]`/`==`/`!=`. A QL query can now
+use every operator (arithmetic, comparison, boolean, ternary), the element-property functions
+(`id`, `type`, `version`, `timestamp`, `user`, `is_tag`, `is_closed`, `lat`, `lon`, the five
+`count_*` forms), and the six string endomorphisms — in `if`/`retro` conditions, in `make`/
+`convert` property values, in `(if: …)` filters, and as `for`'s grouping expression.
+
+**What it still cannot, unchanged from Phase 10 except where noted:** `timeline`/`compare` (need
+version history), `local` (needs the localization layer), `out geom`/`bb`/`center`/`noids` and
+output formats (no serialization layer), `(area:<ref>)` (no by-id area database), `(pivot)` as a
+filter (no `Pivot_Constraint`), `changed`'s bare/`auto` form (no diff-mode timestamps), the
+aggregators and geometry/per-member evaluators (11f above), `for`'s group key as `.into.val`
+(11e above), and `uid()`/`changeset()` returning anything (11c above).
 
 ## Test strategy
 

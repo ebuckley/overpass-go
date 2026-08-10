@@ -26,7 +26,7 @@ func (criterionMaker) CanStandalone(elementType string) bool { return false }
 // The criterion parses, but the statement it builds cannot currently be used
 // where the criterion syntax puts it: this package doesn't port
 // Pivot_Constraint (pivot.h's get_query_constraint), so `query` rejects it
-// with "Element <pivot> cannot appear as sub-element of <query>." The
+// with `Element "pivot" cannot be subelement of element "query".` The
 // criterion is registered anyway, so that the gap is reported as the engine
 // gap it is rather than as an unknown query clause. Porting the constraint is
 // an execution-engine change, out of scope for the parser phase that added

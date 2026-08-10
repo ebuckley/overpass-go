@@ -148,17 +148,18 @@ func TestComputedTagKeyIsStaticError(t *testing.T) {
 }
 
 // TestUnknownBinaryOperatorIsStaticError covers createEvaluator's trailing
-// diagnostics: "<" is a real C++ operator but has no maker in this rewrite's
-// three-evaluator subset, so it lands in the "cannot be used as binary
-// operator" fallback.
+// diagnostics. Every operator the C++ registers now has a maker (Phase 11b),
+// so reaching this branch takes a token that is an operator in the token tree's
+// priority table but has no evaluator behind it — "::", whose evaluator form
+// (Evaluator_Generic) this rewrite does not port.
 func TestUnknownBinaryOperatorIsStaticError(t *testing.T) {
-	_, gs := parseQL(`if (t["a"] < "b") {.a;}`)
-	requireStaticError(t, gs, `"<" cannot be used as binary operator`)
+	_, gs := parseQL(`if (t["a"] :: "b") {.a;}`)
+	requireStaticError(t, gs, `"::" cannot be used as binary operator`)
 }
 
 func TestUnaryOperatorFallbackDescendsIntoItsOperand(t *testing.T) {
-	stmt, gs := parseQL(`if (!"1") {.a;}`)
-	requireStaticError(t, gs, `"!" cannot be used as unary operator`)
+	stmt, gs := parseQL(`if (::"1") {.a;}`)
+	requireStaticError(t, gs, `"::" cannot be used as unary operator`)
 	// Recovery still yields the operand's own evaluator, so the if statement
 	// itself is built (with the "1" literal as its criterion).
 	if stmt == nil || stmt.Name() != "if" {

@@ -7,10 +7,11 @@
 //
 // This is a from-scratch reinterpretation of set_prop.cc's observable
 // contract (attribute validation, static-error wording, the four "modes" a
-// set-prop can operate in) using this rewrite's deliberately minimal
-// `evaluator` sub-language (Literal/TagValue/BinaryOp) rather than the real
-// engine's Requested_Context/Prepare_Task_Context/Set_Prop_Task machinery —
-// see PLAN.md's Phase 5 section for why that machinery is out of scope.
+// set-prop can operate in) using this rewrite's `evaluator` sub-language
+// rather than the real engine's Requested_Context/Prepare_Task_Context/
+// Set_Prop_Task machinery — see PLAN.md's Phase 5 section for why that
+// machinery is out of scope. Apply takes an evaluator.EvalContext (Phase 11),
+// which is how a prop's evaluator reaches "the current element".
 //
 // Documented simplifications (deliberate, not accidental):
 //
@@ -26,19 +27,18 @@
 //     at this layer to reproduce, so no static/runtime error is invented
 //     for it either.
 //   - ModeGeneric (keytype="generic")'s Apply is a deliberately simplified,
-//     NOT-a-port design: it determines a source named set (From(), or the
-//     caller-supplied "current element" set name if From() is ""), looks up
-//     that set's first element using the same sorted-index
+//     NOT-a-port design: it resolves a source element — From()'s named set if
+//     set, else Apply's EvalContext, else the caller-supplied "current
+//     element" set name — and copies every one of that element's tags not
+//     already claimed by a sibling tag-mode set-prop (the declaredKeys
+//     parameter, computed by the make/convert caller from its full child
+//     list). Resolving a named set to an element uses the same sorted-index
 //     nodes-then-ways-then-relations rule evaluator.TagValue uses (that
 //     helper is unexported inside package evaluator, so it is reimplemented
-//     here — a few lines — rather than plumbed across packages), and copies
-//     every one of that element's tags not already claimed by a sibling
-//     tag-mode set-prop (the declaredKeys parameter, computed by the
-//     make/convert caller from its full child list).
+//     here — a few lines — rather than plumbed across packages).
 package setprop
 
 import (
-	"fmt"
 	"slices"
 	"strconv"
 
@@ -113,11 +113,11 @@ func (s *Statement) Execute(rman *resource.Manager) {}
 
 // AddStatement mirrors set_prop.cc:157-166: the first Evaluator child
 // attaches as the value; a second is a static error; a non-Evaluator child is
-// rejected with the standard "cannot appear as sub-element" wording.
+// rejected with substatement_error's wording (statement.SubstatementError).
 func (s *Statement) AddStatement(child statement.Statement, text string) {
 	ev, ok := child.(evaluator.Evaluator)
 	if !ok {
-		s.Errors.AddStaticError(fmt.Sprintf("Element <%s> cannot appear as sub-element of <%s>.", child.Name(), s.Name()))
+		s.Errors.AddStaticError(statement.SubstatementError(s.Name(), child.Name()))
 		return
 	}
 	if s.value != nil {
@@ -155,10 +155,14 @@ func (s *Statement) HasValue() bool { return s.value != nil }
 // derived element being built. into/idSet/id are the accumulator state for
 // the element currently under construction; declaredKeys is the set of keys
 // explicitly claimed by sibling tag-mode set-props (make/convert's
-// declared_keys computation); currentElementSetName is the name of the
-// caller's "current source element" set (convert passes its own `from`
-// attribute; make, having no source element, passes "").
-func (s *Statement) Apply(rman *resource.Manager, currentElementSetName string, into map[string]string, idSet *bool, id *datatypes.ObjectID, declaredKeys map[string]bool) {
+// declared_keys computation).
+//
+// ctx is the source element this prop is being evaluated against, and is what
+// gives a prop's evaluator access to "the current element": `convert` passes
+// one per source element, and `make`, which has no source element, passes nil.
+// currentElementSetName is the older, named-set-based spelling of the same
+// idea, kept only as ModeGeneric's fallback (see that branch).
+func (s *Statement) Apply(rman *resource.Manager, ctx *evaluator.EvalContext, currentElementSetName string, into map[string]string, idSet *bool, id *datatypes.ObjectID, declaredKeys map[string]bool) {
 	switch s.mode {
 	case ModeTag:
 		if s.key == "" {
@@ -169,7 +173,7 @@ func (s *Statement) Apply(rman *resource.Manager, currentElementSetName string, 
 			return
 		}
 		if s.value != nil {
-			into[s.key] = s.value.EvalString(rman)
+			into[s.key] = s.value.EvalString(rman, ctx)
 		} else {
 			delete(into, s.key)
 		}
@@ -184,7 +188,7 @@ func (s *Statement) Apply(rman *resource.Manager, currentElementSetName string, 
 			// let it silently overwrite the first evaluator's id.
 			return
 		}
-		parsed, err := strconv.ParseUint(s.value.EvalString(rman), 10, 64)
+		parsed, err := strconv.ParseUint(s.value.EvalString(rman, ctx), 10, 64)
 		if err == nil {
 			*id = datatypes.ObjectID(parsed)
 			*idSet = true
@@ -194,11 +198,22 @@ func (s *Statement) Apply(rman *resource.Manager, currentElementSetName string, 
 		// No-op; see package doc comment.
 
 	case ModeGeneric:
-		source := s.from
-		if source == "" {
-			source = currentElementSetName
+		// An explicit "from" names a different set to copy tags out of, and
+		// wins over the current element; that is the only thing the attribute
+		// is for. With no "from", the tags come from the current element —
+		// preferring ctx, and falling back to the named-set stand-in for a
+		// caller that has no context to give (see the package doc comment).
+		var tags map[string]string
+		switch {
+		case s.from != "":
+			tags = firstElementTags(rman, s.from)
+		case ctx != nil:
+			tags = ctx.Tags()
+		default:
+			tags = firstElementTags(rman, currentElementSetName)
 		}
-		for k, v := range firstElementTags(rman, source) {
+
+		for k, v := range tags {
 			if !declaredKeys[k] {
 				into[k] = v
 			}

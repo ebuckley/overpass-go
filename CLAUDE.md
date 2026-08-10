@@ -66,13 +66,20 @@ Data moves in one direction through these layers:
   recovers a hard-error panic.
 - `geo` — the geometry math, with the formulas and the constants of the C++
   engine.
-- `evaluator` — a minimal expression sub-language (`Literal`, `TagValue`,
-  `BinaryOp`) that `if`, `retro`, and `set-prop` use.
+- `evaluator` — the expression sub-language that `if`, `retro`, `set-prop`,
+  `filter`, and `for` use: `context.go` (the per-element evaluation context),
+  `number.go` (the string/number/boolean coercion rules everything else is
+  built on), `operators.go` (the infix, prefix, and ternary operators),
+  `properties.go` (`id()`, `type()`, the `count_*` family, and friends),
+  `endomorphisms.go` (`number()`, `abs()`, `date()`, and friends), `ql.go`
+  (the QL makers). Read its package doc comment for what is deliberately
+  absent.
 - `statements/*` — one package for each statement. Each package registers
   itself in `init()`.
 - `ql` — the QL text front-end: `lexer.go` (tokens), `tree.go` (the
   expression tree), `parser.go` (the grammar), `criterion.go` (the
-  criterion registry).
+  criterion registry), `value.go` (the evaluator-expression parser and its
+  two registries).
 
 ### The statement contract
 
@@ -88,16 +95,25 @@ itself, so that the default error messages can give its name. `Base` supplies
 the defaults: no query constraint, refuse all children, refuse non-whitespace
 text.
 
-### The two registries
+### The four registries
 
 - `statement.Register(name, maker)` — keyed by element name (`"around"`,
   `"has-kv"`). Each statement package calls it in `init()`.
 - `ql.RegisterCriterion(keyword, maker)` — keyed by QL keyword (`"id"`,
   `"around"`). A statement package calls it from its own `criterion.go`.
+- `ql.RegisterEvaluator(token, maker)` — keyed by the token an evaluator's
+  tree node carries (`"=="`, `"["`, `"-"`), plus `""` as the catch-all.
+- `ql.RegisterEvaluatorFunction(name, maker)` — keyed by the function name of
+  a `name(args)` expression (`"id"`, `"count_tags"`, `"abs"`).
+
+The last two hold a *list* per key, not one maker: a token can be claimed
+twice and the makers sort themselves out by subtree structure or by context
+(`"-"` is both binary minus and unary negate; `"!"` is both logical not and
+set-prop's delete-key form). `ql.stmtFromTreeNode` is the selection rule.
 
 The direction of the dependency is important: a statement package imports
 `ql`, but `ql` and `statement` must never import a statement package. This is
-why the criterion registry is in package `ql` and not in package `statement`.
+why these registries are in package `ql` and not in package `statement`.
 
 ### The query constraint interface
 

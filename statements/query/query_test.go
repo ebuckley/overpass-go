@@ -502,7 +502,7 @@ func TestNonConstraintNonHasKvChildIsStaticError(t *testing.T) {
 	}
 	found := false
 	for _, msg := range gs.Errors.StaticErrors() {
-		if msg == "Element <fake-leaf> cannot appear as sub-element of <query>." {
+		if msg == "Element \"fake-leaf\" cannot be subelement of element \"query\"." {
 			found = true
 		}
 	}

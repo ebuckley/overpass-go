@@ -61,16 +61,17 @@ func parseStatementAt(lex *Lexer, gs *statement.GlobalSettings, depth int) state
 	}
 
 	// The control-flow branches parse_statement dispatches on before anything
-	// else. "for" and "timeline" are not implemented (see blocks.go's doc
-	// comment for why neither is planned); like every other unimplemented
-	// keyword they simply fall through to type-keyword validation below and
-	// record `Unknown type "for"`.
+	// else. "timeline" is not implemented (it needs per-element version
+	// history); like every other unimplemented keyword it simply falls through
+	// to type-keyword validation below and records `Unknown type "timeline"`.
 	if tok, ok := lex.Peek(); ok {
 		switch tok.Text {
 		case "(":
 			return parseUnion(lex, gs, depth)
 		case "foreach":
 			return parseForeach(lex, gs, depth)
+		case "for":
+			return parseFor(lex, gs, depth)
 		case "complete":
 			return parseComplete(lex, gs, depth)
 		case "if":

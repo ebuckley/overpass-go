@@ -138,7 +138,7 @@ func TestChildWithEmptyResultNameIsStaticallyRejected(t *testing.T) {
 	}
 	found := false
 	for _, msg := range gs.Errors.StaticErrors() {
-		if msg == "Element <fake-no-result> cannot appear as sub-element of <union>." {
+		if msg == "Element \"fake-no-result\" cannot be subelement of element \"union\"." {
 			found = true
 		}
 	}

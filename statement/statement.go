@@ -59,8 +59,19 @@ func (b *Base) Init(lineNumber int, errs *diagnostics.ErrorOutput, self Statemen
 func (b *Base) QueryConstraint() QueryConstraint { return nil }
 
 func (b *Base) AddStatement(child Statement, text string) {
-	b.Errors.AddStaticError(fmt.Sprintf("Element <%s> cannot appear as sub-element of <%s>.",
-		child.Name(), b.self.Name()))
+	b.Errors.AddStaticError(SubstatementError(b.self.Name(), child.Name()))
+}
+
+// SubstatementError is the message text of Statement::substatement_error
+// (statement.cc:88-93), which is what every C++ statement that rejects a child
+// records: union, difference, query, make, convert, set-prop, filter, and each
+// operator evaluator all route through it.
+//
+// It is a function rather than a Base method because several statements build
+// the message from inside their own AddStatement override, where Base's default
+// never runs.
+func SubstatementError(parent, child string) string {
+	return fmt.Sprintf("Element %q cannot be subelement of element %q.", child, parent)
 }
 
 func (b *Base) AddFinalText(text string) {

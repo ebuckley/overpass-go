@@ -63,7 +63,6 @@
 package query
 
 import (
-	"fmt"
 	"regexp"
 
 	"overpass-go/datatypes"
@@ -412,7 +411,7 @@ func (s *Statement) AddStatement(child statement.Statement, text string) {
 		return
 	}
 
-	s.Errors.AddStaticError(fmt.Sprintf("Element <%s> cannot appear as sub-element of <%s>.", child.Name(), s.Name()))
+	s.Errors.AddStaticError(statement.SubstatementError(s.Name(), child.Name()))
 }
 
 // Execute runs, for each of node/way/relation selected by s.typ: constraint

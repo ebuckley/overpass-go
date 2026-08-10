@@ -93,7 +93,9 @@ func (s *Statement) Execute(rman *resource.Manager) {
 		return
 	}
 
-	valuation := s.criterion.EvalString(rman)
+	// nil EvalContext: `retro` has no current element, matching retro.cc:62's
+	// Eval_Task::eval(0).
+	valuation := s.criterion.EvalString(rman, nil)
 	if valuation == "" {
 		return
 	}

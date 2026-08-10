@@ -60,7 +60,7 @@ func (s *Statement) ResultName() string { return s.into }
 func (s *Statement) AddStatement(child statement.Statement, text string) {
 	sp, ok := child.(*setprop.Statement)
 	if !ok {
-		s.Errors.AddStaticError(fmt.Sprintf("Element <%s> cannot appear as sub-element of <%s>.", child.Name(), s.Name()))
+		s.Errors.AddStaticError(statement.SubstatementError(s.Name(), child.Name()))
 		return
 	}
 
@@ -115,7 +115,11 @@ func (s *Statement) Execute(rman *resource.Manager) {
 	var id datatypes.ObjectID
 	idSet := false
 	for _, ev := range s.evaluators {
-		ev.Apply(rman, "", tags, &idSet, &id, declaredKeys)
+		// nil EvalContext: a make has no source element, so its props
+		// evaluate with no current element (make.cc builds its
+		// Prepare_Task_Context from an empty Set_With_Context for the same
+		// reason).
+		ev.Apply(rman, nil, "", tags, &idSet, &id, declaredKeys)
 	}
 
 	if !idSet {

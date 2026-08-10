@@ -6,8 +6,6 @@
 package union
 
 import (
-	"fmt"
-
 	"overpass-go/resource"
 	"overpass-go/statement"
 )
@@ -45,7 +43,7 @@ func (s *Statement) AddStatement(child statement.Statement, text string) {
 	if child.Name() == "newer" {
 		s.Errors.AddStaticError(`"newer" can appear only inside "query" statements.`)
 	} else if child.ResultName() == "" {
-		s.Errors.AddStaticError(fmt.Sprintf("Element <%s> cannot appear as sub-element of <%s>.", child.Name(), s.Name()))
+		s.Errors.AddStaticError(statement.SubstatementError(s.Name(), child.Name()))
 	} else {
 		s.substatements = append(s.substatements, child)
 	}

@@ -12,6 +12,7 @@ package evaluator
 
 import (
 	"strconv"
+	"strings"
 
 	"overpass-go/ql"
 	"overpass-go/statement"
@@ -20,8 +21,34 @@ import (
 func init() {
 	ql.RegisterEvaluator("", fixedMaker{})
 	ql.RegisterEvaluator("[", valueMaker{})
-	ql.RegisterEvaluator("==", operatorMaker{op: "=="})
-	ql.RegisterEvaluator("!=", operatorMaker{op: "!="})
+
+	// One Operator_Eval_Maker< Evaluator_ > per operator, keyed by its token.
+	// "-" gets two makers, since binary minus and unary negate share the
+	// token and are told apart by subtree structure alone.
+	for name, def := range pairOperatorDefs {
+		ql.RegisterEvaluator(def.token, pairOperatorMaker{name: name, token: def.token})
+	}
+	for name, def := range prefixOperatorDefs {
+		ql.RegisterEvaluator(def.token, prefixOperatorMaker{name: name, token: def.token})
+	}
+	ql.RegisterEvaluator("?", ternaryMaker{})
+
+	// One Element_Function_Maker< Evaluator_ > per zero-argument property.
+	for name, def := range propertyDefs {
+		ql.RegisterEvaluatorFunction(def.funcName, elementFunctionMaker{name: name})
+	}
+	// The string endomorphisms are function-shaped like the properties, but
+	// take exactly one evaluator argument. String_Endom_Evaluator_Maker
+	// (string_endomorphisms.h:60-90) is Element_Function_Maker's one-argument
+	// sibling.
+	for name, def := range endomorphismDefs {
+		ql.RegisterEvaluatorFunction(def.token, endomorphismMaker{name: name, funcName: def.token})
+	}
+	ql.RegisterEvaluatorFunction("is_tag", isTagMaker{})
+	for _, funcName := range []string{"count_tags", "count_members",
+		"count_distinct_members", "count_by_role", "count_distinct_by_role"} {
+		ql.RegisterEvaluatorFunction(funcName, propCountMaker{funcName: funcName})
+	}
 }
 
 // fixedMaker is Evaluator_Fixed::Evaluator_Maker, registered under the ""
@@ -89,22 +116,39 @@ func (valueMaker) CreateEvaluator(node ql.NodePtr, ctx ql.EvalContext, gs *state
 	}, gs)
 }
 
-// operatorMaker is one instance of Operator_Eval_Maker<Evaluator_> for the
-// two comparison operators this rewrite's BinaryOp implements.
-type operatorMaker struct{ op string }
+// evaluatorPositionAllowed ports the context guard every
+// Operator_Eval_Maker::create_evaluator opens with (evaluator.h:404-406): an
+// operator is only an evaluator where an evaluator is expected. This is what
+// keeps "!" out of a make/convert property list, where set-prop's own maker
+// claims the same token for the delete-key form.
+//
+// The C++ tests three contexts (evaluator_expected, elem_eval_possible,
+// member_eval_possible); the latter two do not exist here, since this rewrite
+// does not police element context (see ql/value.go's doc comment).
+func evaluatorPositionAllowed(ctx ql.EvalContext) bool {
+	return ctx == ql.ContextEvaluatorExpected
+}
+
+// pairOperatorMaker is Operator_Eval_Maker< Evaluator_ > for one infix
+// operator.
+type pairOperatorMaker struct{ name, token string }
 
 // CreateEvaluator ports Operator_Eval_Maker::create_evaluator (evaluator.h:
 // 400-414) together with Evaluator_Pair_Operator::add_substatements
-// (binary_operators.cc:41-63). ctx is passed down to both operands
-// unchanged, as add_substatements does. Includes its
-// applicable_by_subtree_structure check (both children present) and the
-// exact wording of its two missing-operand errors.
-func (m operatorMaker) CreateEvaluator(node ql.NodePtr, ctx ql.EvalContext, gs *statement.GlobalSettings) statement.Statement {
+// (binary_operators.cc:41-63): the context guard, the
+// applicable_by_subtree_structure check (binary_operators.h:88 — both children
+// present, which is what distinguishes binary minus from unary negate), then
+// both operands built with ctx passed down unchanged, each with the exact
+// wording of its missing-operand error.
+func (m pairOperatorMaker) CreateEvaluator(node ql.NodePtr, ctx ql.EvalContext, gs *statement.GlobalSettings) statement.Statement {
+	if !evaluatorPositionAllowed(ctx) {
+		return nil
+	}
 	if node.Get().Lhs == 0 || node.Get().Rhs == 0 {
 		return nil
 	}
 
-	stmt := statement.Create("eval-binary-op", node.Get().Line, map[string]string{"op": m.op}, gs)
+	stmt := statement.Create(m.name, node.Get().Line, nil, gs)
 	if stmt == nil {
 		return nil
 	}
@@ -112,12 +156,94 @@ func (m operatorMaker) CreateEvaluator(node ql.NodePtr, ctx ql.EvalContext, gs *
 	if lhs := ql.CreateEvaluatorSubtree(node.Lhs(), ctx, gs); lhs != nil {
 		stmt.AddStatement(lhs, "")
 	} else {
-		gs.Errors.AddStaticError(`Operator "` + m.op + `" needs a left-hand-side argument`)
+		gs.Errors.AddStaticError(`Operator "` + m.token + `" needs a left-hand-side argument`)
 	}
 	if rhs := ql.CreateEvaluatorSubtree(node.Rhs(), ctx, gs); rhs != nil {
 		stmt.AddStatement(rhs, "")
 	} else {
-		gs.Errors.AddStaticError(`Operator "` + m.op + `" needs a right-hand-side argument`)
+		gs.Errors.AddStaticError(`Operator "` + m.token + `" needs a right-hand-side argument`)
+	}
+
+	return stmt
+}
+
+// prefixOperatorMaker is Operator_Eval_Maker< Evaluator_ > for one prefix
+// operator.
+type prefixOperatorMaker struct{ name, token string }
+
+// CreateEvaluator ports the same maker together with
+// Evaluator_Prefix_Operator::add_substatements (unary_operators.cc:32-45). The
+// structure check is unary_operators.h:68's — a right child and *no* left
+// child, the exact complement of the infix check.
+func (m prefixOperatorMaker) CreateEvaluator(node ql.NodePtr, ctx ql.EvalContext, gs *statement.GlobalSettings) statement.Statement {
+	if !evaluatorPositionAllowed(ctx) {
+		return nil
+	}
+	if node.Get().Lhs != 0 || node.Get().Rhs == 0 {
+		return nil
+	}
+
+	stmt := statement.Create(m.name, node.Get().Line, nil, gs)
+	if stmt == nil {
+		return nil
+	}
+
+	if rhs := ql.CreateEvaluatorSubtree(node.Rhs(), ctx, gs); rhs != nil {
+		stmt.AddStatement(rhs, "")
+	} else {
+		gs.Errors.AddStaticError(`Operator "` + m.token + `" needs a right-hand-side argument`)
+	}
+
+	return stmt
+}
+
+// ternaryMaker is Operator_Eval_Maker< Ternary_Evaluator >.
+type ternaryMaker struct{}
+
+// CreateEvaluator ports Ternary_Evaluator::add_substatements
+// (ternary_operator.cc:53-99). The grammar is `cond ? lhs : rhs`, which the
+// token tree shapes as a "?" node whose right child is a ":" node — so the
+// three operands are node.Lhs, node.Rhs.Lhs and node.Rhs.Rhs, and a "?" whose
+// right child is not a ":" is an error rather than a decline.
+//
+// Not ported: the return-type threading around the two branches (the C++ takes
+// lhs's return type as what it requires of rhs, and reports a mismatch). Every
+// evaluator here is string-valued, so the requirement is vacuous — which is
+// also why the third operand's error message, which names that requirement, is
+// kept verbatim even though nothing here can violate it.
+func (ternaryMaker) CreateEvaluator(node ql.NodePtr, ctx ql.EvalContext, gs *statement.GlobalSettings) statement.Statement {
+	if !evaluatorPositionAllowed(ctx) {
+		return nil
+	}
+	if node.Get().Lhs == 0 || node.Get().Rhs == 0 {
+		return nil
+	}
+
+	if node.Rhs().Get().Token != ":" {
+		gs.Errors.AddStaticError(`Operator "?" must have a ":" operator as right-hand-side argument`)
+		return nil
+	}
+
+	stmt := statement.Create("eval-ternary", node.Get().Line, nil, gs)
+	if stmt == nil {
+		return nil
+	}
+
+	if cond := ql.CreateEvaluatorSubtree(node.Lhs(), ctx, gs); cond != nil {
+		stmt.AddStatement(cond, "")
+	} else {
+		gs.Errors.AddStaticError(`Operator "?" needs a left-hand-side argument`)
+	}
+	if lhs := ql.CreateEvaluatorSubtree(node.Rhs().Lhs(), ctx, gs); lhs != nil {
+		stmt.AddStatement(lhs, "")
+	} else {
+		gs.Errors.AddStaticError(`Operator ":" of operator "?" needs a left-hand-side argument`)
+	}
+	if rhs := ql.CreateEvaluatorSubtree(node.Rhs().Rhs(), ctx, gs); rhs != nil {
+		stmt.AddStatement(rhs, "")
+	} else {
+		gs.Errors.AddStaticError(`Operator ":" of operator "?" needs a right-hand-side argument` +
+			` with the same return type as the left-hand-side argument`)
 	}
 
 	return stmt
@@ -135,4 +261,158 @@ func isNumeric(token string) bool {
 	}
 	_, err := strconv.ParseFloat(token, 64)
 	return err == nil
+}
+
+// ---------------------------------------------------------------------
+// Element-property makers (Phase 11c)
+// ---------------------------------------------------------------------
+
+// elementFunctionMaker is Element_Function_Maker< Evaluator_ >
+// (evaluator.h:361-372) for one zero-argument property function.
+//
+// Its three structural assertions are ported exactly: the node must be a
+// function call, must not carry an input set (`.foo.id()` is rejected), and
+// must have no arguments (`id(1)` is rejected). The fourth,
+// assert_element_in_context, is not ported — see ql/value.go's doc comment.
+type elementFunctionMaker struct{ name string }
+
+func (m elementFunctionMaker) CreateEvaluator(node ql.NodePtr, ctx ql.EvalContext, gs *statement.GlobalSettings) statement.Statement {
+	if !node.AssertIsFunction(gs.Errors) || !node.AssertHasInputSet(gs.Errors, false) ||
+		!node.AssertHasArguments(gs.Errors, false) {
+		return nil
+	}
+	return statement.Create(m.name, node.Get().Line, nil, gs)
+}
+
+// isTagMaker ports Evaluator_Is_Tag::Evaluator_Maker::create_evaluator
+// (tag_value.cc:287-305): one required argument, which must be a bare token
+// (no subtree), decoded as a JSON string.
+type isTagMaker struct{}
+
+func (isTagMaker) CreateEvaluator(node ql.NodePtr, ctx ql.EvalContext, gs *statement.GlobalSettings) statement.Statement {
+	if !node.AssertIsFunction(gs.Errors) || !node.AssertHasInputSet(gs.Errors, false) ||
+		!node.AssertHasArguments(gs.Errors, true) {
+		return nil
+	}
+
+	arg := node.Rhs()
+	if arg.Get().Lhs != 0 || arg.Get().Rhs != 0 {
+		gs.Errors.AddStaticError("is_tag(key) needs a simple string as argument")
+		return nil
+	}
+
+	return statement.Create(isTagName, node.Get().Line, map[string]string{
+		"k": ql.DecodeJSON(arg.Get().Token),
+	}, gs)
+}
+
+// propCountMaker ports Evaluator_Properties_Count::Evaluator_Maker::
+// create_evaluator (tag_value.cc:458-542). One maker serves all five count_*
+// names, and the "type" attribute is the function name with its "count_" prefix
+// removed — literally func_name.substr(6), which is why the five names and the
+// five allowed type values line up exactly.
+//
+// The argument rules differ per name, and are ported as they are:
+//
+//   - count_by_role / count_distinct_by_role require a role argument, and
+//     optionally take a members_type as a second argument after a comma.
+//   - count_members / count_distinct_members take an optional members_type as
+//     their only argument.
+//   - count_tags takes none at all.
+type propCountMaker struct{ funcName string }
+
+func (m propCountMaker) CreateEvaluator(node ql.NodePtr, ctx ql.EvalContext, gs *statement.GlobalSettings) statement.Statement {
+	if !node.AssertIsFunction(gs.Errors) || !node.AssertHasInputSet(gs.Errors, false) {
+		return nil
+	}
+
+	attrs := map[string]string{"type": strings.TrimPrefix(m.funcName, "count_")}
+	// The C++ takes substr(6) unconditionally when the name is longer than six
+	// characters, which for every registered name is exactly this.
+	name := node.Lhs().Get().Token
+
+	switch m.funcName {
+	case "count_by_role", "count_distinct_by_role":
+		if node.Get().Rhs == 0 {
+			gs.Errors.AddStaticError(name + "() must have the name of the wanted role as argument")
+			return nil
+		}
+		arg := node.Rhs()
+		if arg.Get().Token == "," && arg.Get().Lhs != 0 && arg.Get().Rhs != 0 {
+			role := arg.Lhs()
+			if role.Get().Lhs != 0 || role.Get().Rhs != 0 {
+				gs.Errors.AddStaticError(name + "() needs a single literal expression as argument for the wanted role")
+				return nil
+			}
+			attrs["role"] = ql.DecodeJSON(role.Get().Token)
+
+			membersType := arg.Rhs()
+			if !isMembersTypeWord(membersType) {
+				gs.Errors.AddStaticError(name +
+					"(...) can only have one of the words nodes, ways, or relations as second argument")
+				return nil
+			}
+			attrs["members_type"] = membersType.Get().Token
+		} else if arg.Get().Lhs == 0 && arg.Get().Rhs == 0 {
+			attrs["role"] = ql.DecodeJSON(arg.Get().Token)
+		} else {
+			gs.Errors.AddStaticError(name + "() needs a single literal expression as argument for the wanted role")
+			return nil
+		}
+
+	case "count_members", "count_distinct_members":
+		if node.Get().Rhs != 0 {
+			arg := node.Rhs()
+			if !isMembersTypeWord(arg) {
+				gs.Errors.AddStaticError(name +
+					"(...) can only have one of the words nodes, ways, or relations as an argument")
+				return nil
+			}
+			attrs["members_type"] = arg.Get().Token
+		}
+
+	default:
+		if !node.AssertHasArguments(gs.Errors, false) {
+			return nil
+		}
+	}
+
+	return statement.Create(propCountName, node.Get().Line, attrs, gs)
+}
+
+// isMembersTypeWord reports whether p is a bare token naming a member type.
+// "rels" is accepted alongside "relations", as in tag_value.cc:489.
+func isMembersTypeWord(p ql.NodePtr) bool {
+	if p.Get().Lhs != 0 || p.Get().Rhs != 0 {
+		return false
+	}
+	switch p.Get().Token {
+	case "nodes", "ways", "relations", "rels":
+		return true
+	}
+	return false
+}
+
+// endomorphismMaker is String_Endom_Evaluator_Maker< Evaluator_ >
+// (string_endomorphisms.h:60-90): a function taking exactly one evaluator
+// argument, which becomes the single child.
+type endomorphismMaker struct{ name, funcName string }
+
+func (m endomorphismMaker) CreateEvaluator(node ql.NodePtr, ctx ql.EvalContext, gs *statement.GlobalSettings) statement.Statement {
+	if !node.AssertIsFunction(gs.Errors) || !node.AssertHasInputSet(gs.Errors, false) ||
+		!node.AssertHasArguments(gs.Errors, true) {
+		return nil
+	}
+
+	stmt := statement.Create(m.name, node.Get().Line, nil, gs)
+	if stmt == nil {
+		return nil
+	}
+
+	if arg := ql.CreateEvaluatorSubtree(node.Rhs(), ctx, gs); arg != nil {
+		stmt.AddStatement(arg, "")
+	} else {
+		gs.Errors.AddStaticError(`Function "` + m.funcName + `" needs an argument`)
+	}
+	return stmt
 }

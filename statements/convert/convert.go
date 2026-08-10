@@ -5,15 +5,17 @@
 // PLAN.md's Phase 5 section calls out as the single most important thing to
 // get right in this phase.
 //
-// Deliberate design choice, not a C++ port: to let a set-prop's evaluator
-// (e.g. evaluator.TagValue) see "the current source element" during
-// per-element prop evaluation, Execute temporarily shadows convert's own
-// `from`-named set with a scratch set containing just the one element being
-// converted, for the duration of that element's set-prop evaluation (see
-// convertContainer). This means callers who want per-element tag access in a
-// convert prop must point their evaluator's `from` attribute at the same
-// name as convert's own `from` attribute — there's no other way, in this
-// rewrite's minimal evaluator sub-language, to reach "the current element".
+// A set-prop's evaluator sees "the current source element" through an
+// evaluator.EvalContext, which Execute builds fresh per element and hands to
+// each prop's Apply — the same thing convert.cc does by way of
+// Set_With_Context::get_context (convert.cc's process loop).
+//
+// Until Phase 11 there was no element context in this rewrite, and this
+// package reached the same effect by temporarily shadowing convert's own
+// `from`-named set with a single-element scratch set for the duration of each
+// element's prop evaluation, which forced callers to point an evaluator's
+// `from` attribute at convert's own `from`. The context replaced that; the
+// shadowing, and the requirement it imposed, are both gone.
 package convert
 
 import (
@@ -21,6 +23,7 @@ import (
 	"slices"
 
 	"overpass-go/datatypes"
+	"overpass-go/evaluator"
 	"overpass-go/resource"
 	"overpass-go/statement"
 	"overpass-go/statements/setprop"
@@ -75,7 +78,7 @@ func (s *Statement) ResultName() string { return s.into }
 func (s *Statement) AddStatement(child statement.Statement, text string) {
 	sp, ok := child.(*setprop.Statement)
 	if !ok {
-		s.Errors.AddStaticError(fmt.Sprintf("Element <%s> cannot appear as sub-element of <%s>.", child.Name(), s.Name()))
+		s.Errors.AddStaticError(statement.SubstatementError(s.Name(), child.Name()))
 		return
 	}
 
@@ -123,76 +126,32 @@ func (s *Statement) Execute(rman *resource.Manager) {
 		}
 	}
 
-	fetched := rman.GetSet(s.from)
-	if fetched == nil {
-		fetched = datatypes.NewSet()
-	}
-	// base is a fresh struct holding fetched's original map references, NOT
-	// the live pointer registered under s.from. This matters: each
-	// per-element iteration below temporarily shadows s.from's binding via
-	// SwapSet, which — when s.from is already bound in the current frame —
-	// mutates that bound object's contents *in place*. If `base` were that
-	// same object, its contents would get clobbered by the very first
-	// shadow, corrupting both the remaining iteration (though iteration
-	// itself stays safe since Go map fields are captured by value into the
-	// convertContainer calls below, before any shadowing happens) and, more
-	// importantly, the final restore in step 4, which needs to write back
-	// the true pre-loop content rather than whatever the last iteration's
-	// shadow happened to leave behind. Using an independent struct here
-	// sidesteps that entirely.
-	base := &datatypes.Set{
-		Nodes:          fetched.Nodes,
-		AtticNodes:     fetched.AtticNodes,
-		Ways:           fetched.Ways,
-		AtticWays:      fetched.AtticWays,
-		Relations:      fetched.Relations,
-		AtticRelations: fetched.AtticRelations,
-		Areas:          fetched.Areas,
-		Deriveds:       fetched.Deriveds,
+	src := rman.GetSet(s.from)
+	if src == nil {
+		src = datatypes.NewSet()
 	}
 
 	into := datatypes.NewSet()
 
-	convertContainer(rman, s, base.Nodes, declaredKeys, into, func(scratch *datatypes.Set, idx datatypes.Index, elem datatypes.NodeSkeleton) {
-		scratch.Nodes[idx] = append(scratch.Nodes[idx], elem)
-	})
-	convertContainer(rman, s, base.AtticNodes, declaredKeys, into, func(scratch *datatypes.Set, idx datatypes.Index, elem datatypes.NodeSkeleton) {
-		scratch.AtticNodes[idx] = append(scratch.AtticNodes[idx], elem)
-	})
-	convertContainer(rman, s, base.Ways, declaredKeys, into, func(scratch *datatypes.Set, idx datatypes.Index, elem datatypes.WaySkeleton) {
-		scratch.Ways[idx] = append(scratch.Ways[idx], elem)
-	})
-	convertContainer(rman, s, base.AtticWays, declaredKeys, into, func(scratch *datatypes.Set, idx datatypes.Index, elem datatypes.WaySkeleton) {
-		scratch.AtticWays[idx] = append(scratch.AtticWays[idx], elem)
-	})
-	convertContainer(rman, s, base.Relations, declaredKeys, into, func(scratch *datatypes.Set, idx datatypes.Index, elem datatypes.RelationSkeleton) {
-		scratch.Relations[idx] = append(scratch.Relations[idx], elem)
-	})
-	convertContainer(rman, s, base.AtticRelations, declaredKeys, into, func(scratch *datatypes.Set, idx datatypes.Index, elem datatypes.RelationSkeleton) {
-		scratch.AtticRelations[idx] = append(scratch.AtticRelations[idx], elem)
-	})
-	convertContainer(rman, s, base.Areas, declaredKeys, into, func(scratch *datatypes.Set, idx datatypes.Index, elem datatypes.Area) {
-		scratch.Areas[idx] = append(scratch.Areas[idx], elem)
-	})
-	convertContainer(rman, s, base.Deriveds, declaredKeys, into, func(scratch *datatypes.Set, idx datatypes.Index, elem datatypes.Derived) {
-		scratch.Deriveds[idx] = append(scratch.Deriveds[idx], elem)
-	})
-
-	// Restore s.from's original binding, undoing every per-element shadow
-	// above. See the comment on `base` above for why this is correct even
-	// though it's done once here rather than per-iteration.
-	rman.SwapSet(s.from, base)
+	convertContainer(rman, s, src.Nodes, declaredKeys, into, evaluator.NodeContext)
+	convertContainer(rman, s, src.AtticNodes, declaredKeys, into, evaluator.NodeContext)
+	convertContainer(rman, s, src.Ways, declaredKeys, into, evaluator.WayContext)
+	convertContainer(rman, s, src.AtticWays, declaredKeys, into, evaluator.WayContext)
+	convertContainer(rman, s, src.Relations, declaredKeys, into, evaluator.RelationContext)
+	convertContainer(rman, s, src.AtticRelations, declaredKeys, into, evaluator.RelationContext)
+	convertContainer(rman, s, src.Areas, declaredKeys, into, evaluator.AreaContext)
+	convertContainer(rman, s, src.Deriveds, declaredKeys, into, evaluator.DerivedContext)
 
 	rman.SwapSet(s.into, into)
 	rman.HealthCheck(0, uint64(len(into.Deriveds[datatypes.UnindexedBucket])))
 }
 
-// convertContainer walks one container of the pre-loop source set (in
-// Index-sorted order, matching statements/foreach's iteration pattern), and
-// for every element: shadows s.from with a scratch single-element set (see
-// package doc comment), evaluates every set-prop child against it, and
-// appends the resulting derived element to into.
-func convertContainer[T any](rman *resource.Manager, s *Statement, source map[datatypes.Index][]T, declaredKeys map[string]bool, into *datatypes.Set, addTo func(scratch *datatypes.Set, idx datatypes.Index, elem T)) {
+// convertContainer walks one container of the source set (in Index-sorted
+// order, matching statements/foreach's iteration pattern) and, for every
+// element, evaluates every set-prop child against that element's
+// evaluator.EvalContext and appends the resulting derived element to into.
+// contextOf is the matching evaluator.*Context constructor for T.
+func convertContainer[T any](rman *resource.Manager, s *Statement, source map[datatypes.Index][]T, declaredKeys map[string]bool, into *datatypes.Set, contextOf func(datatypes.Index, *T) *evaluator.EvalContext) {
 	indices := make([]datatypes.Index, 0, len(source))
 	for idx := range source {
 		indices = append(indices, idx)
@@ -200,16 +159,17 @@ func convertContainer[T any](rman *resource.Manager, s *Statement, source map[da
 	slices.Sort(indices)
 
 	for _, idx := range indices {
-		for _, elem := range source[idx] {
-			scratch := datatypes.NewSet()
-			addTo(scratch, idx, elem)
-			rman.SwapSet(s.from, scratch)
+		elems := source[idx]
+		for i := range elems {
+			ctx := contextOf(idx, &elems[i])
 
 			tags := map[string]string{}
 			var id datatypes.ObjectID
 			idSet := false
 			for _, ev := range s.evaluators {
-				ev.Apply(rman, s.from, tags, &idSet, &id, declaredKeys)
+				// s.from is passed for ModeGeneric's named-set fallback only;
+				// ctx supersedes it, and is never nil here.
+				ev.Apply(rman, ctx, s.from, tags, &idSet, &id, declaredKeys)
 			}
 			if !idSet {
 				id = rman.DispenseDerivedID()

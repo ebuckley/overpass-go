@@ -103,6 +103,39 @@ func parseComplete(lex *Lexer, gs *statement.GlobalSettings, depth int) statemen
 	return stmt
 }
 
+// parseFor ports parse_for (map_ql_parser.cc:529-554): from/into, then a
+// parenthesized grouping expression, then a block. Structurally it is
+// parseForeach plus parseIf's condition.
+//
+// The condition is attached even when it is nil, which is what the C++ does
+// (map_ql_parser.cc:549 calls add_statement unconditionally) and is how an
+// empty `for () {...}` produces for's own "must have an Evaluator as first
+// sub-statement" error rather than silently grouping everything together.
+// statements/forstmt's AddStatement handles the nil case explicitly.
+//
+// Not ported: For_Stmt_Return_Type_Checker (map_ql_parser.cc:516-525), which
+// requires the expression to be string- or container-valued. Every evaluator
+// here is string-valued, so the check would always pass.
+func parseFor(lex *Lexer, gs *statement.GlobalSettings, depth int) statement.Statement {
+	lineNr := currentLine(lex)
+	lex.Next() // consume "for"
+
+	from := probeFrom(lex, gs.Errors)
+	into := probeInto(lex, gs.Errors)
+
+	condition := parseConditionExpression(lex, gs)
+	substatements := collectSubstatements(lex, gs, depth+1)
+	skipOptionalSemicolon(lex)
+
+	stmt := statement.Create("for", lineNr, map[string]string{"from": from, "into": into}, gs)
+	if stmt == nil {
+		return nil
+	}
+	stmt.AddStatement(condition, "")
+	addAll(stmt, substatements)
+	return stmt
+}
+
 // parseIf ports parse_if (map_ql_parser.cc:586-621): a parenthesized
 // evaluator condition, a block, and an optional "else" block. The else half
 // is attached the way the C++ does it -- a marker "else" statement followed

@@ -5,8 +5,6 @@
 package difference
 
 import (
-	"fmt"
-
 	"overpass-go/resource"
 	"overpass-go/statement"
 )
@@ -53,7 +51,7 @@ func (s *Statement) AddStatement(child statement.Statement, text string) {
 	if child.ResultName() != "" {
 		s.substatements = append(s.substatements, child)
 	} else {
-		s.Errors.AddStaticError(fmt.Sprintf("Element <%s> cannot appear as sub-element of <%s>.", child.Name(), s.Name()))
+		s.Errors.AddStaticError(statement.SubstatementError(s.Name(), child.Name()))
 	}
 }
 

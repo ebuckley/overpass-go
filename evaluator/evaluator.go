@@ -1,23 +1,40 @@
-// Package evaluator is a deliberately minimal, NOT-a-faithful-port stand-in
-// for the C++ engine's expression sub-language (evaluator.h/.cc,
-// tag_value.h/.cc, binary_operators.h/.cc, aggregators.h, and friends — an
-// ~20-file, ~3700+ line subsystem built around Prepare_Task_Context/
-// Eval_Task/Requested_Context query-planning machinery this rewrite has no
-// equivalent of, and porting in full is out of scope for Phase 4b).
+// Package evaluator implements the part of the C++ engine's expression
+// sub-language (evaluator.h/.cc, tag_value.h/.cc, binary_operators.h/.cc,
+// unary_operators.h/.cc, ternary_operator.h/.cc, aggregators.h, and friends —
+// an ~20-file, ~3700-line subsystem) that this rewrite has grown to need.
 //
-// This package exists only to give `if`/`else` (statements/ifelse) and
-// `retro` (statements/retro) a real, testable Evaluator child to depend on.
-// It does NOT implement `for`'s grouping-by-evaluator-value, aggregators,
-// string operators, geometry evaluators, or anything beyond the three
-// evaluators below. See PLAN.md's Phase 4b section for the scoping
-// rationale.
+// What is here, and where:
 //
-// This package must not import overpass-go/statements/... — if/retro import
-// this package, not the reverse.
+//   - evaluator.go — the Evaluator interface, plus Literal and TagValue.
+//   - context.go — EvalContext, the per-element evaluation context, ported
+//     from Element_With_Context.
+//   - number.go — the string/number/boolean coercion rules every operator is
+//     built on, ported from data/utils.h.
+//   - operators.go — the twelve infix operators, the two prefix operators and
+//     the ternary operator.
+//   - ql.go — the QL makers that build all of the above from parsed text.
+//
+// The structural simplification that runs through all of it: the C++ splits
+// evaluation into Prepare_Task_Context (fetch a whole set's tags/metadata/
+// geometry once) and Eval_Task (evaluate one element, repeatedly), which
+// exists to hoist data fetching out of the per-element loop. Here element data
+// travels with the set already, so Evaluator.EvalString does both jobs in one
+// call. See PLAN.md's Phase 4b section for how this started and its Phase 11
+// section for what changed.
+//
+// Still NOT implemented, each because it needs something this rewrite does not
+// have: the aggregators (count/min/max/sum/set/u/gcat), the unary functions
+// (abs/number/is_number/date/suffix/trace) and string endomorphisms, and every
+// geometry evaluator (geom/center/hull/length/lrs_*/pt/lstr/poly/per_vertex —
+// there is no geometry field on a derived element and no geometry subsystem at
+// all). The per-member evaluators (per_member/per_vertex/pos/role/mtype/ref)
+// need the member-position context that EvalContext deliberately omits.
+//
+// This package must not import overpass-go/statements/... — the statements
+// import this package, not the reverse.
 package evaluator
 
 import (
-	"fmt"
 	"slices"
 
 	"overpass-go/datatypes"
@@ -28,20 +45,24 @@ import (
 func init() {
 	statement.Register("eval-literal", NewLiteral)
 	statement.Register("tag-value", NewTagValue)
-	statement.Register("eval-binary-op", NewBinaryOp)
 }
 
-// Evaluator is the minimal subset of the C++ expression sub-language this
-// rewrite implements — see the package doc for what's deliberately NOT here.
+// Evaluator is the subset of the C++ expression sub-language this rewrite
+// implements — see the package doc for what's deliberately NOT here.
 type Evaluator interface {
 	statement.Statement
-	// EvalString returns this evaluator's current string valuation given
-	// rman's state. The C++ contract (evaluator.h's get_string_task/Eval_Task)
-	// is a two-phase prepare-then-eval design driven by a per-element
-	// Prepare_Task_Context; this collapses that to a single direct call,
-	// since nothing in this rewrite yet needs the query-planning benefits
-	// that split exists for.
-	EvalString(rman *resource.Manager) string
+	// EvalString returns this evaluator's string valuation given rman's
+	// state and ctx, the element currently being evaluated against (nil for
+	// "no current element" — see EvalContext).
+	//
+	// The C++ contract (evaluator.h:344-351's get_string_task, plus
+	// Eval_Task) is a two-phase design: an evaluator first builds an
+	// Eval_Task from a Prepare_Task_Context, and the task is then evaluated
+	// once per element. This collapses that to a single direct call, since
+	// the split exists there to hoist per-set data fetching (Tag_Store,
+	// Meta_Collector) out of the per-element loop, and in this rewrite the
+	// element data is already in hand — it travels with the set.
+	EvalString(rman *resource.Manager, ctx *EvalContext) string
 }
 
 // ---------------------------------------------------------------------
@@ -69,26 +90,40 @@ func NewLiteral(lineNumber int, attributes map[string]string, gs *statement.Glob
 	return l
 }
 
-func (l *Literal) Name() string                             { return "eval-literal" }
-func (l *Literal) ResultName() string                       { return "" }
-func (l *Literal) Execute(rman *resource.Manager)           {}
-func (l *Literal) EvalString(rman *resource.Manager) string { return l.value }
+func (l *Literal) Name() string                   { return "eval-literal" }
+func (l *Literal) ResultName() string             { return "" }
+func (l *Literal) Execute(rman *resource.Manager) {}
+
+// EvalString ignores ctx: a literal is a const evaluator, and delivers the
+// same value in and out of an element context (evaluator.h:260-268's
+// Const_Eval_Task).
+func (l *Literal) EvalString(rman *resource.Manager, ctx *EvalContext) string { return l.value }
 
 // ---------------------------------------------------------------------
 // TagValue
 // ---------------------------------------------------------------------
 
 // TagValue is registered as "tag-value", the real C++ name for the closest
-// analogue, but this is a deliberate simplification of the real tag_value
-// evaluator (tag_value.h/.cc), which resolves against the current element of
-// a Requested_Context inside a per-element Prepare_Task_Context. Here,
-// EvalString instead reads the first element of the named set, in this fixed
-// order: nodes, then ways, then relations (Index-sorted within each, for
-// reproducibility — matching the pattern already used in
-// statements/foreach). This is exactly right for the common and
-// currently-only-supported use: a `foreach` body publishes exactly one
-// single-element set per iteration under its own result name, so "the first
-// (only) element of the set" is "the current element".
+// analogue (Evaluator_Tag_Value, tag_value.h:270-300). It reads one tag of
+// "the current element", and resolves what that means in two ways:
+//
+//   - Given an EvalContext, it reads that element's tags. This is the C++
+//     behavior exactly, and is the path `filter` and `for` (Phase 11) drive.
+//   - Given no EvalContext, it falls back to reading the first element of the
+//     named set in its "from" attribute, visiting nodes, then ways, then
+//     relations (Index-sorted within each, for reproducibility — matching
+//     the pattern statements/foreach uses).
+//
+// The fallback is a stand-in this rewrite added in Phase 4b, when there was
+// no element context to speak of, and it is kept because `if`, `retro` and
+// `convert` still depend on it: those evaluate with no current element, and a
+// `foreach` body publishes exactly one single-element set per iteration under
+// its own result name, so "the first (only) element of the set" is "the
+// current element" there. The real Evaluator_Tag_Value has no "from"
+// attribute at all — an evaluator that reads the current element where there
+// is none is a static error in C++ (evaluator.cc:31-45's
+// assert_element_in_context), which this rewrite deliberately does not port
+// for exactly this reason (see ql/value.go's doc comment).
 type TagValue struct {
 	statement.Base
 	from, k string
@@ -114,11 +149,20 @@ func (t *TagValue) Name() string                   { return "tag-value" }
 func (t *TagValue) ResultName() string             { return "" }
 func (t *TagValue) Execute(rman *resource.Manager) {}
 
-// EvalString looks up rman.GetSet(from); if nil, returns "". Otherwise scans
-// for the first element found, nodes-then-ways-then-relations (see the type
-// doc comment), and returns Tags[k] if that element's Tags map is non-nil
-// and has that key. If no element in any container has the key, returns "".
-func (t *TagValue) EvalString(rman *resource.Manager) string {
+// EvalString reads ctx's tags when there is a current element, and otherwise
+// falls back to the named set — see the type doc comment for why both paths
+// exist. A missing key, an element with no tags, or a missing set all give ""
+// (tag_value.cc's task returns the empty string for an absent tag rather than
+// distinguishing it from an empty value).
+//
+// In the fallback path, the key is looked up in each of nodes, then ways, then
+// relations, and the first container that *has the key* wins — not simply the
+// first element found. That is the Phase 4b behavior, kept as-is.
+func (t *TagValue) EvalString(rman *resource.Manager, ctx *EvalContext) string {
+	if ctx != nil {
+		return ctx.Tags()[t.k]
+	}
+
 	set := rman.GetSet(t.from)
 	if set == nil {
 		return ""
@@ -160,84 +204,4 @@ func firstElementTags[T any](m map[datatypes.Index][]T, tagsOf func(T) map[strin
 		}
 	}
 	return nil, false
-}
-
-// ---------------------------------------------------------------------
-// BinaryOp
-// ---------------------------------------------------------------------
-
-// BinaryOp is registered as "eval-binary-op" — no single C++ analogue name.
-// It collapses binary_operators.h's full comparison-operator family down to
-// just "==" and "!=", the deliberately-minimal subset needed to test/compose
-// If/Retro criteria.
-type BinaryOp struct {
-	statement.Base
-	op          string
-	left, right Evaluator
-}
-
-// NewBinaryOp constructs a BinaryOp evaluator. Attribute: op (must be "=="
-// or "!=", static error otherwise).
-func NewBinaryOp(lineNumber int, attributes map[string]string, gs *statement.GlobalSettings) statement.Statement {
-	full := map[string]string{"op": ""}
-	statement.EvalAttributesArray("eval-binary-op", full, attributes, gs.Errors)
-
-	b := &BinaryOp{op: full["op"]}
-	b.Init(lineNumber, gs.Errors, b)
-
-	if full["op"] != "==" && full["op"] != "!=" {
-		gs.Errors.AddStaticError(`eval-binary-op: attribute "op" must be "==" or "!=".`)
-	}
-
-	return b
-}
-
-func (b *BinaryOp) Name() string                   { return "eval-binary-op" }
-func (b *BinaryOp) ResultName() string             { return "" }
-func (b *BinaryOp) Execute(rman *resource.Manager) {}
-
-// AddStatement requires the first two children to each satisfy Evaluator; a
-// third or later child is rejected regardless of type, using the standard
-// "cannot appear as sub-element" wording statement.Base's default
-// AddStatement already establishes elsewhere in this codebase.
-func (b *BinaryOp) AddStatement(child statement.Statement, text string) {
-	ev, ok := child.(Evaluator)
-	if ok {
-		switch {
-		case b.left == nil:
-			b.left = ev
-			return
-		case b.right == nil:
-			b.right = ev
-			return
-		}
-	}
-	b.Errors.AddStaticError(fmt.Sprintf("Element <%s> cannot appear as sub-element of <%s>.", child.Name(), b.Name()))
-}
-
-// EvalString evaluates both children's EvalString and compares them as
-// strings per op, returning "1" if true, "" if false — matching the
-// truthy/falsy string convention `if`'s evals_to_true expects, so an
-// unadorned BinaryOp used directly as `if`'s criterion correctly branches.
-// Returns "" (false) if either child is missing (a static-error case that
-// should never reach Execute in a valid tree).
-func (b *BinaryOp) EvalString(rman *resource.Manager) string {
-	if b.left == nil || b.right == nil {
-		return ""
-	}
-	l := b.left.EvalString(rman)
-	r := b.right.EvalString(rman)
-
-	var result bool
-	switch b.op {
-	case "==":
-		result = l == r
-	case "!=":
-		result = l != r
-	}
-
-	if result {
-		return "1"
-	}
-	return ""
 }

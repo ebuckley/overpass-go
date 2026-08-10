@@ -229,7 +229,7 @@ func TestNonSetPropChildIsStandardRejectionError(t *testing.T) {
 	if !gs.Errors.HasStaticError() {
 		t.Fatalf("expected a static error for a non-set-prop child")
 	}
-	want := "Element <fake-non-set-prop> cannot appear as sub-element of <make>."
+	want := "Element \"fake-non-set-prop\" cannot be subelement of element \"make\"."
 	found := false
 	for _, msg := range gs.Errors.StaticErrors() {
 		if msg == want {

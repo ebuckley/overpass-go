@@ -151,5 +151,5 @@ func TestAreaCriterionByIDSurfacesTheMissingAreaDatabase(t *testing.T) {
 // package's criterion.go for why the criterion is registered regardless.
 func TestPivotCriterionSurfacesTheMissingConstraint(t *testing.T) {
 	_, gs := parseQL(`way(pivot.zone);`)
-	requireStaticError(t, gs, "Element <pivot> cannot appear as sub-element of <query>.")
+	requireStaticError(t, gs, "Element \"pivot\" cannot be subelement of element \"query\".")
 }

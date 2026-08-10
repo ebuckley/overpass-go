@@ -143,7 +143,7 @@ func TestAddStatementRejectsNonEvaluatorChild(t *testing.T) {
 	if !gs.Errors.HasStaticError() {
 		t.Fatalf("expected a static error for a non-evaluator child")
 	}
-	want := "Element <fake-non-evaluator> cannot appear as sub-element of <set-prop>."
+	want := "Element \"fake-non-evaluator\" cannot be subelement of element \"set-prop\"."
 	if !containsString(gs.Errors.StaticErrors(), want) {
 		t.Fatalf("expected exact error message, got %v", gs.Errors.StaticErrors())
 	}
@@ -159,7 +159,7 @@ func TestApplyModeTagSetsValue(t *testing.T) {
 	var id datatypes.ObjectID
 	idSet := false
 
-	s.Apply(rman, "", into, &idSet, &id, nil)
+	s.Apply(rman, nil, "", into, &idSet, &id, nil)
 
 	if into["amenity"] != "cafe" {
 		t.Fatalf("expected into[\"amenity\"] == \"cafe\", got %q", into["amenity"])
@@ -182,7 +182,7 @@ func TestApplyModeTagDeletesKeyWhenNoValue(t *testing.T) {
 	var id datatypes.ObjectID
 	idSet := false
 
-	s.Apply(rman, "", into, &idSet, &id, nil)
+	s.Apply(rman, nil, "", into, &idSet, &id, nil)
 
 	if _, ok := into["amenity"]; ok {
 		t.Fatalf("expected \"amenity\" to be deleted, got %v", into)
@@ -202,7 +202,7 @@ func TestApplyModeIDValidNumericString(t *testing.T) {
 	var id datatypes.ObjectID
 	idSet := false
 
-	s.Apply(rman, "", into, &idSet, &id, nil)
+	s.Apply(rman, nil, "", into, &idSet, &id, nil)
 
 	if !idSet {
 		t.Fatalf("expected idSet == true")
@@ -222,7 +222,7 @@ func TestApplyModeIDInvalidNumericStringLeavesIDUntouched(t *testing.T) {
 	var id datatypes.ObjectID = 99
 	idSet := false
 
-	s.Apply(rman, "", into, &idSet, &id, nil)
+	s.Apply(rman, nil, "", into, &idSet, &id, nil)
 
 	if idSet {
 		t.Fatalf("expected idSet to remain false on unparseable id")
@@ -250,8 +250,8 @@ func TestApplyModeIDFirstWinsAgainstASecondEvaluator(t *testing.T) {
 	var id datatypes.ObjectID
 	idSet := false
 
-	first.Apply(rman, "", into, &idSet, &id, nil)
-	second.Apply(rman, "", into, &idSet, &id, nil)
+	first.Apply(rman, nil, "", into, &idSet, &id, nil)
+	second.Apply(rman, nil, "", into, &idSet, &id, nil)
 
 	if id != 1 {
 		t.Fatalf("expected the first evaluator's id (1) to win, got %d", id)
@@ -295,7 +295,7 @@ func TestApplyModeTagSkipsEmptyKey(t *testing.T) {
 	var id datatypes.ObjectID
 	idSet := false
 
-	s.Apply(rman, "", into, &idSet, &id, nil)
+	s.Apply(rman, nil, "", into, &idSet, &id, nil)
 
 	if _, ok := into[""]; ok {
 		t.Fatalf("expected no empty-string key to leak into the result, got %+v", into)
@@ -315,7 +315,7 @@ func TestApplyModeGeometryIsNoop(t *testing.T) {
 	var id datatypes.ObjectID = 7
 	idSet := true
 
-	s.Apply(rman, "", into, &idSet, &id, nil)
+	s.Apply(rman, nil, "", into, &idSet, &id, nil)
 
 	if len(into) != 1 || into["existing"] != "value" {
 		t.Fatalf("expected into untouched, got %v", into)
@@ -341,7 +341,7 @@ func TestApplyModeGenericCopiesFromExplicitFromSet(t *testing.T) {
 	idSet := false
 	declared := map[string]bool{"name": true}
 
-	s.Apply(rman, "irrelevant-current", into, &idSet, &id, declared)
+	s.Apply(rman, nil, "irrelevant-current", into, &idSet, &id, declared)
 
 	if into["amenity"] != "cafe" {
 		t.Fatalf("expected amenity copied, got %v", into)
@@ -370,7 +370,7 @@ func TestApplyModeGenericCopiesFromCurrentElementSetNameWhenFromEmpty(t *testing
 	idSet := false
 	declared := map[string]bool{"surface": true}
 
-	s.Apply(rman, "current", into, &idSet, &id, declared)
+	s.Apply(rman, nil, "current", into, &idSet, &id, declared)
 
 	if into["highway"] != "residential" {
 		t.Fatalf("expected highway copied, got %v", into)

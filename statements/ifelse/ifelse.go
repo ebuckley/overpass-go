@@ -8,8 +8,6 @@
 package ifelse
 
 import (
-	"strconv"
-
 	"overpass-go/evaluator"
 	"overpass-go/resource"
 	"overpass-go/statement"
@@ -77,17 +75,19 @@ func (s *If) AddStatement(child statement.Statement, text string) {
 	}
 }
 
-// evalsToTrue ports if.cc's evals_to_true: valuation != "" && (parsing it as
-// a float64 fails OR the parsed value != 0). A non-empty non-numeric string
-// (e.g. "abc") is truthy; "" and "0" are falsy; any other numeric value is
-// truthy.
+// evalsToTrue ports if.cc:63-69's evals_to_true: a non-empty non-numeric
+// string (e.g. "abc") is truthy; "" and "0" are falsy; any other numeric value
+// is truthy. `if` has no current element to evaluate against, so the criterion
+// is evaluated with a nil EvalContext — matching if.cc:67's Eval_Task::eval(0).
+//
+// The rule is spelled out inline in C++ but is the same truth table as
+// utils.h's string_represents_boolean_true, so this delegates to the port of
+// that (evaluator.StringRepresentsBooleanTrue). Doing so also fixes a narrow
+// divergence this function had while it used strconv.ParseFloat directly: C's
+// strtod skips leading whitespace, so " 0" is a numeric zero and therefore
+// falsy in the real engine, where ParseFloat rejects it and made it truthy.
 func evalsToTrue(criterion evaluator.Evaluator, rman *resource.Manager) bool {
-	valuation := criterion.EvalString(rman)
-	if valuation == "" {
-		return false
-	}
-	val, err := strconv.ParseFloat(valuation, 64)
-	return err != nil || val != 0
+	return evaluator.StringRepresentsBooleanTrue(criterion.EvalString(rman, nil))
 }
 
 // Execute ports if.cc:63-87.

@@ -27,14 +27,22 @@
 //     EvalContext below keeps only the distinction that does change behavior
 //     here: make's property list vs. convert's vs. everything else, which is
 //     what set-prop's own maker gates on.
-//   - The maker-*list* per token, and with it `stmt_from_tree_node`'s
-//     ambiguity detection ("Function name X has ambiguous resolutions to A
-//     and B"). Ambiguity arises when several evaluators claim one token and
-//     sort themselves out by context/structure; with one maker per token
-//     there is nothing to disambiguate.
-//   - `maker_by_func_name` (the `func(args)` call form) and the `.`-rooted
-//     member/runtime-value forms. No function-shaped or set-qualified
-//     evaluator exists here to register under them.
+//   - The `.`-rooted forms: `.setname.func(...)` (an aggregator over a named
+//     set) and the runtime-value evaluators. Neither has an implementation here
+//     to dispatch to.
+//
+// Phase 11c added `maker_by_func_name` — the `func(args)` call form — which was
+// previously in that not-ported list, because the element-property evaluators
+// (`id()`, `type()`, `is_tag("k")`, `count_tags()`, …) are all spelled that
+// way.
+//
+// Phase 11 retired one earlier simplification here: the registry held a single
+// maker per token, on the grounds that with one maker there was nothing to
+// disambiguate. That stopped being true once the operator evaluators landed,
+// because two of their tokens are genuinely claimed twice — "-" by both binary
+// minus and unary negate, and "!" by both logical not and set-prop's
+// delete-key property form. So the registry is now a maker list per token and
+// stmtFromTreeNode ports the real selection rule.
 package ql
 
 import (
@@ -72,19 +80,64 @@ type EvaluatorMaker interface {
 }
 
 // evaluatorMakers is Statement::maker_by_token(), keyed by the token the
-// evaluator's tree node carries ("[", "==", "!=") -- plus the "" key, the
+// evaluator's tree node carries ("[", "==", "+") -- plus the "" key, the
 // catch-all every unrecognized token falls back to (the C++ registers its
 // fixed-value evaluator there; see tag_value.h:58).
-var evaluatorMakers = map[string]EvaluatorMaker{}
+//
+// The value is a list because a token can have several makers, which sort
+// themselves out by subtree structure or by context: see the file doc comment
+// on "-" and "!". Unlike statement.Register and RegisterCriterion, a second
+// registration for the same token is therefore legal, not a panic.
+var evaluatorMakers = map[string][]EvaluatorMaker{}
 
-// RegisterEvaluator adds maker under token, called from the evaluator
-// package's init(). Duplicate registration panics, the same convention
-// statement.Register and RegisterCriterion already establish.
+// RegisterEvaluator appends maker to token's maker list, called from the
+// evaluator package's (and statements/setprop's) init().
 func RegisterEvaluator(token string, maker EvaluatorMaker) {
-	if _, exists := evaluatorMakers[token]; exists {
-		panic("ql: duplicate evaluator registration for " + token)
+	evaluatorMakers[token] = append(evaluatorMakers[token], maker)
+}
+
+// evaluatorFunctionMakers is Statement::maker_by_func_name(), keyed by the
+// function name of a `name(args)` expression — "id", "type", "is_tag",
+// "count_tags" and friends. Same list-valued shape as evaluatorMakers, and for
+// the same reason: the C++ registers one maker under five different count_*
+// names, and nothing stops two makers sharing a name.
+var evaluatorFunctionMakers = map[string][]EvaluatorMaker{}
+
+// RegisterEvaluatorFunction appends maker to the maker list for the function
+// name, called from the evaluator package's init().
+func RegisterEvaluatorFunction(name string, maker EvaluatorMaker) {
+	evaluatorFunctionMakers[name] = append(evaluatorFunctionMakers[name], maker)
+}
+
+// stmtFromTreeNode ports stmt_from_tree_node (statement.cc:163-190): offer the
+// node to each maker in turn, take the first that accepts, and then keep
+// offering it to the rest — if a second maker also accepts, that is an
+// ambiguity, and *both* results are discarded in favor of an error.
+//
+// Two C++ details preserved. The ambiguity message names node's *left child's*
+// token rather than the node's own, which reads correctly for the function-call
+// form it was written for (`count(...)`, where the left child is the name) and
+// oddly for anything else; and a node with no left child resolves to the tree's
+// sentinel, so the message says `Function name ""` rather than crashing. This
+// path is unreachable for the operators registered here, whose structure checks
+// are mutually exclusive, but it is ported rather than dropped.
+//
+// Not ported: the eval_type/Return_Type_Checker half of the same function (see
+// the file doc comment).
+func stmtFromTreeNode(node NodePtr, makers []EvaluatorMaker, ctx EvalContext, gs *statement.GlobalSettings) statement.Statement {
+	var result statement.Statement
+	i := 0
+	for ; i < len(makers) && result == nil; i++ {
+		result = makers[i].CreateEvaluator(node, ctx, gs)
 	}
-	evaluatorMakers[token] = maker
+	for ; i < len(makers); i++ {
+		if other := makers[i].CreateEvaluator(node, ctx, gs); other != nil {
+			gs.Errors.AddStaticError(`Function name "` + node.Lhs().Get().Token +
+				`" has ambiguous resolutions to "` + result.Name() + `" and "` + other.Name() + `".`)
+			return nil
+		}
+	}
+	return result
 }
 
 // ParseValueTree ports parse_value_tree (map_ql_parser.cc:146-156): parse one
@@ -108,9 +161,17 @@ func createEvaluator(node NodePtr, ctx EvalContext, gs *statement.GlobalSettings
 
 	switch {
 	case token == "(":
-		// The C++ checks the function-call form first (a "(" node with a
-		// left-hand function name); with no function evaluators registered
-		// here, only the parenthesized-subexpression form remains.
+		// A "(" node with a left child is the function-call form, and the left
+		// child is the name: `id()`, `is_tag("ref")`. Without one it is a
+		// parenthesized subexpression, and with neither it is `()`.
+		if node.Get().Lhs != 0 {
+			name := node.Lhs().Get().Token
+			if makers, ok := evaluatorFunctionMakers[name]; ok {
+				return stmtFromTreeNode(node, makers, ctx, gs)
+			}
+			gs.Errors.AddStaticError(`Function "` + name + `" not known`)
+			return nil
+		}
 		if node.Get().Rhs != 0 {
 			return createEvaluator(node.Rhs(), ctx, gs)
 		}
@@ -122,13 +183,13 @@ func createEvaluator(node NodePtr, ctx EvalContext, gs *statement.GlobalSettings
 		return nil
 	}
 
-	if maker, ok := evaluatorMakers[token]; ok {
-		if stmt := maker.CreateEvaluator(node, ctx, gs); stmt != nil {
+	if makers, ok := evaluatorMakers[token]; ok {
+		if stmt := stmtFromTreeNode(node, makers, ctx, gs); stmt != nil {
 			return stmt
 		}
 	}
-	if maker, ok := evaluatorMakers[""]; ok {
-		if stmt := maker.CreateEvaluator(node, ctx, gs); stmt != nil {
+	if makers, ok := evaluatorMakers[""]; ok {
+		if stmt := stmtFromTreeNode(node, makers, ctx, gs); stmt != nil {
 			return stmt
 		}
 	}
