@@ -430,6 +430,10 @@ silently dropped:
   named `Set`s.
 - **Any output/serialization layer** (Phase 8) — no XML/JSON/CSV writer exists; every
   statement is tested by asserting on `Set` contents directly.
+  *(Superseded by Phase 12: the `output` package supplies the XML writer and the
+  `Handler` seam, `print` serializes through it, and `engine` runs a whole query text
+  end to end. JSON and CSV are still absent, now as one more implementation of an
+  interface that exists rather than as a missing subsystem.)*
 
 Every phase's implementation was done by an independent subagent from a brief informed by
 direct C++ source reading, then reviewed by a second subagent with no shared context, with any
@@ -1193,6 +1197,210 @@ output formats (no serialization layer), `(area:<ref>)` (no by-id area database)
 filter (no `Pivot_Constraint`), `changed`'s bare/`auto` form (no diff-mode timestamps), the
 aggregators and geometry/per-member evaluators (11f above), `for`'s group key as `.into.val`
 (11e above), and `uid()`/`changeset()` returning anything (11c above).
+
+## Phase 12 — Output layer + end-to-end comparison against the C++ — done (2026-08-10)
+
+`output` (new top-level package), `engine` (new top-level package),
+`store.LoadOSMXML`, and a real `statements/print`.
+
+Chosen because it was the one remaining gap that blocked *verification* rather than
+features. Every phase up to here was checked by reading the C++ and asserting on `Set`
+contents. That catches a misread contract; it cannot catch a misunderstanding shared
+between the port and its test, and it says nothing about whether a whole pipeline —
+parse, execute, serialize — produces the document the real engine produces. It does now:
+21 queries are compared byte for byte against the C++ engine's own checked-in output.
+
+### 12a — `output`
+
+`output/output.go` (the `Mode` bitmask, `Tag`, the `Handler` interface), `output/xml.go`
+(`XML`, porting output_formats/output_xml.cc), `output/escape.go` (`EscapeXML`, porting
+expat/escape_xml.cc, and `ISOString`, porting frontend/basic_formats.cc's `iso_string`).
+
+`Handler` is the seam, the analogue of the abstract `Output_Handler`
+(frontend/output_handler.h). `resource.Manager` carries one (`SetOutputHandler`/
+`OutputHandler`, standing in for `rman.get_global_settings().get_output_handler()`, since
+this rewrite has no `Parsed_Query`); a nil handler means "discard", which is what every
+test written before this phase leaves it as.
+
+The print methods take an already-ordered `[]Tag` rather than reading tags off the
+skeleton, which is the C++ signature and not an accident: real elements arrive sorted by
+key (`Tag_Store`'s order, and therefore every fixture's order), while `out count`'s
+synthetic element arrives in `make_count_tags`' fixed order. A `map[string]string` cannot
+express that difference, so the ordering stays the caller's business.
+
+`Output_Mode`'s bit values are ported verbatim, `GEOMETRY`/`BOUNDS`/`CENTER` included even
+though nothing sets them — they are what ql/script.go's remaining gap report refers to.
+
+**Deliberately absent:** every geometry-bearing branch of output_xml.cc (`<bounds>`,
+`<center>`, `<vertex>`, `<linestring>`, `<point>`, `<group>`, per-nd and per-member
+coordinates, and the nested `<nd>` form a way member takes when the relation has faithful
+geometry) — blocked on the geometry subsystem missing since Phase 5; the whole
+diff/augmented-diff surface (`Feature_Action`, `<action>`, `<old>`, `<new>`,
+`visible="false"`) — blocked on the version history missing since Phase 7; the JSON, CSV,
+custom and popup formats — additive work behind the same interface, and XML is the format
+the C++ fixtures are written in, so it is the one that can be compared against;
+`write_http_headers` — nothing here speaks CGI.
+
+**Documented divergence:** `print_meta_xml` writes version, timestamp, changeset, uid and
+user. This rewrite's skeletons carry the first two and a user *name*, but no changeset id
+and no numeric uid — the same data-model gap `evaluator`'s `uid()`/`changeset()` report
+(11c). Three attributes are written and two are omitted rather than invented as zeroes, so
+a golden diff of `out meta` shows exactly what is missing.
+`TestMetaOmitsChangesetAndUID` is the test that should fail when those fields are added.
+
+### 12b — `print` becomes a serializer
+
+`statements/print` was attribute validation plus a `LastCounts` field. It now ports
+`Print_Statement::execute`'s non-diff path: the mode→bitmask mapping, `collect_items_by_id`'s
+"gather from every index bucket, then sort by id alone", the container order
+nodes→ways→relations→areas→deriveds, `limit`'s single counter shared across all of them
+(the C++ passes `element_count` by reference to each per-container call, so a limit reached
+among the nodes stops the ways too), and `mode="count"`'s synthetic `Derived_Structure`.
+Areas print through the derived printer under the fixed type name `"area"`, as in
+print.cc:318-323.
+
+The id sort is load-bearing here in a way it is not in the C++: `std::map` iterates in key
+order and Go randomizes map iteration, so without it the output order would be
+nondeterministic rather than merely different. `TestOrderIsByIDAcrossIndexBuckets` repeats
+twenty times for that reason.
+
+`ids="no"` was added (print.cc:127-136 — it *clears* the ID bit rather than being a mode of
+its own), which is what let ql/script.go stop rejecting `out noids`. `hasLimit` was added
+so an explicit `limit="0"` stays distinguishable from no limit, which the C++ gets for free
+by defaulting the field to `uint32`'s maximum.
+
+**Divergences, each forced by a missing subsystem:** `order="qt"` still behaves as
+`order="asc"` (no tile index to order by — every result sits in
+`datatypes.UnindexedBucket`); the `s`/`w`/`n`/`e` bbox restriction is still validated but
+inert (in the C++ it clips a way's *geometry*, and there is no geometry to clip); the
+`FLUSH_SIZE` chunking is absent (it bounds a tag/metadata prefetch, and tags travel with
+the skeleton here); `mode="count"` counts areas unconditionally where the C++ gates them on
+having an area transaction, since areas here live in ordinary Sets. `make_count_tags`'
+own quirk of never counting deriveds is preserved, and pinned.
+
+**Retired gap:** ql/script.go rejected `geom`/`bb`/`center`/`noids` as "needs a
+serialization layer". `noids` now works; the other three are reported as needing a
+*geometry* subsystem, which is the gap that actually remains.
+
+### 12c — `engine`, and the C++ comparison
+
+`engine` is the front door: QL text in, serialized document out. It is the analogue of
+dispatch/osm3s_query.cc's `main`, minus databases, dispatchers, shared memory and CGI —
+parse, refuse to execute if the parse recorded a static error, write the header, execute,
+report a hard error through the handler as a `<remark>` so a truncated document is still
+well formed, write the footer. It also owns the blank imports of every `statements/*`
+package, which until now each test file collected by hand.
+
+`store.LoadOSMXML` reads the OSM interchange format into a `MemTransaction`. This is a
+*data* loader; the XML *query* front-end stays out of scope, as Phase 10 said.
+
+**The comparison corpus** (`engine/golden_test.go`), and why it is a real one:
+
+- `engine/testdata/generate_test_file_40.osm.gz` is the verbatim output of the C++ suite's
+  own `src/overpass_api/osm-backend/generate_test_file.cc` at `DATA_SIZE=40` — 6400 nodes,
+  2454 ways, 33 relations. That program includes nothing but the C++ standard library, so
+  it compiles standalone with `g++` and needs none of Overpass's build system, which is
+  what makes this reproducible here (the sibling checkout has no `configure`, and this
+  machine has no autotools and no lz4, so building the engine itself is not an option).
+- `engine/testdata/expected/osm3s_query_N.xml` are copied unmodified from
+  `osm-3s_testing/expected/osm3s_query_N/stdout.log` — the files the C++ suite's own
+  `run_testsuite_osm3s_query.sh` diffs against. They are the C++ engine's answers, blank
+  lines and two-space indent included. Confirmed to belong to `DATA_SIZE=40`: node 2310 is
+  at 29.3750000/73.5000000 in both the generated data and fixture 21.
+- The fixtures' *inputs* are in the XML query front-end this rewrite does not have, so each
+  case carries a hand-written QL translation with the original XML quoted beside it. The
+  output side is untranslated.
+
+21 cases pass byte for byte: id-query, `query` with has-kv over all three element types,
+bbox-query standalone and nested, all seven recurse directions, union, `->.into` naming,
+and the `ids_only`/`body` print modes. They passed on the first run, which is a real
+result: it says the tag-sort order, the coordinate formatting, the element ordering, the
+recursion semantics and the has-kv AND semantics all already agreed with the C++.
+
+**Excluded, with the reason.** Four groups, and the list is complete:
+
+- Fixtures 26/32/35/38/41/44/47/50/53/56 and every `timeout="1"` case expect an empty or
+  truncated payload because the C++ hit its element-limit partway through. That limit
+  counts bytes of a storage layout this rewrite does not have, so those fixtures pin C++
+  memory accounting rather than query semantics. **Do not "fix" these by loosening the
+  harness.**
+- The map_ql fixtures (70-137) compare a dump of the parsed statement tree, not results.
+- Fixtures 1, 2, 4 and 5 are verbatim duplicates of the included fixture 3.
+- Fixtures 6-9 differ from included cases only by an `<osm-script timeout="5">` wrapper,
+  and 10-17 expect empty stdout. Both groups are translatable and add nothing that the
+  included cases do not already pin; they are omissions of convenience, not of principle.
+
+**The identified next step, verified but not built:** the per-statement suites
+(`run_unittests_statements.sh`) are a far larger corpus — 178 `query` cases, 133 `make`,
+36 `recurse`, 19 `around`, 15 `convert`, 8 `bbox_query`, 6 each of `union`/`difference`/`if`.
+Their expected outputs are not checked in; they are generated on demand by the same
+standalone generator with a test name, which was confirmed to work here
+(`./gentest 40 query_2 0` yields 4587 lines of expected elements, `recurse_1` 77). What
+that corpus needs is the *queries*, which live as hand-built C++ statement trees inside
+the `.test.cc` drivers and would each need translating to QL — a phase of its own, and the
+obvious one to do next. Note also that those expected files carry a bare `<osm>` root with
+no `<note>`/`<meta>`, so they compare element payloads rather than whole documents.
+
+### 12d — the review pass
+
+Phase 12 was reviewed on three axes before it was committed (standards, spec, and a
+bug-focused pass), the convention every earlier phase followed. Eleven findings, all
+fixed. Six changed behavior:
+
+- **`out count` now obeys `limit`.** The C++ puts the count element into
+  `count_set.deriveds` and prints it through the same limited walk as everything else
+  (print.cc:794-803), so `out count 0;` prints nothing there. `printCount` had bypassed
+  the shared counter. `LastCounts` is still recorded either way — it is this rewrite's own
+  accessor and no C++ behavior depends on it.
+- **`print` calls `HealthCheck` again at the end of `Execute`**, the
+  `rman.health_check(*this)` that closes `Print_Statement::execute` (print.cc:906). `out`
+  is usually the last statement of a query and its loop can be long, so a query such as
+  `[timeout:1]; node[...]; foreach { out; }` had no deadline check at all. The early
+  return for an absent input set (print.cc:805) skips it in the C++ too, and still does.
+- **A soft runtime error or remark reaches the document.** `diagnostics.ErrorOutput` grew
+  an optional `Sink`, which `resource.Manager.SetOutputHandler` installs, so a remark goes
+  to `DisplayRemark` as it is raised — the C++ `Error_Output` shape. `Handler.DisplayRemark`
+  had been dead code, and `make-area`'s four remarks reached nobody. Their text is this
+  rewrite's own, not the C++'s, since `make-area` is not reachable from QL here.
+- **A write failure is returned rather than swallowed.** `Handler` gained `Err() error`
+  and `engine.Run` returns it. The handler skips every write after the first failure, so a
+  dropped connection or a full disk had produced a truncated document with no `</osm>`
+  and a nil error. A hard runtime error keeps precedence over it.
+- **`engine.Options.Limits` is a ceiling and now applies.** It had been dead: `osm-script`
+  calls `SetLimits` unconditionally at the first instruction of every run, so the caller's
+  budget was overwritten before it ever bound anything. `resource.Manager.SetLimitCeiling`
+  is the new seam. **Divergence designed here, not ported:** the C++ has no such thing,
+  because there the query text is the only source of a budget. This rewrite is a library
+  whose caller may be running a query it does not trust.
+- **`[out:<format>]` is validated.** A format the C++ does not know either gets its exact
+  `"Unknown output format: X"` text (map_ql_parser.cc:404); one the C++ knows but this
+  rewrite has not implemented (`json`, `csv`, `custom`, `popup`) is reported as that gap.
+  Accepting the name silently was harmless while nothing was serialized, and became wrong
+  the moment `output` landed: `[out:json]` had returned a full XML document with no
+  complaint.
+
+The other five were documentation and test hygiene: the divergences above and the
+`Generator`/`LoadOSMXML` ones written into their package docs, `escape_xml`'s citation
+corrected (it is `src/expat/escape_xml.cc:24-55`, the one cited port outside
+`src/overpass_api/`), a self-disabling `t.Skip` in the runtime-error test turned into
+`t.Fatal`, a hand-rolled `itoa` replaced by `strconv.Itoa`, and `CLAUDE.md`'s
+serialized-text rule corrected — it said "two places" and listed three, and it now names
+the `engine` package rather than `engine/golden_test.go` alone.
+
+### Status
+
+`gofmt` / `go build ./...` / `go vet ./...` / `go test ./...` clean. Coverage after 12d:
+`output` 100%, `engine` 100%, `ql` 97.0%, `store` 94.1%, `statements/print` 91.3%.
+
+**What the closing "what it cannot" lists of Phases 10 and 11 no longer contain:** output
+formats and `out noids`. What they still do, unchanged: `timeline`/`compare` (version
+history), `local` (localization layer), `out geom`/`bb`/`center` (geometry subsystem),
+`(area:<ref>)` (by-id area database), `(pivot)` as a filter (no `Pivot_Constraint`),
+`changed`'s bare/`auto` form, the aggregators and the geometry/per-member evaluators,
+`for`'s group key as `.into.val`, and `uid()`/`changeset()`. JSON and CSV output are new to
+this list and sit behind the `output.Handler` interface whenever they are wanted; until
+then a query that asks for one is refused with a static error (12d) rather than quietly
+served XML.
 
 ## Test strategy
 

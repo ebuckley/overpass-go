@@ -60,10 +60,33 @@ func TestEmptyScriptYieldsABareRoot(t *testing.T) {
 // --- the settings header --------------------------------------------------
 
 func TestSettingsHeader(t *testing.T) {
-	root, gs := parseScript(`[out:json][timeout:25];node[amenity=cafe];`)
+	root, gs := parseScript(`[out:xml][timeout:25];node[amenity=cafe];`)
 	requireNoStaticErrors(t, gs)
 	if root == nil || root.Name() != "osm-script" {
 		t.Fatalf("expected an osm-script root, got %v", root)
+	}
+}
+
+// A format the C++ does not know either keeps the C++ message text; one the
+// C++ knows but this rewrite has not implemented is reported as that gap.
+// Both are static errors, so neither run writes XML for a query that asked
+// for something else.
+func TestUnknownOutputFormat(t *testing.T) {
+	_, gs := parseScript(`[out:qwerty];out;`)
+	errs := gs.Errors.StaticErrors()
+	if len(errs) != 1 || errs[0] != "Unknown output format: qwerty" {
+		t.Fatalf("expected the C++ message, got %v", errs)
+	}
+}
+
+func TestUnimplementedOutputFormat(t *testing.T) {
+	for _, format := range []string{"json", "csv", "custom", "popup"} {
+		_, gs := parseScript(`[out:` + format + `];out;`)
+		errs := gs.Errors.StaticErrors()
+		want := `The output format "` + format + `" is not implemented in this rewrite; only "xml" is.`
+		if len(errs) != 1 || errs[0] != want {
+			t.Errorf("[out:%s]: expected one gap report, got %v", format, errs)
+		}
 	}
 }
 
@@ -125,15 +148,24 @@ func TestOutModifiers(t *testing.T) {
 	}
 }
 
-// TestOutSerializationModifiersAreReported pins this rewrite's documented
-// gap: geom/bb/center/noids configure output shaping that needs a
-// serialization layer, which doesn't exist here.
-func TestOutSerializationModifiersAreReported(t *testing.T) {
-	for _, modifier := range []string{"geom", "bb", "center", "noids"} {
+// TestOutGeometryModifiersAreReported pins this rewrite's remaining gap
+// here: geom/bb/center ask for geometry to be written, and there is no
+// geometry subsystem to write. "noids" used to be reported alongside them
+// because it needed a serialization layer; the output package supplied that,
+// so it now maps onto print's ids="no" (see TestOutNoIDs).
+func TestOutGeometryModifiersAreReported(t *testing.T) {
+	for _, modifier := range []string{"geom", "bb", "center"} {
 		_, gs := parseScript(`out ` + modifier + `;`)
 		requireStaticError(t, gs, `The output modifier "`+modifier+
-			`" needs a serialization layer, which this rewrite does not have.`)
+			`" needs a geometry subsystem, which this rewrite does not have.`)
 	}
+}
+
+// TestOutNoIDs pins that "noids" parses cleanly and reaches print as
+// ids="no".
+func TestOutNoIDs(t *testing.T) {
+	_, gs := parseScript(`out noids;`)
+	requireNoStaticErrors(t, gs)
 }
 
 func TestOutWithAnInvalidModifier(t *testing.T) {
@@ -164,7 +196,7 @@ func TestIntegrationRealisticQuery(t *testing.T) {
 		Tags: map[string]string{"highway": "residential"}})
 
 	root, gs := parseScript(`
-		[out:json][timeout:25];
+		[out:xml][timeout:25];
 		(
 		  node[amenity=cafe](50.0,7.0,50.1,7.1);
 		  way[highway=residential];

@@ -1,39 +1,58 @@
-// Package print ports the attribute-parsing surface of Print_Statement
-// (print.cc/print.h) — the `print`/`out` statement.
+// Package print ports Print_Statement (print.cc/print.h) — the `print`/`out`
+// statement.
 //
-// Deliberately not implemented: actual serialization to any output format
-// (XML/JSON/CSV). There is no Output_Handler-equivalent anywhere in this
-// rewrite (see statements/osmscript's package doc for the matching gap on
-// the container side), so print's core real-world job — writing formatted
-// element data somewhere — has no destination in this rewrite. The
-// geom/bb/center geometry modifiers, the noids modifier, and the
-// bbox-restriction's actual filtering effect on the output (as opposed to
-// just being validated) are all part of that same missing serialization
-// layer: this package accepts and validates the bbox-restriction attributes
-// (s/w/n/e) below, but does not implement them actually restricting
-// anything, since there is nothing to restrict output *of*.
+// Since the output package landed, this is a real serializer rather than the
+// attribute-validating no-op it used to be: Execute walks the `from` set in
+// the requested order and writes every element through the output.Handler
+// installed on resource.Manager. With no handler installed (the default for
+// every unit test that predates the output layer) it still does its work but
+// writes nothing, and mode="count" still records LastCounts either way.
 //
-// What IS implemented and real: mode="count" has a genuinely observable,
-// in-memory effect worth implementing (mirrors the spec's documented quirk
-// that mode=count internally forces a synthetic counting structure).
-// Execute, for mode="count" only, counts the elements of the `from` set and
-// records the result on the exported LastCounts field of Statement — a
-// from-scratch design choice standing in for "print something" (there being
-// nothing to print to), not a port of any single C++ mechanism. For every
-// other mode value, Execute is a genuine no-op beyond having already
-// validated its attributes at construction time.
+// # What is ported
 //
-// order="qt" (quadtile sort) is accepted as a valid value but behaves
-// identically to order="asc" (id sort) for every observable purpose in this
-// rewrite, since there is no quadtile spatial index here to sort by.
+// The mode → Output_Mode bitmask mapping, order=id's "collect across every
+// index bucket, then sort by id" rule (collect_items_by_id, print.cc:441-459),
+// the container order nodes → ways → relations → areas → deriveds, the
+// limit's shared-counter semantics across all of those containers (which
+// mode="count"'s single element goes through too), mode="count"'s synthetic
+// Derived_Structure carrying the totals as tags (make_count_tags,
+// print.cc:757-774), and the closing rman.health_check(*this)
+// (print.cc:906) that an absent input set skips (print.cc:805).
+//
+// # Divergences, each forced by a subsystem this rewrite does not have
+//
+//   - order="qt" is accepted and behaves as order="asc". Quadtile order is
+//     the order of the tile index, and there is no tile index here — every
+//     statement writes results under datatypes.UnindexedBucket, so a
+//     bucket-ordered walk and an id-ordered walk see the same one bucket.
+//     This is the same gap PLAN.md has recorded since Phase 1, now visible
+//     in output rather than only in a Set.
+//   - The bbox restriction (s/w/n/e) is parsed and validated but does not
+//     restrict anything. In the C++ it is not an output filter at all: it is
+//     handed to the Way_Bbox_Geometry_Store so that a way's *geometry* is
+//     clipped, and there is no geometry here to clip.
+//   - mode="count" counts areas unconditionally. The C++ gates the "areas"
+//     tag and the areas term of "total" on having an area transaction
+//     (print.cc:757-774); there is no area database in this rewrite, but
+//     areas do live in ordinary Sets (Phase 6), so the useful reading of
+//     that gate is "yes". Deriveds are *not* counted, which is not an
+//     oversight but the C++ behavior preserved — make_count_tags never
+//     looks at them.
+//   - The FLUSH_SIZE chunking (print.cc's NODE_FLUSH_SIZE and friends) is
+//     absent. It exists to bound how many elements' tags and metadata are
+//     prefetched from the database at once; tags travel with the skeleton
+//     here (PLAN.md Phase 3), so there is nothing to prefetch and the chunk
+//     loop would change no output.
 package print
 
 import (
 	"fmt"
+	"sort"
 	"strconv"
 
 	"overpass-go/datatypes"
 	"overpass-go/diagnostics"
+	"overpass-go/output"
 	"overpass-go/resource"
 	"overpass-go/statement"
 )
@@ -42,28 +61,30 @@ func init() {
 	statement.Register("print", New)
 }
 
-// Counts is the per-category element count mode="count" produces, standing
-// in for the real engine's Output_Mode::COUNT-driven serialized totals —
-// see the package doc for why this rewrite has no output channel to print
-// them to, and instead exposes them as an in-memory field for tests (or a
-// future statement) to observe.
+// Counts is the per-category element count mode="count" produces. It
+// predates the output layer, and is kept because it is what this rewrite's
+// unit tests assert on: it is the same data `out count` now serializes, in a
+// form a test can read without parsing XML. Deriveds is reported here even
+// though make_count_tags does not count them — see the package doc.
 type Counts struct {
 	Nodes, Ways, Relations, Areas, Deriveds int
 }
 
-// Statement is the Go port of Print_Statement's attribute surface.
+// Statement is the Go port of Print_Statement.
 type Statement struct {
 	statement.Base
 
-	from  string
-	mode  string
-	limit int
-	order string
+	from     string
+	mode     string
+	noIDs    bool
+	limit    int
+	hasLimit bool
+	order    string
 
 	hasBbox                  bool
 	south, north, west, east float64
 
-	// LastCounts is set by Execute only when mode == "count"; see package doc.
+	// LastCounts is set by Execute only when mode == "count"; see Counts.
 	LastCounts Counts
 }
 
@@ -71,11 +92,27 @@ var validModes = map[string]bool{
 	"ids": true, "skel": true, "body": true, "tags": true, "meta": true, "count": true,
 }
 
+// outputModes maps this rewrite's QL-spelled mode values onto Output_Mode
+// bitmasks. The C++ switches on the XML spellings ("ids_only", "skeleton")
+// at print.cc:73-96; ql/script.go hands print the QL spellings instead, so
+// the names differ but every bitmask is the one print.cc builds.
+var outputModes = map[string]output.Mode{
+	"ids":  output.ModeID,
+	"skel": output.ModeID | output.ModeCoords | output.ModeNDs | output.ModeMembers,
+	"tags": output.ModeID | output.ModeTags,
+	"body": output.ModeID | output.ModeCoords | output.ModeNDs | output.ModeMembers |
+		output.ModeTags,
+	"meta": output.ModeID | output.ModeCoords | output.ModeNDs | output.ModeMembers |
+		output.ModeTags | output.ModeVersion | output.ModeMeta,
+	"count": output.ModeID | output.ModeCount,
+}
+
 // New constructs a print statement. Bad attributes are recorded as static
 // errors on gs.Errors; construction always finishes normally (§1.1).
 func New(lineNumber int, attributes map[string]string, gs *statement.GlobalSettings) statement.Statement {
 	full := map[string]string{
 		"from":  "_",
+		"ids":   "yes",
 		"mode":  "body",
 		"limit": "",
 		"order": "asc",
@@ -94,12 +131,23 @@ func New(lineNumber int, attributes map[string]string, gs *statement.GlobalSetti
 	}
 	s.mode = full["mode"]
 
+	// ids="no" clears the ID bit rather than selecting a mode of its own
+	// (print.cc:127-136), which is why `out ids skel;` and `out skel noids;`
+	// are different things.
+	switch full["ids"] {
+	case "yes":
+	case "no":
+		s.noIDs = true
+	default:
+		gs.Errors.AddStaticError(`For the attribute "ids" of the element "print" the only allowed values are "yes" or "no".`)
+	}
+
 	if full["limit"] != "" {
 		n, err := strconv.Atoi(full["limit"])
 		if err != nil || n < 0 {
 			gs.Errors.AddStaticError(`For the attribute "limit" of the element "print" the value must be a non-negative integer.`)
 		} else {
-			s.limit = n
+			s.limit, s.hasLimit = n, true
 		}
 	}
 
@@ -123,7 +171,7 @@ func New(lineNumber int, attributes map[string]string, gs *statement.GlobalSetti
 
 // parseRange copies statements/bboxquery's parseRange validation shape
 // (empty is a static "must be set" error, otherwise must parse as a float
-// within [min,max]) — not imported, since bboxquery doesn't export it.
+// within [min,max]) — not imported, because bboxquery does not export it.
 func parseRange(attrName, value string, min, max float64, errs *diagnostics.ErrorOutput) (float64, bool) {
 	if value == "" {
 		errs.AddStaticError(fmt.Sprintf("print: attribute %q must be set together with the other of s/w/n/e.", attrName))
@@ -140,28 +188,148 @@ func parseRange(attrName, value string, min, max float64, errs *diagnostics.Erro
 func (s *Statement) Name() string       { return "print" }
 func (s *Statement) ResultName() string { return "" }
 
-// Execute reads the `from` set; if mode == "count", it counts elements per
-// category (summing across every index bucket of each container) and
-// records the result on LastCounts. Every other mode is a real no-op — see
-// package doc for why there is nothing else to do without an output
-// channel.
+// Execute ports Print_Statement::execute's non-diff path (print.cc:777-908).
 func (s *Statement) Execute(rman *resource.Manager) {
-	if s.mode != "count" {
-		return
-	}
-
 	set := rman.GetSet(s.from)
-	if set == nil {
-		return
+
+	if s.mode == "count" {
+		// The C++ counts an absent input set as an empty one rather than
+		// bailing (print.cc:800), so a count is always printed.
+		counted := set
+		if counted == nil {
+			counted = datatypes.NewSet()
+		}
+		s.LastCounts = Counts{
+			Nodes:     countIndexed(counted.Nodes),
+			Ways:      countIndexed(counted.Ways),
+			Relations: countIndexed(counted.Relations),
+			Areas:     countIndexed(counted.Areas),
+			Deriveds:  countIndexed(counted.Deriveds),
+		}
+		s.printCount(rman)
+	} else {
+		if set == nil {
+			// print.cc:805 returns here, before the health_check that ends
+			// execute(). An absent input set thus costs no quota, and this
+			// early return keeps that.
+			return
+		}
+		s.printSet(rman, set)
 	}
 
-	var c Counts
-	c.Nodes = countIndexed(set.Nodes)
-	c.Ways = countIndexed(set.Ways)
-	c.Relations = countIndexed(set.Relations)
-	c.Areas = countIndexed(set.Areas)
-	c.Deriveds = countIndexed(set.Deriveds)
-	s.LastCounts = c
+	// print.cc:906 ends execute() with rman.health_check(*this). `out` is
+	// usually the last statement of a query, and its loop over a large set
+	// can be long, so this is where the C++ tests the quota one more time.
+	rman.HealthCheck(0, 0)
+}
+
+// outputMode is the Output_Mode bitmask this statement's attributes add up
+// to: the mode value's own mask, less the ID bit when ids="no".
+func (s *Statement) outputMode() output.Mode {
+	mode := outputModes[s.mode]
+	if s.noIDs {
+		mode &^= output.ModeID
+	}
+	return mode
+}
+
+// printCount emits mode="count"'s synthetic element: one Derived_Structure
+// of type "count" and id 0, whose tags are the totals, printed with TAGS
+// forced into the mode (print.cc:796-806).
+//
+// The C++ puts that element into count_set.deriveds and then prints it
+// through the same limited container walk as every other element, so `limit`
+// applies to it too and `out count 0;` prints nothing. overLimit here is what
+// keeps that. LastCounts is recorded before this point either way — it is
+// this rewrite's own accessor, and no C++ behavior depends on it.
+func (s *Statement) printCount(rman *resource.Manager) {
+	h := rman.OutputHandler()
+	if h == nil {
+		return
+	}
+	count := 0
+	if s.overLimit(&count) {
+		return
+	}
+	c := s.LastCounts
+	mode := s.outputMode() | output.ModeTags
+	h.PrintDerived("count", 0, []output.Tag{
+		{K: "nodes", V: strconv.Itoa(c.Nodes)},
+		{K: "ways", V: strconv.Itoa(c.Ways)},
+		{K: "relations", V: strconv.Itoa(c.Relations)},
+		{K: "areas", V: strconv.Itoa(c.Areas)},
+		{K: "total", V: strconv.Itoa(c.Nodes + c.Ways + c.Relations + c.Areas)},
+	}, mode)
+}
+
+// printSet walks the five containers in the C++'s order, sharing one element
+// counter across all of them so that `limit` caps the whole output rather
+// than each container separately (print.cc:821-843, where every by-id call
+// takes element_count by reference).
+func (s *Statement) printSet(rman *resource.Manager, set *datatypes.Set) {
+	h := rman.OutputHandler()
+	if h == nil {
+		return
+	}
+	mode := s.outputMode()
+	count := 0
+
+	for _, n := range byID(set.Nodes, func(n datatypes.NodeSkeleton) datatypes.ObjectID { return n.ID }) {
+		if s.overLimit(&count) {
+			return
+		}
+		h.PrintNode(n, output.SortedTags(n.Tags), mode)
+	}
+	for _, w := range byID(set.Ways, func(w datatypes.WaySkeleton) datatypes.ObjectID { return w.ID }) {
+		if s.overLimit(&count) {
+			return
+		}
+		h.PrintWay(w, output.SortedTags(w.Tags), mode)
+	}
+	for _, r := range byID(set.Relations, func(r datatypes.RelationSkeleton) datatypes.ObjectID { return r.ID }) {
+		if s.overLimit(&count) {
+			return
+		}
+		h.PrintRelation(r, output.SortedTags(r.Tags), mode)
+	}
+	// print.cc routes areas through the same Derived_Skeleton printer under
+	// the fixed type name "area" (print.cc:318-323).
+	for _, a := range byID(set.Areas, func(a datatypes.Area) datatypes.ObjectID { return a.ID }) {
+		if s.overLimit(&count) {
+			return
+		}
+		h.PrintDerived("area", a.ID, output.SortedTags(a.Tags), mode)
+	}
+	for _, d := range byID(set.Deriveds, func(d datatypes.Derived) datatypes.ObjectID { return d.ID }) {
+		if s.overLimit(&count) {
+			return
+		}
+		h.PrintDerived(d.Type, d.ID, output.SortedTags(d.Tags), mode)
+	}
+}
+
+// overLimit ports the `if (++element_count > limit) return;` guard every
+// printing loop in print.cc opens with. An absent limit attribute means
+// unlimited (the C++ default is uint32's maximum), which is why an explicit
+// limit of 0 has to stay distinguishable from no limit at all.
+func (s *Statement) overLimit(count *int) bool {
+	*count++
+	return s.hasLimit && *count > s.limit
+}
+
+// byID flattens an Index-keyed container into one id-sorted slice, porting
+// collect_items_by_id (print.cc:441-459). Sorting by id alone is what makes
+// the output order independent of how elements were distributed across index
+// buckets — which matters here even though every bucket is currently
+// datatypes.UnindexedBucket, because Go map iteration order is random and
+// the C++'s std::map order is not.
+func byID[T any](m map[datatypes.Index][]T, id func(T) datatypes.ObjectID) []T {
+	var all []T
+	for _, elems := range m {
+		all = append(all, elems...)
+	}
+	sort.SliceStable(all, func(i, j int) bool { return id(all[i]) < id(all[j]) })
+	return all
 }
 
 func countIndexed[T any](m map[datatypes.Index][]T) int {

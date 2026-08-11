@@ -13,7 +13,23 @@ type ErrorOutput struct {
 	staticRemarks  []string
 	runtimeErrors  []string
 	runtimeRemarks []string
+	sink           Sink
 }
+
+// Sink is the part of the output layer that a runtime diagnostic travels
+// through. It is declared here, rather than imported from package output, so
+// that diagnostics keeps its zero dependencies.
+type Sink interface {
+	DisplayRemark(text string)
+	DisplayError(text string)
+}
+
+// SetSink installs s as the live destination for runtime remarks and soft
+// runtime errors. The C++ Error_Output routes each one to the output
+// handler's display_remark/display_error at the moment it is raised, so that
+// it lands in the document at the point where it happened; a nil sink (the
+// default, and what every unit test leaves it as) only accumulates.
+func (e *ErrorOutput) SetSink(s Sink) { e.sink = s }
 
 // NewErrorOutput returns an empty ErrorOutput.
 func NewErrorOutput() *ErrorOutput {
@@ -33,14 +49,22 @@ func (e *ErrorOutput) AddStaticRemark(msg string) {
 	e.staticRemarks = append(e.staticRemarks, msg)
 }
 
-// RuntimeError records a soft runtime error; execution continues.
+// RuntimeError records a soft runtime error; execution continues. It also
+// writes the error to the installed Sink, if there is one.
 func (e *ErrorOutput) RuntimeError(msg string) {
 	e.runtimeErrors = append(e.runtimeErrors, msg)
+	if e.sink != nil {
+		e.sink.DisplayError(msg)
+	}
 }
 
-// RuntimeRemark records a soft runtime remark; execution continues.
+// RuntimeRemark records a soft runtime remark; execution continues. It also
+// writes the remark to the installed Sink, if there is one.
 func (e *ErrorOutput) RuntimeRemark(msg string) {
 	e.runtimeRemarks = append(e.runtimeRemarks, msg)
+	if e.sink != nil {
+		e.sink.DisplayRemark(msg)
+	}
 }
 
 // HasStaticError reports whether any static error was recorded. The root

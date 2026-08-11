@@ -7,6 +7,19 @@
 // intended seam: statements are written against Transaction, so swapping in
 // a real indexed backend later never touches statement code, exactly as
 // the spec requires of Request_Context.
+//
+// # LoadOSMXML, and what it drops
+//
+// osmxml.go adds a reader for OSM interchange XML, so that a fixture the C++
+// test suite generates can be loaded here and queried over identical input.
+// It is not a port of anything: the C++ reads its data from an indexed
+// database, and nothing in this rewrite's data model holds an element's
+// `uid`, `changeset`, `visible` or `action`, so the loader drops all four.
+// The first two are the same gap output's package doc records for `out meta`;
+// the last two need the version history Phase 7 documented as missing.
+//
+// MemTransaction.Counts is also new, and exists only so that a loader's
+// caller can assert it read what it expected. No statement uses it.
 package store
 
 import "overpass-go/datatypes"

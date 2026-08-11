@@ -10,6 +10,7 @@ import (
 
 	"overpass-go/datatypes"
 	"overpass-go/diagnostics"
+	"overpass-go/output"
 	"overpass-go/store"
 )
 
@@ -35,11 +36,13 @@ func newFrame() *frame {
 type Manager struct {
 	frames      []*frame
 	limits      Limits
+	ceiling     Limits
 	startTime   time.Time
 	elements    uint64
 	errors      *diagnostics.ErrorOutput
 	txn         store.Transaction
 	derivedNext datatypes.ObjectID
+	outputs     output.Handler
 }
 
 // NewManager returns a Manager with a single top-level frame, ready to
@@ -81,6 +84,37 @@ func (m *Manager) Transaction() store.Transaction {
 	return m.txn
 }
 
+// SetOutputHandler installs the serialization destination `print` writes
+// through. It is the analogue of the C++'s
+// rman.get_global_settings().get_output_handler(), which osm_script.cc
+// installs from the query's [out:...] setting and print.cc reads once per
+// execute().
+//
+// It sits on Manager rather than on a Global_Settings of its own because
+// this rewrite has no Parsed_Query object — statement.GlobalSettings carries
+// only the ErrorOutput. A nil handler (the default, and what every test
+// built before the output layer existed leaves it as) means "discard
+// output": statements/print then does its counting work and writes nothing,
+// which is exactly the behavior every pre-output-layer test asserts.
+// It also points the ErrorOutput's runtime channel at the same handler, which
+// is how a runtime remark reaches the document: the C++ Error_Output holds
+// the handler and forwards each remark to display_remark as it is raised
+// (see diagnostics.ErrorOutput.SetSink).
+func (m *Manager) SetOutputHandler(h output.Handler) {
+	m.outputs = h
+	if m.errors == nil {
+		return
+	}
+	if h == nil {
+		m.errors.SetSink(nil)
+		return
+	}
+	m.errors.SetSink(h)
+}
+
+// OutputHandler returns the installed handler, or nil if none is.
+func (m *Manager) OutputHandler() output.Handler { return m.outputs }
+
 // SetLimits replaces the quota configuration in place — the Go analogue of
 // Resource_Manager::set_limits, which the real engine's osm-script root
 // statement (Phase 8) calls at the very start of execute() to install the
@@ -94,7 +128,36 @@ func (m *Manager) Transaction() store.Transaction {
 // HealthCheck call right after SetLimits is judged against the new budget
 // using whatever time/space has already been spent so far.
 func (m *Manager) SetLimits(limits Limits) {
-	m.limits = limits
+	m.limits = capTo(limits, m.ceiling)
+}
+
+// SetLimitCeiling bounds every later SetLimits call, and clamps the budget in
+// force now. A zero field in ceiling leaves that dimension unbounded.
+//
+// Divergence, designed here rather than ported: the C++ has no such seam,
+// because the only caller that installs limits is the osm-script root
+// statement reading its own attributes, and the query text is the only source
+// of them. This rewrite is a library, so a caller can hand it a hostile query
+// that names its own generous [timeout:..][maxsize:..]; without a ceiling,
+// osm-script's unconditional SetLimits at the first instruction of every run
+// would overwrite whatever budget the caller asked for. engine.Options.Limits
+// is the one user.
+func (m *Manager) SetLimitCeiling(ceiling Limits) {
+	m.ceiling = ceiling
+	m.limits = capTo(m.limits, ceiling)
+}
+
+// capTo returns limits with each dimension reduced to ceiling's, where
+// ceiling sets one. A zero means "unlimited" on both sides, so an unlimited
+// budget under a set ceiling becomes that ceiling.
+func capTo(limits, ceiling Limits) Limits {
+	if ceiling.Timeout > 0 && (limits.Timeout == 0 || limits.Timeout > ceiling.Timeout) {
+		limits.Timeout = ceiling.Timeout
+	}
+	if ceiling.ElementLimit > 0 && (limits.ElementLimit == 0 || limits.ElementLimit > ceiling.ElementLimit) {
+		limits.ElementLimit = ceiling.ElementLimit
+	}
+	return limits
 }
 
 // PushStackFrame opens a new scope, used on entry to any block-structured

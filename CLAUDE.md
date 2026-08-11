@@ -21,8 +21,11 @@ Two documents control the work. Read both before you change code:
   section numbers and does not repeat them. The C++ sources are in
   `../Overpass-API/src/overpass_api/`.
 
-The engine has no `main` package, no output layer, and no front-end for XML.
-It is a library, and its tests are the only user.
+The engine has no `main` package and no front-end for XML *queries*. It is a
+library, and its tests are the only user. Since Phase 12 it does have an output
+layer (`output`) and a front door that runs a whole query text end to end
+(`engine`), which is what makes the byte-for-byte comparison against the C++
+engine's own golden fixtures possible.
 
 ## Commands
 
@@ -44,7 +47,10 @@ Data moves in one direction through these layers:
 
 `ql` (QL text) → `statement.Create`/`AddStatement` (statement tree) →
 `dispatch.RunTopLevel` → each statement's `Execute` → named sets in
-`resource.Manager`, with element data read through `store.Transaction`.
+`resource.Manager`, with element data read through `store.Transaction` →
+`print` serializing through the `output.Handler` on the `Manager`.
+
+`engine.RunQL` is that whole chain in one call.
 
 ### Core packages
 
@@ -61,7 +67,8 @@ Data moves in one direction through these layers:
 - `diagnostics` — `ErrorOutput` for static errors and remarks, plus the
   hard-error types that code raises with `panic`.
 - `store` — `Transaction`, the data-access seam, and `MemTransaction`, its
-  full-scan in-memory implementation.
+  full-scan in-memory implementation, plus `LoadOSMXML`, which reads OSM
+  interchange XML into one (fixture data only — it is not a query front-end).
 - `dispatch` — `RunTopLevel`, the root driver. It is the only place that
   recovers a hard-error panic.
 - `geo` — the geometry math, with the formulas and the constants of the C++
@@ -80,6 +87,13 @@ Data moves in one direction through these layers:
   expression tree), `parser.go` (the grammar), `criterion.go` (the
   criterion registry), `value.go` (the evaluator-expression parser and its
   two registries).
+- `output` — the serialization layer: the `Handler` interface (the
+  `Output_Handler` seam), the `Mode` bitmask, and `XML`, the one format that
+  exists. `resource.Manager` carries the installed handler; a nil one means
+  "discard".
+- `engine` — the front door: `RunQL(text, txn, w, opts)` parses, executes and
+  serializes in one call, and blank-imports every `statements/*` package so
+  they register. This is where the comparison against the C++ engine lives.
 
 ### The statement contract
 
@@ -143,7 +157,10 @@ surprises:
   `datatypes.UnindexedBucket`.
 - The store holds only the current version of an element. There is no history,
   and thus no attic data, no `timeline`, and no `compare`.
-- There is no output or serialization layer. `print` counts elements only.
+- The output layer writes XML only. JSON, CSV and the geometry-bearing parts of
+  the XML format (`<bounds>`, `<center>`, `<vertex>`, per-nd coordinates) are
+  absent — the first two are additive, the third needs the missing geometry
+  subsystem.
 - Areas are the contents of a usual named set. There is no area database with
   an index by id, so `type="area"` in `id-query` and `query` gives no results.
 - Membership of a way in a geographic filter is "any member node is inside",
@@ -151,9 +168,25 @@ surprises:
 
 **Test style.** Each package tests itself with a fixed attribute map, an
 in-memory `resource.Manager`, and assertions on the contents of the `Set` —
-never on serialized text. Write a test that pins each preserved quirk and each
+not on serialized text. Write a test that pins each preserved quirk and each
 static-error message. Tests build statements directly with their Go `New`
 functions or with `statement.Create`.
+
+Three packages do assert on serialized text, and only these three: `output`
+and `statements/print`, whose subject *is* the bytes, and `engine`, which runs
+a whole query end to end — `golden_test.go` against the C++ engine's own
+output, `engine_test.go` against documents short enough to read in the test.
+Do not push serialized-text assertions into any other package. The reason is
+localization, not the bytes themselves: a statement test that checks XML is
+testing the statement and the serializer at once, and tells you neither one
+failed. In `engine` the whole pipeline *is* the subject, so the rule does not
+apply.
+
+**When you change what a statement produces**, run `go test ./engine/`. Those
+21 cases are the only check that a change still agrees with the real Overpass
+API, and they compare against the C++'s own checked-in fixtures rather than
+against anything this repository generated. `engine/golden_test.go`'s doc
+comment says where the fixtures came from and how to regenerate the dataset.
 
 **When you add a statement**, add its name and a minimal attribute map to the
 lists in `statements/statements_test.go`. That test is the only check that all

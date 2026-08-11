@@ -60,12 +60,22 @@ func ParseScript(src string, gs *statement.GlobalSettings) statement.Statement {
 // for adiff, augmented=deletions). It writes what it parsed into attrs.
 //
 // Documented divergence: the C++ resolves `[out:<format>]` through
-// Output_Handler_Parser::get_format_parser and records "Unknown output
-// format: X" for one it doesn't know, then stores the handler's own
-// dump_config() as an "output-config" attribute. This rewrite has no output
-// handlers at all (see statements/print's and statements/osmscript's package
-// docs), so the format string is accepted as given and no output-config is
-// produced -- there is nothing here that could tell json from qwerty.
+// Output_Handler_Parser::get_format_parser (map_ql_parser.cc:396-404) and
+// then stores the handler's own dump_config() as an "output-config"
+// attribute. This rewrite has one format, XML (package output), and no
+// dump_config, so no output-config attribute is produced. The format name
+// itself is validated here, in two steps: a name the C++ does not know
+// either gets its exact "Unknown output format: X" text, and one the C++
+// knows but this rewrite has not implemented is reported as the gap it is.
+// Accepting the name silently would be worse than either, because the run
+// would then write XML while the query asked for JSON.
+// cppOutputFormats are the `[out:<format>]` names the C++ registers a
+// format parser for (output_formats/output_*_factory.cc). Only "xml" has an
+// implementation in this rewrite.
+var cppOutputFormats = map[string]bool{
+	"xml": true, "json": true, "csv": true, "custom": true, "popup": true,
+}
+
 func parseSetup(lex *Lexer, gs *statement.GlobalSettings, attrs map[string]string) {
 	lex.Next() // consume "["
 
@@ -76,6 +86,12 @@ func parseSetup(lex *Lexer, gs *statement.GlobalSettings, attrs map[string]strin
 	switch key {
 	case "out":
 		expectAfter(lex, gs.Errors, "]")
+		if !cppOutputFormats[value] {
+			gs.Errors.AddStaticError("Unknown output format: " + value)
+		} else if value != "xml" {
+			gs.Errors.AddStaticError(`The output format "` + value +
+				`" is not implemented in this rewrite; only "xml" is.`)
+		}
 		attrs["output"] = value
 
 	case "diff", "adiff":
@@ -141,16 +157,19 @@ func parseSetup(lex *Lexer, gs *statement.GlobalSettings, attrs map[string]strin
 // through unchanged and rejected by print's own mode validation -- this
 // rewrite has no quirks mode.
 //
-// The geometry modifiers ("geom"/"bb"/"center") and "noids" have no
-// attributes to map onto: they configure a serialization layer this rewrite
-// doesn't have (statements/print's package doc). They are reported here, once
-// each, rather than silently accepted -- silently accepting them would
-// promise output shaping that cannot happen.
+// "noids" maps onto print's ids="no" attribute, which clears the ID bit of
+// the output mode.
+//
+// The geometry modifiers ("geom"/"bb"/"center") still have no attribute to
+// map onto. They ask for geometry to be written out, and this rewrite has no
+// geometry subsystem to write (statements/print's and output's package
+// docs) -- unlike the serialization layer, which the output package closed.
+// They are reported here, once each, rather than silently accepted.
 func parseOutput(lex *Lexer, gs *statement.GlobalSettings, from string) statement.Statement {
 	lineNr := currentLine(lex)
 	lex.Next() // consume "out"
 
-	mode, order, limit := "body", "asc", ""
+	mode, order, limit, ids := "body", "asc", "", "yes"
 	south, west, north, east := "", "", "", ""
 
 	for {
@@ -166,9 +185,13 @@ func parseOutput(lex *Lexer, gs *statement.GlobalSettings, from string) statemen
 			order = "qt"
 		case "asc":
 			order = "asc"
-		case "geom", "bb", "center", "noids":
+		case "noids":
+			// ids="no" is a plain Print_Statement attribute (print.cc:127-129),
+			// and clearing the ID bit needs nothing this rewrite lacks.
+			ids = "no"
+		case "geom", "bb", "center":
 			gs.Errors.AddStaticError(`The output modifier "` + tok.Text +
-				`" needs a serialization layer, which this rewrite does not have.`)
+				`" needs a geometry subsystem, which this rewrite does not have.`)
 		case "(":
 			lex.Next()
 			south = readTextToken(lex, gs.Errors, "Number")
@@ -197,6 +220,7 @@ func parseOutput(lex *Lexer, gs *statement.GlobalSettings, from string) statemen
 
 	attrs := map[string]string{
 		"from":  defaultSet(from),
+		"ids":   ids,
 		"mode":  mode,
 		"order": order,
 		"limit": limit,

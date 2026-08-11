@@ -6,6 +6,7 @@ import (
 
 	"overpass-go/datatypes"
 	"overpass-go/diagnostics"
+	"overpass-go/output"
 )
 
 func newTestManager() *Manager {
@@ -268,4 +269,79 @@ func TestHealthCheckPanicsOnElementLimit(t *testing.T) {
 func TestHealthCheckUnlimitedNeverPanics(t *testing.T) {
 	m := newTestManager()
 	m.HealthCheck(time.Hour, 1<<40)
+}
+
+// --- the output handler and the limit ceiling -----------------------------
+
+// fakeHandler is an output.Handler that records only what these tests ask
+// about. The serialized bytes are not this package's subject — output and
+// statements/print test those.
+type fakeHandler struct{ remarks, errors []string }
+
+func (h *fakeHandler) WriteHeader(timestamp, areaTimestamp string)                         {}
+func (h *fakeHandler) WriteFooter()                                                        {}
+func (h *fakeHandler) DisplayRemark(text string)                                           { h.remarks = append(h.remarks, text) }
+func (h *fakeHandler) DisplayError(text string)                                            { h.errors = append(h.errors, text) }
+func (h *fakeHandler) PrintNode(datatypes.NodeSkeleton, []output.Tag, output.Mode)         {}
+func (h *fakeHandler) PrintWay(datatypes.WaySkeleton, []output.Tag, output.Mode)           {}
+func (h *fakeHandler) PrintRelation(datatypes.RelationSkeleton, []output.Tag, output.Mode) {}
+func (h *fakeHandler) PrintDerived(string, datatypes.ObjectID, []output.Tag, output.Mode)  {}
+func (h *fakeHandler) Err() error                                                          { return nil }
+
+// TestSetOutputHandlerWiresTheRuntimeDiagnosticSink pins that installing a
+// handler is also what makes a runtime remark reach the document, the way the
+// C++ Error_Output holds the handler and forwards to display_remark.
+func TestSetOutputHandlerWiresTheRuntimeDiagnosticSink(t *testing.T) {
+	errs := diagnostics.NewErrorOutput()
+	m := NewManager(Limits{}, errs, nil)
+	h := &fakeHandler{}
+	m.SetOutputHandler(h)
+
+	errs.RuntimeRemark("make-area: ways could not be chained")
+	if len(h.remarks) != 1 {
+		t.Fatalf("expected the remark to reach the handler, got %v", h.remarks)
+	}
+
+	m.SetOutputHandler(nil)
+	errs.RuntimeRemark("after removal")
+	if len(h.remarks) != 1 {
+		t.Errorf("a removed handler must receive nothing more, got %v", h.remarks)
+	}
+}
+
+// TestLimitCeilingCapsALaterSetLimits pins the seam engine.Options.Limits
+// needs: osm-script calls SetLimits at the first instruction of every run, so
+// without a ceiling a caller-imposed budget would never survive.
+func TestLimitCeilingCapsALaterSetLimits(t *testing.T) {
+	m := NewManager(Limits{}, diagnostics.NewErrorOutput(), nil)
+	m.SetLimitCeiling(Limits{Timeout: time.Second, ElementLimit: 10})
+
+	// A query asking for more than the ceiling is cut down to it.
+	m.SetLimits(Limits{Timeout: time.Hour, ElementLimit: 1000})
+	if m.limits.Timeout != time.Second || m.limits.ElementLimit != 10 {
+		t.Errorf("expected the ceiling to hold, got %+v", m.limits)
+	}
+
+	// A query asking for less keeps its own, smaller budget.
+	m.SetLimits(Limits{Timeout: time.Millisecond, ElementLimit: 2})
+	if m.limits.Timeout != time.Millisecond || m.limits.ElementLimit != 2 {
+		t.Errorf("expected the lower query budget to hold, got %+v", m.limits)
+	}
+
+	// An unlimited query budget becomes the ceiling rather than unlimited.
+	m.SetLimits(Limits{})
+	if m.limits.Timeout != time.Second || m.limits.ElementLimit != 10 {
+		t.Errorf("expected unlimited to be capped to the ceiling, got %+v", m.limits)
+	}
+}
+
+// TestNoCeilingLeavesSetLimitsAlone keeps the default behavior: with no
+// ceiling installed, a query's own settings header wins outright, as in the
+// C++.
+func TestNoCeilingLeavesSetLimitsAlone(t *testing.T) {
+	m := newTestManager()
+	m.SetLimits(Limits{Timeout: time.Hour, ElementLimit: 1000})
+	if m.limits.Timeout != time.Hour || m.limits.ElementLimit != 1000 {
+		t.Errorf("got %+v", m.limits)
+	}
 }
