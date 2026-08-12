@@ -175,7 +175,9 @@ functions or with `statement.Create`.
 Three packages do assert on serialized text, and only these three: `output`
 and `statements/print`, whose subject *is* the bytes, and `engine`, which runs
 a whole query end to end — `golden_test.go` against the C++ engine's own
-output, `engine_test.go` against documents short enough to read in the test.
+output, `unittests_*_test.go` against the output of the C++ suite's own
+per-statement corpus, `engine_test.go` against documents short enough to read
+in the test.
 Do not push serialized-text assertions into any other package. The reason is
 localization, not the bytes themselves: a statement test that checks XML is
 testing the statement and the serializer at once, and tells you neither one
@@ -183,10 +185,14 @@ failed. In `engine` the whole pipeline *is* the subject, so the rule does not
 apply.
 
 **When you change what a statement produces**, run `go test ./engine/`. Those
-21 cases are the only check that a change still agrees with the real Overpass
-API, and they compare against the C++'s own checked-in fixtures rather than
-against anything this repository generated. `engine/golden_test.go`'s doc
-comment says where the fixtures came from and how to regenerate the dataset.
+93 cases are the only check that a change still agrees with the real Overpass
+API, and every one of them compares against output the C++ itself produced,
+not against anything this repository generated. They come from two corpora:
+21 whole-document cases against the C++ suite's checked-in fixtures
+(`golden_test.go`), and 72 payload cases against the expected files of the
+C++'s own per-statement unit tests (`unittests_test.go` and its per-driver
+files). Each file's doc comment says where its fixtures came from and how to
+regenerate them.
 
 **When you add a statement**, add its name and a minimal attribute map to the
 lists in `statements/statements_test.go`. That test is the only check that all

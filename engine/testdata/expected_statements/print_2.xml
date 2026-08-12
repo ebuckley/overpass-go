@@ -1,0 +1,69 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<osm>
+  <way id="1000">
+    <nd ref="2002"/>
+    <nd ref="2003"/>
+  </way>
+  <way id="2000">
+    <nd ref="3964"/>
+    <nd ref="3965"/>
+  </way>
+  <relation id="4">
+    <member type="node" ref="1" role="one"/>
+    <member type="node" ref="40" role="zero"/>
+    <member type="node" ref="1600" role="zero"/>
+    <member type="node" ref="1560" role="zero"/>
+  </relation>
+  <relation id="8">
+    <member type="node" ref="1" role="one"/>
+    <member type="way" ref="1" role="two"/>
+    <member type="node" ref="2" role="two"/>
+    <member type="way" ref="2" role="three"/>
+    <member type="node" ref="42" role="two"/>
+    <member type="way" ref="381" role="two"/>
+    <member type="node" ref="41" role="one"/>
+    <member type="way" ref="421" role="two"/>
+    <member type="node" ref="1" role="one"/>
+  </relation>
+  <relation id="12">
+    <member type="node" ref="1601" role="one"/>
+    <member type="node" ref="1642" role="two"/>
+  </relation>
+  <relation id="16">
+    <member type="node" ref="2000" role="zero"/>
+  </relation>
+  <relation id="20">
+    <member type="relation" ref="12" role="two"/>
+    <member type="relation" ref="13" role="three"/>
+    <member type="relation" ref="14" role="zero"/>
+    <member type="relation" ref="15" role="one"/>
+    <member type="relation" ref="16" role="two"/>
+    <member type="relation" ref="17" role="three"/>
+  </relation>
+  <relation id="24">
+    <member type="node" ref="3201" role="one"/>
+    <member type="node" ref="3202" role="two"/>
+    <member type="node" ref="3242" role="two"/>
+    <member type="node" ref="3241" role="one"/>
+    <member type="node" ref="3201" role="one"/>
+  </relation>
+  <relation id="28">
+    <member type="way" ref="1637" role="two"/>
+    <member type="way" ref="1638" role="three"/>
+    <member type="way" ref="2017" role="two"/>
+    <member type="way" ref="2057" role="two"/>
+  </relation>
+  <relation id="32">
+    <member type="relation" ref="23" role="one"/>
+    <member type="node" ref="3201" role="one"/>
+    <member type="way" ref="1637" role="two"/>
+    <member type="node" ref="3202" role="two"/>
+    <member type="way" ref="1638" role="three"/>
+    <member type="node" ref="3242" role="two"/>
+    <member type="way" ref="2017" role="two"/>
+    <member type="node" ref="3241" role="one"/>
+    <member type="way" ref="2057" role="two"/>
+    <member type="node" ref="3201" role="one"/>
+    <member type="relation" ref="24" role="two"/>
+  </relation>
+</osm>

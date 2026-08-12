@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<osm>
+  <node id="1601" lat="-8.8750000" lon="-13.5000000"/>
+  <node id="1602" lat="-8.8750000" lon="-10.5000000"/>
+  <node id="1603" lat="-8.8750000" lon="-7.5000000">
+    <tag k="node_key_7" v="node_value_1"/>
+  </node>
+  <node id="1604" lat="-8.8750000" lon="-4.5000000"/>
+</osm>

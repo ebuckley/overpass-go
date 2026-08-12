@@ -1,0 +1,145 @@
+// This file is the second comparison against the C++, beside golden_test.go.
+//
+// golden_test.go compares whole documents against fixtures the C++ suite keeps
+// checked in. That corpus is 21 cases. The C++ also has a much larger corpus,
+// its per-statement unit tests (src/test-bin/run_unittests_statements.sh): 178
+// cases for query, 133 for make, 36 for recurse, 19 for around, and smaller
+// groups for the other statements. This file compares against that corpus.
+//
+// # How that corpus works, and what must be translated
+//
+// The C++ suite has no checked-in expected files for these tests. It computes
+// them when it runs: for each case it calls its own data generator a second
+// time, with the case name as an argument
+// (`generate_test_file 40 recurse_1 0`), and the generator writes the elements
+// that the case must find. The generator includes nothing but the C++ standard
+// library, so it builds here with one g++ command, the same way golden_test.go
+// builds it for the dataset:
+//
+//	g++ -O2 -o gentest .../osm-backend/generate_test_file.cc
+//	for i in $(seq 1 36); do
+//	  ./gentest 40 recurse_$i 0 > engine/testdata/expected_statements/recurse_$i.xml
+//	done
+//
+// The node-id offset must be 0, the value that golden_test.go's dataset was
+// generated with. The C++ suite runs this corpus with an offset of
+// 10000000000, which changes every node id in the data and in the expected
+// files together. Offset 0 lets both corpora share one dataset.
+//
+// The queries need translation, and that is the work of this corpus. Each
+// case is a hand-built C++ statement tree in a `.test.cc` driver, not a
+// query text, and some cases are loops that put many small results into one
+// Set. Each case below therefore carries a summary of what the driver builds
+// beside the QL that does the same thing. The expected side is untranslated.
+//
+// # What is compared
+//
+// The payload, not the whole document. The drivers print a bare `<osm>` root
+// with no <note> and no <meta>, because they call the print statement directly
+// and write the two frame lines themselves. Only the elements can therefore be
+// compared, which is what the C++ suite compares too — its own print_5 case
+// reduces a document to `grep "^  <"`. payloadOf is that same rule: an element
+// or tag line is indented, and every frame line starts at column 0.
+package engine_test
+
+import (
+	"sort"
+	"strconv"
+	"strings"
+	"testing"
+
+	"overpass-go/engine"
+)
+
+// unitCase is one case of one C++ statement driver.
+type unitCase struct {
+	// n is the case number: the `test_to_execute` argument of the driver, and
+	// the name of the expected file (recurse_<n>.xml).
+	n int
+	// cc says what the driver builds, since there is no query text to quote.
+	cc string
+	// ql is this rewrite's hand-written translation.
+	ql string
+	// sorted compares the element lines sorted, and drops the tag lines,
+	// for a case whose expected file the C++ suite itself reduces that way
+	// (`grep "^  <" | sort`) because the case's order is undefined.
+	sorted bool
+}
+
+// runUnitCases runs every case of one driver against the shared dataset.
+// exec is the driver name ("recurse"), which is also the expected files'
+// prefix.
+func runUnitCases(t *testing.T, exec string, cases []unitCase) {
+	t.Helper()
+	tx := fixtureStore(t)
+
+	// Some cases legitimately expect nothing (recurse_3 asks for the ways of a
+	// node that no way uses). A whole corpus that expects nothing is instead a
+	// corpus that was never generated, and it would pass every case without
+	// comparing anything, so it is counted and refused below.
+	withElements := 0
+
+	for _, tc := range cases {
+		name := exec + "_" + strconv.Itoa(tc.n)
+		t.Run(name, func(t *testing.T) {
+			reduce := payloadOf
+			if tc.sorted {
+				reduce = sortedElementsOf
+			}
+
+			want := reduce(readFixture(t, "testdata/expected_statements/"+name+".xml"))
+			if want != "" {
+				withElements++
+			}
+
+			var got strings.Builder
+			res, err := engine.RunQL(tc.ql, tx, &got, engine.Options{Timestamp: "mock-up-init"})
+			if err != nil {
+				t.Fatalf("runtime error: %v", err)
+			}
+			if res.Errors.HasStaticError() {
+				t.Fatalf("static errors: %v", res.Errors.StaticErrors())
+			}
+
+			if payload := reduce(got.String()); payload != want {
+				t.Errorf("output differs from the C++ engine's.\nWhat the C++ driver builds:\n%s\nQL translation:\n%s\n%s",
+					tc.cc, tc.ql, firstDifference(want, payload))
+			}
+		})
+	}
+
+	if withElements == 0 {
+		t.Fatalf("every expected file of the %s corpus is empty -- regenerate them, see this file's doc comment", exec)
+	}
+}
+
+// payloadOf keeps the element lines of a document and drops its frame. Every
+// element line and every tag line is indented; `<?xml`, `<osm>`, `<note>`,
+// `<meta/>`, the blank line and `</osm>` all start at column 0. This is the
+// rule the C++ suite uses on its own print_5 case (`grep "^  <" | sort`),
+// minus the sort, since element order is part of what these cases compare.
+func payloadOf(doc string) string {
+	var b strings.Builder
+	for _, line := range strings.Split(doc, "\n") {
+		if strings.HasPrefix(line, " ") {
+			b.WriteString(line)
+			b.WriteString("\n")
+		}
+	}
+	return b.String()
+}
+
+// sortedElementsOf keeps the element lines of a document, drops the tag and
+// member lines, and sorts what is left. It is the C++ suite's own
+// `grep "^  <" | sort`, which that suite uses on the one case whose order is
+// a storage order rather than a defined one.
+func sortedElementsOf(doc string) string {
+	var lines []string
+	for _, line := range strings.Split(doc, "\n") {
+		if strings.HasPrefix(line, "  <") {
+			lines = append(lines, line)
+		}
+	}
+	sort.Strings(lines)
+	return strings.Join(lines, "\n")
+}

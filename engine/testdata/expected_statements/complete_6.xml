@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<osm>
+  <node id="1" lat="51.0125000" lon="7.0125000">
+    <tag k="node_key" v="node_few"/>
+  </node>
+  <way id="2">
+    <nd ref="42"/>
+    <nd ref="43"/>
+    <tag k="way_key" v="way_few"/>
+    <tag k="way_key_2/4" v="way_value_0"/>
+  </way>
+  <relation id="3">
+    <member type="node" ref="1" role="one"/>
+    <member type="node" ref="1600" role="zero"/>
+    <tag k="relation_key" v="relation_few"/>
+  </relation>
+  <node id="1" lat="51.0125000" lon="7.0125000">
+    <tag k="node_key" v="node_few"/>
+  </node>
+  <node id="4" lat="51.0125000" lon="7.0875000">
+    <tag k="node_key" v="node_few"/>
+  </node>
+  <way id="2">
+    <nd ref="42"/>
+    <nd ref="43"/>
+    <tag k="way_key" v="way_few"/>
+    <tag k="way_key_2/4" v="way_value_0"/>
+  </way>
+  <relation id="3">
+    <member type="node" ref="1" role="one"/>
+    <member type="node" ref="1600" role="zero"/>
+    <tag k="relation_key" v="relation_few"/>
+  </relation>
+  <node id="1" lat="51.0125000" lon="7.0125000">
+    <tag k="node_key" v="node_few"/>
+  </node>
+  <node id="4" lat="51.0125000" lon="7.0875000">
+    <tag k="node_key" v="node_few"/>
+  </node>
+  <way id="2">
+    <nd ref="42"/>
+    <nd ref="43"/>
+    <tag k="way_key" v="way_few"/>
+    <tag k="way_key_2/4" v="way_value_0"/>
+  </way>
+  <relation id="3">
+    <member type="node" ref="1" role="one"/>
+    <member type="node" ref="1600" role="zero"/>
+    <tag k="relation_key" v="relation_few"/>
+  </relation>
+</osm>

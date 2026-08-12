@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<osm>
+  <node id="1601" lat="-8.8750000" lon="-13.5000000"/>
+  <node id="1602" lat="-8.8750000" lon="-10.5000000"/>
+  <node id="1603" lat="-8.8750000" lon="-7.5000000">
+    <tag k="node_key_7" v="node_value_1"/>
+  </node>
+  <node id="1604" lat="-8.8750000" lon="-4.5000000"/>
+  <node id="1637" lat="-8.8750000" lon="94.5000000"/>
+  <node id="1638" lat="-8.8750000" lon="97.5000000">
+    <tag k="node_key_7" v="node_value_0"/>
+  </node>
+  <node id="1639" lat="-8.8750000" lon="100.5000000">
+    <tag k="node_key_11" v="node_value_150"/>
+  </node>
+  <node id="1640" lat="-8.8750000" lon="103.5000000">
+    <tag k="node_key_5" v="node_value_5"/>
+  </node>
+  <node id="1641" lat="-6.6250000" lon="-13.5000000"/>
+  <node id="1642" lat="-6.6250000" lon="-10.5000000"/>
+  <node id="1643" lat="-6.6250000" lon="-7.5000000"/>
+  <node id="1644" lat="-6.6250000" lon="-4.5000000"/>
+  <node id="1677" lat="-6.6250000" lon="94.5000000"/>
+  <node id="1678" lat="-6.6250000" lon="97.5000000"/>
+  <node id="1679" lat="-6.6250000" lon="100.5000000"/>
+  <node id="1680" lat="-6.6250000" lon="103.5000000">
+    <tag k="node_key_15" v="node_value_15"/>
+    <tag k="node_key_5" v="node_value_5"/>
+    <tag k="node_key_7" v="node_value_0"/>
+  </node>
+  <node id="1681" lat="-4.3750000" lon="-13.5000000"/>
+  <node id="1682" lat="-4.3750000" lon="-10.5000000"/>
+  <node id="1683" lat="-4.3750000" lon="-7.5000000">
+    <tag k="node_key_11" v="node_value_154"/>
+  </node>
+  <node id="1684" lat="-4.3750000" lon="-4.5000000"/>
+  <node id="1717" lat="-4.3750000" lon="94.5000000"/>
+  <node id="1718" lat="-4.3750000" lon="97.5000000"/>
+  <node id="1719" lat="-4.3750000" lon="100.5000000"/>
+  <node id="1720" lat="-4.3750000" lon="103.5000000">
+    <tag k="node_key_5" v="node_value_5"/>
+  </node>
+  <node id="1721" lat="-2.1250000" lon="-13.5000000"/>
+  <node id="1722" lat="-2.1250000" lon="-10.5000000">
+    <tag k="node_key_7" v="node_value_0"/>
+  </node>
+  <node id="1723" lat="-2.1250000" lon="-7.5000000"/>
+  <node id="1724" lat="-2.1250000" lon="-4.5000000"/>
+  <node id="1757" lat="-2.1250000" lon="94.5000000">
+    <tag k="node_key_7" v="node_value_2"/>
+  </node>
+  <node id="1758" lat="-2.1250000" lon="97.5000000"/>
+  <node id="1759" lat="-2.1250000" lon="100.5000000"/>
+  <node id="1760" lat="-2.1250000" lon="103.5000000">
+    <tag k="node_key_11" v="node_value_161"/>
+    <tag k="node_key_5" v="node_value_5"/>
+  </node>
+</osm>

@@ -1410,3 +1410,92 @@ see spec §3.3 item 1. Static-error/attribute-validation tests and quirk-pinning
 §3.3 items 2-3) are written before/alongside each phase's implementation, not after. Golden-file
 parity against the existing C++ `expected/` fixtures (spec §3.3 item 4) is the integration-level
 backstop once a phase's statements are wired to real data access.
+
+## Phase 13 — The C++ per-statement test corpus — 13a done (2026-08-12)
+
+`engine/unittests_test.go` (the harness) and one file for each driver
+translated so far. No engine code changed: this phase is verification only.
+
+Phase 12 named this as the next step. The 21 golden cases it compares against
+are the C++ suite's *checked-in* fixtures, which is all that the C++ keeps in
+its repository. Its larger corpus, the per-statement unit tests
+(`src/test-bin/run_unittests_statements.sh`), keeps no expected files at all:
+it calls its own data generator a second time with a case name, and the
+generator writes the elements the case must find. That generator builds here
+with one `g++` command, so this corpus is reproducible without the Overpass
+build system, the same way Phase 12's dataset was.
+
+### What was built
+
+`unittests_test.go` holds `unitCase` (case number, a summary of what the C++
+driver builds, the QL translation), `runUnitCases`, and the two reductions
+that a comparison uses. Each driver has its own file:
+`unittests_recurse_test.go` (36 cases), `unittests_union_test.go` (union 6,
+difference 6, foreach 4), `unittests_geo_test.go` (bbox_query 8),
+`unittests_print_test.go` (complete 7, print 5). 72 cases, all passing.
+`engine/testdata/expected_statements/` holds the generated expected files,
+in plain text: git compresses a blob anyway, so a `.gz` would save nothing
+and would cost the ability to read and diff a fixture.
+
+**Generated with a node-id offset of 0**, not the suite's 10000000000. The
+offset shifts every node id in the data and in the expected files together,
+and 0 is what Phase 12's dataset used, so both corpora share one dataset.
+
+**The payload is compared, not the document.** These drivers write a bare
+`<osm>` root with no `<note>` and no `<meta>`, because they call the print
+statement directly. `payloadOf` keeps the indented lines, which is the C++
+suite's own `grep "^  <"` rule. One case (print_5, quadtile order) is
+compared sorted, because the suite compares that one sorted too.
+
+### What a translation costs, and the four kinds of it
+
+The queries are hand-built C++ statement trees, not query text, so every case
+is translated by hand. Four shapes recur:
+
+- **A loop that fills one Set** (recurse 1 and 5, print, foreach, complete)
+  becomes an id list or a union. recurse_5's nested loop is 400 node ids,
+  built in Go rather than written out.
+- **`swap_set` bookkeeping** that reads as if it drops a result but does not:
+  `perform_id_query(rman, …)` then `Set total; rman.swap_set("_", total)`
+  moves the result *into* `total`. Those cases are a union of ids.
+- **An id-query with `lower`/`upper`** (difference 4 and 5) has no QL form.
+  The ids are written out; the results are the same.
+- **An input set** is written inside the criterion (`rel(bn.B)`), not before
+  the statement.
+
+### The three findings
+
+**`polygon_query` is excluded because it fails, and the failure is this
+rewrite's.** All five cases were translated. Two independent differences:
+a node lying exactly on the polygon boundary is excluded here and included by
+the C++ (case 1 wants 37 nodes and gets 31 — the six missing ones all sit on
+an edge or a corner), and a polygon that crosses the date line covers a
+different area (case 2 wants 2 nodes and gets 157). Neither is a translation
+artifact. Fixing them is geometry work, not corpus work, so the cases are
+named in `unittests_geo_test.go`'s doc comment and left out until then.
+
+**`if` cannot be translated at all.** All six of its cases build
+`Evaluator_Min_Value`, and the aggregators are the part of the evaluator
+sub-language Phase 11f deferred. This is the first time a deferred feature
+has blocked a whole corpus.
+
+**Id 0 shows a real contract difference, in this rewrite's favor.** difference
+1-2 and complete 3-4 want an empty set and get it from `ref="0"`. The C++
+constructor refuses id 0 as well (id_query.cc:302-310), but a C++ test driver
+never checks `has_static_error`, so it executes the broken statement and gets
+an empty result. `engine.RunQL` executes nothing after a static error, which
+is the contract in CLAUDE.md. Those four cases use an absent id (999999)
+instead, and what they test is unchanged.
+
+### What is left, with counts
+
+`query` 178, `make` 133, `around` 19, `convert` 15 — translatable as far as is
+known, and not started. `polygon_query` 5 and `if` 6 are blocked, above. The
+`map_ql` suites are a dump of the parsed statement tree rather than results,
+and belong to the parser.
+
+### Status
+
+`gofmt` / `go build ./...` / `go vet ./...` / `go test ./...` clean. `engine`
+now runs 93 comparisons against C++ output: 21 whole documents and 72
+payloads.
