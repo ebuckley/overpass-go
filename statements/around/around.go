@@ -25,6 +25,7 @@ import (
 
 	"overpass-go/datatypes"
 	"overpass-go/geo"
+	"overpass-go/geometry"
 	"overpass-go/resource"
 	"overpass-go/statement"
 	"overpass-go/store"
@@ -163,7 +164,7 @@ func (s *Statement) geometry(rman *resource.Manager) source {
 	}
 	for _, ways := range from.Ways {
 		for _, w := range ways {
-			src.addPolyline(wayGeometry(w, txn))
+			src.addPolyline(geometry.Polyline(w, txn))
 		}
 	}
 	for _, rels := range from.Relations {
@@ -182,29 +183,13 @@ func (s *Statement) geometry(rman *resource.Manager) source {
 						continue
 					}
 					if w, ok := txn.WayByID(m.Ref); ok {
-						src.addPolyline(wayGeometry(w, txn))
+						src.addPolyline(geometry.Polyline(w, txn))
 					}
 				}
 			}
 		}
 	}
 	return src
-}
-
-// wayGeometry is the Way_Geometry_Store lookup: a way's member coordinates in
-// order. A member the store does not hold is skipped, which joins its two
-// neighbours into one segment; the C++ cannot reach that case.
-func wayGeometry(w datatypes.WaySkeleton, txn store.Transaction) []geo.Point {
-	if txn == nil {
-		return nil
-	}
-	points := make([]geo.Point, 0, len(w.NodeRefs))
-	for _, ref := range w.NodeRefs {
-		if n, ok := txn.NodeByID(ref); ok {
-			points = append(points, geo.Point{Lat: n.Lat, Lon: n.Lon})
-		}
-	}
-	return points
 }
 
 // isInside is around.cc's is_inside: true if point is within s.radius
@@ -305,7 +290,7 @@ func (s *Statement) segmentInside(seg geo.Segment, src source) bool {
 // neighbours into one segment; the C++ cannot reach that case, because its
 // way geometry store always resolves every member.
 func (s *Statement) wayInside(w datatypes.WaySkeleton, txn store.Transaction, src source) bool {
-	points := wayGeometry(w, txn)
+	points := geometry.Polyline(w, txn)
 	for _, p := range points {
 		if s.inExpandedBBox(p, src) && s.isInside(p, src) {
 			return true

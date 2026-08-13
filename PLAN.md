@@ -1759,3 +1759,248 @@ type-name rule). The aggregator gap is closed.
 `gofmt` / `go build ./...` / `go vet ./...` / `go test ./...` clean. `engine`
 now runs 302 comparisons against C++ output: 21 whole documents and 281
 payloads.
+
+## Phase 16a — the geometry subsystem: values and the print side — done (2026-08-13)
+
+`geometry` (new top-level package), the geometry branches of `output.XML`, the
+`geometry` attribute of `statements/print`, and the `geom`/`bb`/`center`
+modifiers of `ql`. `out geom`, `out bb` and `out center` work for nodes, ways
+and relations. They were the last thing the QL front-end refused outright.
+
+This is half of a phase. The geometry *evaluators* (`geom`, `center`, `hull`,
+`trace`, `length`, the `lrs_*` family), explicit geometry (`pt`/`lstr`/`poly`),
+the `gcat` aggregator, and the rendering of geometry on *derived* elements
+(`<point>`, `<linestring>`, `<polygon>`, `<group>`) are 16b. 16a stops at OSM
+elements.
+
+### The four decisions, and their reasons
+
+**Geometry is computed on demand and never stored on a skeleton.** A way's
+geometry is its nodes' coordinates, which is derived data. As a field of
+`datatypes.WaySkeleton` it would have to be kept correct by every statement
+that makes or changes a set — some twenty-five statement packages, for a field
+that only `print` and (from 16b) a few evaluators read. The C++ agrees:
+`Way_Geometry_Store` is built per use from the ways plus the resource manager,
+and nothing is cached on `Way_Skeleton`.
+
+**The value type was designed, not ported.** `Opaque_Geometry` has twenty-five
+pure virtual methods and ten subclasses; most of the methods are
+`has_line_geometry()`/`has_multiline_geometry()`/`has_components()` predicates
+paired with per-position accessors, so `output_xml.cc` reads a geometry by
+asking which subclass it really is, and the taxonomy leaks into the serializer.
+This rewrite has collapsed three C++ template families the same way before (the
+operator classes into one struct in `evaluator/operators.go`, the eight
+`eval()` overloads into one `EvalContext`, the two-phase `Eval_Task` into one
+call). `geometry.Geometry` is one struct with a `Kind`, its `Positions` or its
+`Components`, and a `Bbox`/`Center` accessor pair. `Kind` maps onto the C++
+classes one for one:
+
+| C++ class | Kind |
+|---|---|
+| `Null_Geometry` | `KindNull` |
+| `Point_Geometry` | `KindPoint` |
+| `Bbox_Geometry` | `KindBbox` |
+| `Linestring_Geometry` | `KindWay`, every `Position` known |
+| `Partial_Way_Geometry` | `KindWay`, some `Position` not known |
+| `Compound_Geometry` | `KindRelation` |
+| `Partial_Relation_Geometry` | `KindRelation` |
+
+The one distinction that had to survive the collapse is
+`Partial_Way_Geometry`'s: a way whose nodes are not all in the store prints
+`<nd ref="..."/>` with no coordinates for the missing ones. "Position present,
+coordinate not known" is a real state, and `Position.Known` is it — an explicit
+flag rather than the C++'s out-of-range sentinel `Point_Double(100., 200.)`,
+which the C++ tests for with `lat < 100.` and which can escape into arithmetic
+(see the second divergence below, where it does).
+
+The `Compound`/`Partial_Relation` pair needs no distinction at all. Everything
+the serializer asks of them — `has_faithful_relation_geometry()`,
+`relation_pos_is_valid()`, `relation_way_size()` — they answer identically, and
+their two bbox rules (`bounds->valid()` against `has_coords && bounds->valid()`)
+agree on every input, because a relation with no known position anywhere folds
+to an invalid box either way.
+
+**The package is beside `geo`, not inside it.** `geo` is pure math and imports
+nothing but `math`; the builders need `datatypes` and `store`, and `datatypes`
+imports `geo`, so `geo` can never import `datatypes`. Putting the builders
+there is not possible and putting only the value type there would split one
+subject in two. `geo` keeps the math and `geometry` calls it —
+`geo.BboxIntersectsSegment` is the one call.
+
+**Three test layers, and the reason is CLAUDE.md's rule.** `geometry` is tested
+on values ("these positions give this bbox"), `output` on bytes, `print` on
+which geometry each mode asks the builders for. Building geometry inline inside
+`print` would have forced text assertions into a package where the rule forbids
+them, because there would be no other way to see what was built.
+
+### What was built
+
+- `geometry/geometry.go` — `Kind`, `Position`, `Bbox` (the port of
+  `Bbox_Double`, `valid`/`center_lat`/`center_lon` included), `Geometry` and
+  its accessors, and the two `calc_bounds` overloads: the point-list one
+  (core/geometry.cc:118-160) and the component-list one (1686-1736). They are
+  not the same rule, and the second is not the first applied to more points —
+  it folds each component's own box, so one component that already crosses the
+  date line forces the wrapped pass with no span test at all.
+- `geometry/build.go` — `ForNode`, `ForWay`, `ForRelation` (the port of
+  `Geometry_From_Quad_Coords`, data/geometry_from_quad_coords.cc), the
+  `Way_Geometry_Store`/`Relation_Geometry_Store` lookups, the `Detail` a caller
+  asks with, and the two s/w/n/e clipping rules.
+- `output` — `print_bounds` (output_xml.cc:160-188), the per-nd coordinates of
+  `print_members`' way overload (287-306), and the per-member coordinates and
+  the nested `<nd>` form of its relation overload (309-365).
+  `Handler.PrintWay` and `PrintRelation` grew a `geometry.Geometry` argument.
+- `statements/print` — the `geometry` attribute and its four values with
+  print.cc's own static-error text, the `GEOMETRY|BOUNDS`/`BOUNDS`/`CENTER` bit
+  mapping (print.cc:115-122), and the mode → `Detail` read-back.
+- `ql/script.go` — `geom` → `"full"`, `bb` → `"bounds"`, `center` →
+  `"center"`, as map_ql_parser.cc:761-766 does.
+
+### The antimeridian convention, end to end
+
+core/geometry.h:80-84 states it for `has_bbox()`: west is usually smaller than
+east; an object that passes through every line of longitude has west -180 and
+east 180; an object that crosses the date line without doing that has east
+*smaller* than west; a single point has south == north and west == east. It is
+preserved through `calc_bounds`, through `Bbox_Double::center_lon`'s two
+correcting branches, and through serialization, which has no repair step —
+`TestBoundsCrossingTheDateLine` in `output` is what pins that last part.
+
+### Divergences from the C++, and quirks preserved
+
+**Preserved, each pinned by a test:**
+
+- `out geom` sets `GEOMETRY` *and* `BOUNDS` (print.cc:117-118), so a way or a
+  relation printed with it carries a `<bounds>` element as well as its
+  coordinates. That is not obvious from the modifier's name.
+- `out bb` on a **way** has no antimeridian rule at all: the min/max fold at
+  geometry_from_quad_coords.cc:60-84 never re-reads the longitudes, so a way
+  crossing the date line gets a box spanning the globe the wrong way — while
+  `out geom` gives the *same way* a correctly wrapped box through `calc_bounds`.
+  `out bb` on a **relation** does have the rule (190-256), and its trigger is a
+  span of >= 180 degrees where `calc_bounds`' is > 180. Three folds, three
+  answers, all preserved.
+- A way member of a relation that has exactly **one** node reference prints as
+  a plain `<member/>` with no nested `<nd>`. `make_verbatim_rel_geom` is handed
+  a `vector< vector< Quad_Coord > >`, in which a node member and a one-node way
+  member are both a one-element inner vector, so the way is read as a node and
+  becomes a `Point_Geometry`, whose `way_size()` is 0. This rewrite keeps the
+  member type and could tell them apart; it chooses not to.
+- The two clipping rules disagree, and both are ported as they are.
+  `Way_Bbox_Geometry_Store` (way_geometry_store.cc:155-213) keeps a position
+  whose *segment* crosses the box; `Relation_Geometry_Store`
+  (relation_geometry_store.cc:170-201) has no segment test, so the same way
+  loses both ends of that segment when it is a relation member.
+- `print_members` writes per-nd and per-member coordinates with **no mode test
+  of its own** — it asks only `has_faithful_way_geometry()`. The mode bit is
+  honored one layer earlier, in the builder. Easy to get wrong by symmetry with
+  `<bounds>`; `TestPerNdCoordinatesHaveNoModeGateOfTheirOwn` is the pin.
+
+**Divergences, three:**
+
+- **An empty way (no node references) has no bbox and no center here.** The C++
+  disagrees with itself about this one. Standing alone such a way becomes a
+  `Linestring_Geometry`, whose `has_bbox()` is a hard-coded `true`, so `out
+  geom` prints `<bounds minlat="100.0000000" minlon="200.0000000" .../>` — the
+  invalid-bbox sentinel, printed as if it were data. As a relation member the
+  same way answers `false`, through `Null_Geometry` or an empty
+  `Partial_Way_Geometry`. This package gives the second answer in both places,
+  because one rule is needed and the sentinel-as-data one would poison a
+  relation's whole box.
+- **A position whose coordinate is not known takes no part in a bbox.** In the
+  C++'s `out bb`/`out center` fold it does: that fold never tests for the
+  missing-node sentinel `Quad_Coord(0, 0)`, which decodes to lat -91.0000000
+  and lon -214.7483648 and then wins every min and every max. This rewrite has
+  no coordinate encoding and therefore no sentinel that decodes to a
+  coordinate, so there is nothing to fold in. The `out geom` fold skips missing
+  positions in both engines (`calc_bounds` tests `lat < 100.`).
+- **Clipping compares degrees**, where the C++ compares the 1e-7-degree
+  integers it stores coordinates in. The two can differ only for a point within
+  half a unit in the last place of a box edge.
+
+**Cost, not behavior:** the C++ builds one geometry store for a whole Set
+before printing anything, so every node a way needs comes out of one indexed
+range scan. There is no tile index here, so `ForWay` and `ForRelation` look
+each node up by id as they meet it. The coordinates are the same.
+
+### One divergence retired, one gap closed
+
+`statements/print`'s doc said the s/w/n/e attributes were "parsed and validated
+but do not restrict anything… there is no geometry here to clip". There is now,
+and they clip it. They are still not an output filter in either engine: the way
+is printed whole and only the positions the box cannot see lose their
+coordinates.
+
+`statements/around`'s private `wayGeometry` (added in 13c) is now
+`geometry.Polyline`, which is the other lookup a way's nodes are wanted for:
+the geo-filtering statements want the known coordinates as a polyline, with a
+missing node dropped rather than marked. Two callers, one function.
+
+### The verification limit — read this before trusting the numbers
+
+**Nothing in this phase is checked against C++ output.** Every other phase since
+12 has had a corpus; this one has none, and the reason is not that one was
+skipped:
+
+- All 137 whole-document golden fixtures of the C++ suite contain zero geometry
+  output. Not one `<bounds>`, not one `<center>`, not one per-nd coordinate.
+- The C++ suite does test `out geom`, but only in its `area` suite, against an
+  area database this rewrite does not have (Phase 6).
+- The per-statement corpus cases that exercise geometry are all on the
+  *evaluator* side — `make`'s `hull`, `trace`, `center` and `gcat` cases — and
+  belong to 16b.
+
+So every claim above rests on reading `output_xml.cc`,
+`geometry_from_quad_coords.cc`, `geometry.cc` and the two geometry stores line
+by line, and on tests written here: value assertions in `geometry`, byte
+assertions in `output`, handler-level assertions in `statements/print`, and
+seven end-to-end cases in `engine/engine_test.go`. **No case was added to the
+generated corpora and no comparison count changed** — `engine` still runs the
+same 302 comparisons against C++ output that Phase 14 left it with, and they
+still pass, which is the check that the non-geometry output is untouched.
+
+The tests most likely to be wrong, in order, are the two clipping ports (the
+`i += 2` skip of `Way_Bbox_Geometry_Store` is subtle, and an end-to-end case
+here corrected a hand-written expectation before it was committed), the
+component-list `calc_bounds` wrap rule, and the one-node-way-member quirk.
+
+### What Phase 16b needs from this
+
+- `Kind` gains the shapes only an evaluator can build: a free polygon
+  (`Free_Polygon_Geometry`), its right-hand-rule form (`RHR_Polygon_Geometry`),
+  and a nested `Compound_Geometry` whose components are themselves compounds —
+  the `<group>` case. `Geometry.Components` is already recursive, so a nested
+  compound needs no new field.
+- `datatypes.Derived` gains a geometry, and `output.Handler.PrintDerived` gains
+  the argument this phase deliberately did not add to it. `print.cc:326-332`
+  passes `skel.get_geometry()` when there is one and a `Null_Geometry`
+  otherwise.
+- `output` gains `print_geometry` (output_xml.cc:191-284) and its `<group>`,
+  `<linestring>`, `<vertex>` and `<point>` elements. Note that it is a
+  different function from `print_bounds` with a different element vocabulary
+  and its own indent argument, and that it is reached only from the
+  `Derived_Skeleton` overload of `print_item`.
+- `evaluator` gains the geometry evaluators, `length` and the `lrs_*` family;
+  `core/geometry.cc` holds `length`, `make_trace` and `make_hull`, and
+  `Great_Circle` (core/geometry.h:600-660) is what the interpolating ones need.
+- `aggregators.go` gains `gcat`.
+- And 16b **does** have a corpus: `make`'s geometry cases, which 13c counted as
+  21 of the 24 spellable ones. It is the first real check any of this geometry
+  code will get.
+
+### Status of 16a
+
+`gofmt` / `go build ./...` / `go vet ./...` / `go test ./...` clean. `engine`
+runs the same 302 comparisons against C++ output as before, plus seven
+hand-written end-to-end geometry cases. Coverage: `geometry` 93.8%, `output`
+95.9%, `statements/print` 92.2%, `engine` 100%. What `geometry` leaves
+uncovered is the backward-neighbour half of `clipWay`, which the C++'s own
+forward skip appears to make unreachable — it is ported anyway rather than
+dropped, since "appears" is not "is".
+
+**What the closing "what it cannot" list of Phase 12 no longer contains:** `out
+geom`/`bb`/`center`. What it still does, unchanged: `timeline`/`compare`
+(version history), `local` (localization layer), `(area:<ref>)` (by-id area
+database), `(pivot)` as a filter, `changed`'s bare/`auto` form, the geometry and
+per-member evaluators, `for`'s group key as `.into.val`, `uid()`/`changeset()`,
+and JSON and CSV output.

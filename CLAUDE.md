@@ -72,7 +72,13 @@ Data moves in one direction through these layers:
 - `dispatch` — `RunTopLevel`, the root driver. It is the only place that
   recovers a hard-error panic.
 - `geo` — the geometry math, with the formulas and the constants of the C++
-  engine.
+  engine. Pure functions: it imports nothing but `math`.
+- `geometry` — the geometry *value type* (`Geometry`, `Kind`, `Position`,
+  `Bbox`) and the builders that read a way's or a relation's coordinates out
+  of a `store.Transaction`. It is the collapse of the `Opaque_Geometry`
+  hierarchy into one struct with a kind. Geometry is computed on demand and
+  never stored on a skeleton; read its package doc for why, and for the
+  divergences.
 - `evaluator` — the expression sub-language that `if`, `retro`, `set-prop`,
   `filter`, and `for` use: `context.go` (the per-element evaluation context),
   `number.go` (the string/number/boolean coercion rules everything else is
@@ -159,10 +165,13 @@ surprises:
   `datatypes.UnindexedBucket`.
 - The store holds only the current version of an element. There is no history,
   and thus no attic data, no `timeline`, and no `compare`.
-- The output layer writes XML only. JSON, CSV and the geometry-bearing parts of
-  the XML format (`<bounds>`, `<center>`, `<vertex>`, per-nd coordinates) are
-  absent — the first two are additive, the third needs the missing geometry
-  subsystem.
+- The output layer writes XML only. JSON and CSV are absent; they are additive
+  work behind the same `output.Handler`. The geometry-bearing parts of the XML
+  format arrived with Phase 16a for OSM elements — `<bounds>`, `<center>`, and
+  the per-nd and per-member coordinates of `out geom`. `<vertex>`,
+  `<linestring>`, `<point>` and `<group>` are still absent, because only a
+  derived element carrying a geometry can reach them, and that is Phase 16b
+  together with the geometry evaluators.
 - Areas are the contents of a usual named set. There is no area database with
   an index by id, so `type="area"` in `id-query` and `query` gives no results.
 - Membership of a way in `polygon-query` is "any member node is inside", not a

@@ -160,16 +160,16 @@ func parseSetup(lex *Lexer, gs *statement.GlobalSettings, attrs map[string]strin
 // "noids" maps onto print's ids="no" attribute, which clears the ID bit of
 // the output mode.
 //
-// The geometry modifiers ("geom"/"bb"/"center") still have no attribute to
-// map onto. They ask for geometry to be written out, and this rewrite has no
-// geometry subsystem to write (statements/print's and output's package
-// docs) -- unlike the serialization layer, which the output package closed.
-// They are reported here, once each, rather than silently accepted.
+// The geometry modifiers map onto print's `geometry` attribute exactly as
+// they do in the C++ (map_ql_parser.cc:761-766): "geom" -> "full",
+// "bb" -> "bounds", "center" -> "center". They were reported as a missing
+// subsystem until Phase 16a built one.
 func parseOutput(lex *Lexer, gs *statement.GlobalSettings, from string) statement.Statement {
 	lineNr := currentLine(lex)
 	lex.Next() // consume "out"
 
 	mode, order, limit, ids := "body", "asc", "", "yes"
+	geom := "skeleton"
 	south, west, north, east := "", "", "", ""
 
 	for {
@@ -189,9 +189,12 @@ func parseOutput(lex *Lexer, gs *statement.GlobalSettings, from string) statemen
 			// ids="no" is a plain Print_Statement attribute (print.cc:127-129),
 			// and clearing the ID bit needs nothing this rewrite lacks.
 			ids = "no"
-		case "geom", "bb", "center":
-			gs.Errors.AddStaticError(`The output modifier "` + tok.Text +
-				`" needs a geometry subsystem, which this rewrite does not have.`)
+		case "geom":
+			geom = "full"
+		case "bb":
+			geom = "bounds"
+		case "center":
+			geom = "center"
 		case "(":
 			lex.Next()
 			south = readTextToken(lex, gs.Errors, "Number")
@@ -219,11 +222,12 @@ func parseOutput(lex *Lexer, gs *statement.GlobalSettings, from string) statemen
 	expectAfter(lex, gs.Errors, ";")
 
 	attrs := map[string]string{
-		"from":  defaultSet(from),
-		"ids":   ids,
-		"mode":  mode,
-		"order": order,
-		"limit": limit,
+		"from":     defaultSet(from),
+		"ids":      ids,
+		"mode":     mode,
+		"geometry": geom,
+		"order":    order,
+		"limit":    limit,
 	}
 	if south != "" || west != "" || north != "" || east != "" {
 		attrs["s"], attrs["w"], attrs["n"], attrs["e"] = south, west, north, east
