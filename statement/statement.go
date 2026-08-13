@@ -5,6 +5,8 @@ package statement
 
 import (
 	"fmt"
+	"strconv"
+	"strings"
 
 	"overpass-go/diagnostics"
 	"overpass-go/resource"
@@ -101,4 +103,96 @@ func EvalAttributesArray(name string, attributes map[string]string, input map[st
 		}
 		attributes[k] = v
 	}
+}
+
+// Atof is C's atof (strtod, with every error ignored), which the C++ statement
+// constructors read their numeric attributes with. Go's strconv.ParseFloat is
+// stricter in two ways that change behavior, so neither one can stand in for
+// it:
+//
+//   - A string that is not a number at all is 0.0, not an error. This is why
+//     `bbox-query` with s="abc" is the equator and raises nothing.
+//   - A numeric prefix is enough: "10abc" is 10, and "1e" is 1, because the
+//     exponent marker is not consumed when no digits follow it.
+//
+// ok reports whether a numeric prefix was found at all, which no C++ caller
+// asks — every one of them wants the value alone. It is here so that a caller
+// that needs the distinction does not have to scan the string a second time.
+//
+// evaluator/number.go has a second, separate port of the same C grammar
+// (tryStartsWithDouble). The two are not duplicates: that one treats a range
+// error as a failure, because the C++ function it ports (try_starts_with_
+// double) checks errno, and this one ignores it as atof does.
+func Atof(s string) (value float64, ok bool) {
+	v, _, ok := ScanFloat(s)
+	return v, ok
+}
+
+// ScanFloat is Atof with the length it consumed, which a caller that reads
+// several numbers out of one string needs. n is 0 when there is no number, and
+// counts the leading whitespace when there is one.
+//
+// This is what C++'s `istringstream >> double` does, one number at a time, and
+// `polygon-query` reads its bounds attribute that way.
+func ScanFloat(s string) (value float64, n int, ok bool) {
+	end := scanFloatPrefix(s)
+	if end == 0 {
+		return 0, 0, false
+	}
+	v, err := strconv.ParseFloat(strings.TrimSpace(s[:end]), 64)
+	if err != nil {
+		// Out of range. strconv still gives the infinity or the zero that
+		// strtod gives, which is what atof returns.
+		return v, end, true
+	}
+	return v, end, true
+}
+
+// scanFloatPrefix returns the length of the longest prefix of s that C's
+// strtod would consume, or 0 if there is none. It reproduces strtod's
+// back-off: an exponent marker with no digits after it is not consumed.
+// Hexadecimal, infinity and NaN forms are deliberately not scanned — no
+// attribute of any ported statement is written that way.
+func scanFloatPrefix(s string) int {
+	i := 0
+	for i < len(s) && (s[i] == ' ' || s[i] == '\t' || s[i] == '\n' ||
+		s[i] == '\v' || s[i] == '\f' || s[i] == '\r') {
+		i++
+	}
+	if i < len(s) && (s[i] == '+' || s[i] == '-') {
+		i++
+	}
+
+	digits := 0
+	for i < len(s) && s[i] >= '0' && s[i] <= '9' {
+		i++
+		digits++
+	}
+	if i < len(s) && s[i] == '.' {
+		i++
+		for i < len(s) && s[i] >= '0' && s[i] <= '9' {
+			i++
+			digits++
+		}
+	}
+	if digits == 0 {
+		return 0
+	}
+
+	end := i
+	if i < len(s) && (s[i] == 'e' || s[i] == 'E') {
+		i++
+		if i < len(s) && (s[i] == '+' || s[i] == '-') {
+			i++
+		}
+		expDigits := 0
+		for i < len(s) && s[i] >= '0' && s[i] <= '9' {
+			i++
+			expDigits++
+		}
+		if expDigits > 0 {
+			end = i
+		}
+	}
+	return end
 }

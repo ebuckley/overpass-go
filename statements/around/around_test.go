@@ -104,20 +104,101 @@ func TestPolylineMutuallyExclusiveWithLatLon(t *testing.T) {
 	}
 }
 
+// requireError checks the exact message text, which is the C++'s own
+// (around.cc:469-527), typos included.
+func requireError(t *testing.T, gs *statement.GlobalSettings, want string) {
+	t.Helper()
+	if errs := gs.Errors.StaticErrors(); len(errs) != 1 || errs[0] != want {
+		t.Fatalf("static errors = %v; want exactly %q", errs, want)
+	}
+}
+
+const radiusError = `For the attribute "radius" of the element "around"` +
+	` the only allowed values are nonnegative floats.`
+
 func TestMissingRadiusIsStaticError(t *testing.T) {
 	gs := newGS()
 	New(1, map[string]string{"lat": "0", "lon": "0"}, gs)
-	if !gs.Errors.HasStaticError() {
-		t.Fatalf("expected missing radius to record a static error")
-	}
+	requireError(t, gs, radiusError)
 }
 
 func TestNegativeRadiusIsStaticError(t *testing.T) {
 	gs := newGS()
 	New(1, map[string]string{"radius": "-5", "lat": "0", "lon": "0"}, gs)
-	if !gs.Errors.HasStaticError() {
-		t.Fatalf("expected negative radius to record a static error")
+	requireError(t, gs, radiusError)
+}
+
+// TestNonNumericRadiusIsAccepted pins the atof rule: a radius that is not a
+// number at all is 0.0, which is nonnegative, so nothing is reported.
+func TestNonNumericRadiusIsAccepted(t *testing.T) {
+	gs := newGS()
+	s := New(1, map[string]string{"radius": "wide", "lat": "0", "lon": "0"}, gs).(*Statement)
+	if gs.Errors.HasStaticError() {
+		t.Fatalf("expected atof to accept a non-numeric radius, got %v", gs.Errors.StaticErrors())
 	}
+	if s.radius != 0 {
+		t.Errorf("radius = %v; want 0", s.radius)
+	}
+}
+
+func TestOutOfRangeLatIsStaticError(t *testing.T) {
+	gs := newGS()
+	New(1, map[string]string{"radius": "10", "lat": "95", "lon": "0"}, gs)
+	requireError(t, gs, `For the attribute "lat" of the element "around"`+
+		` the only allowed values are floats between -90.0 and 90.0 or an empty value.`)
+}
+
+// TestOutOfRangeLonMessageKeepsTheCppTypo pins "-1800.0", which is the C++'s
+// own (around.cc:492) and not a slip here.
+func TestOutOfRangeLonMessageKeepsTheCppTypo(t *testing.T) {
+	gs := newGS()
+	New(1, map[string]string{"radius": "10", "lat": "0", "lon": "200"}, gs)
+	requireError(t, gs, `For the attribute "lon" of the element "around"`+
+		` the only allowed values are floats between -1800.0 and 180.0 or an empty value.`)
+}
+
+func TestPolylineWithLatIsStaticError(t *testing.T) {
+	gs := newGS()
+	New(1, map[string]string{"radius": "10", "lat": "0", "polyline": "1,2,3,4"}, gs)
+	requireError(t, gs, `In "around", the attribute "polyline" cannot be used if "lat" or "lon" are used.`)
+}
+
+// TestPolylineDropsAnUnpairedValue pins that there is no "even number of
+// values" check at all: the third value has no partner and goes silently.
+func TestPolylineDropsAnUnpairedValue(t *testing.T) {
+	gs := newGS()
+	s := New(1, map[string]string{"radius": "10", "polyline": "1,2,3"}, gs).(*Statement)
+	if gs.Errors.HasStaticError() {
+		t.Fatalf("expected no error for an odd number of values, got %v", gs.Errors.StaticErrors())
+	}
+	if len(s.points) != 1 || s.points[0].Lat != 1 || s.points[0].Lon != 2 {
+		t.Errorf("points = %+v; want the single point (1,2)", s.points)
+	}
+}
+
+// TestPolylineChecksOnlyTheLastPoint pins the second surprise: a first point
+// far out of range is accepted, and the same value in last place is not.
+func TestPolylineChecksOnlyTheLastPoint(t *testing.T) {
+	gs := newGS()
+	New(1, map[string]string{"radius": "10", "polyline": "500,2,3,4"}, gs)
+	if gs.Errors.HasStaticError() {
+		t.Fatalf("expected a bad first point to pass unchecked, got %v", gs.Errors.StaticErrors())
+	}
+
+	gs = newGS()
+	New(1, map[string]string{"radius": "10", "polyline": "3,4,500,2"}, gs)
+	requireError(t, gs, `For a latitude entry in the attribute "polyline" of the element "around"`+
+		` the only allowed values are floats between -90.0 and 90.0 or an empty value.`)
+}
+
+// TestPolylineLongitudeMessageSaysLatitude pins the third surprise: the
+// longitude check reports "For a latitude entry", the C++'s own copy-paste
+// (around.cc:522-524).
+func TestPolylineLongitudeMessageSaysLatitude(t *testing.T) {
+	gs := newGS()
+	New(1, map[string]string{"radius": "10", "polyline": "1,2,3,400"}, gs)
+	requireError(t, gs, `For a latitude entry in the attribute "polyline" of the element "around"`+
+		` the only allowed values are floats between -1800.0 and 180.0 or an empty value.`)
 }
 
 func TestDeliversDataThresholdAt2000Meters(t *testing.T) {

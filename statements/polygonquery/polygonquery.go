@@ -37,13 +37,7 @@
 //     the constraint, so there is nothing to port.
 //   - Attic data, as everywhere in this rewrite.
 //
-// # Two divergences with a reason
-//
-// The static-error texts are this rewrite's own wording, as they have been
-// since Phase 2, and so is the rule that finds them: the C++ reads the bounds
-// with an istringstream and reports "an even number of float values must be
-// provided" whenever anything at all follows the last pair, a trailing space
-// included. This one keeps `strings.Fields` and counts.
+// # One divergence with a reason
 //
 // A way whose member node the store does not hold has no geometry at all and
 // is dropped, which is make_geometry's own rule (collect_members.cc:838-855:
@@ -53,10 +47,6 @@
 package polygonquery
 
 import (
-	"fmt"
-	"strconv"
-	"strings"
-
 	"overpass-go/datatypes"
 	"overpass-go/geo"
 	"overpass-go/resource"
@@ -90,24 +80,20 @@ func New(lineNumber int, attributes map[string]string, gs *statement.GlobalSetti
 	s := &Statement{into: full["into"]}
 	s.Init(lineNumber, gs.Errors, s)
 
-	tokens := strings.Fields(full["bounds"])
-	if len(tokens)%2 != 0 {
-		gs.Errors.AddStaticError("polygon-query: bounds must contain an even number of float values (lat lon pairs).")
-	}
-	var edges []geo.Point
-	for i := 0; i+1 < len(tokens); i += 2 {
-		lat, latErr := strconv.ParseFloat(tokens[i], 64)
-		lon, lonErr := strconv.ParseFloat(tokens[i+1], 64)
-		if latErr != nil || lat < -90 || lat > 90 {
-			gs.Errors.AddStaticError(fmt.Sprintf("polygon-query: latitude %q out of range [-90,90].", tokens[i]))
-		}
-		if lonErr != nil || lon < -180 || lon > 180 {
-			gs.Errors.AddStaticError(fmt.Sprintf("polygon-query: longitude %q out of range [-180,180].", tokens[i+1]))
-		}
-		edges = append(edges, geo.Point{Lat: lat, Lon: lon})
-	}
+	edges := parseBounds(full["bounds"], gs)
 	if len(edges) < 3 {
-		gs.Errors.AddStaticError("polygon-query: bounds must contain at least 3 lat/lon pairs.")
+		gs.Errors.AddStaticError(`For the attribute "bounds" of the element "polygon-query"` +
+			` at least 3 lat/lon float value pairs must be provided.`)
+	}
+	for _, e := range edges {
+		if e.Lat < -90 || e.Lat > 90 {
+			gs.Errors.AddStaticError(`For the attribute "bounds" of the element "polygon-query"` +
+				` the only allowed values for latitude are floats between -90.0 and 90.0.`)
+		}
+		if e.Lon < -180 || e.Lon > 180 {
+			gs.Errors.AddStaticError(`For the attribute "bounds" of the element "polygon-query"` +
+				` the only allowed values for longitude are floats between -180.0 and 180.0.`)
+		}
 	}
 
 	s.edges = edges
@@ -140,6 +126,55 @@ func buildBlocks(edges []geo.Point) map[uint32][]geo.AreaBlock {
 		blocks[s.Upper] = append(blocks[s.Upper], geo.AreaBlock{Coors: []uint64{s.LowerA, s.LowerB}})
 	}
 	return blocks
+}
+
+// parseBounds ports the istringstream loop of the C++ constructor
+// (polygon_query.cc:281-295), which is stricter and stranger than a split on
+// whitespace:
+//
+//	while (in.good()) {
+//	  in >> lat;
+//	  if (!in.good()) { error; break; }
+//	  in >> lon;
+//	  edges.push_back(...);
+//	}
+//
+// Three consequences, all of them the C++'s and all pinned by tests. Anything
+// after the last complete pair that is not another number gives the
+// even-number error, **a trailing space included** — that is why the corpus
+// translations in engine/unittests_geo_test.go write no trailing space where
+// the C++ driver does. A value that is not a number at all stops the read
+// where it stands, so "1 2 x 4" is the one pair (1,2) plus the error. And a
+// lone number gives the error too, because reading it reaches the end of the
+// input and clears the stream's good state.
+//
+// One divergence: the C++ leaves lon unread when the second extraction of a
+// pair fails, which in C++11 stores 0. This reads the same 0 explicitly.
+func parseBounds(raw string, gs *statement.GlobalSettings) []geo.Point {
+	evenNumber := func() {
+		gs.Errors.AddStaticError(`For the attribute "bounds" of the element "polygon-query"` +
+			` an even number of float values must be provided.`)
+	}
+
+	var edges []geo.Point
+	pos := 0
+	for {
+		lat, n, ok := statement.ScanFloat(raw[pos:])
+		pos += n
+		// Either the read failed, or it consumed the rest of the input, which
+		// is the eofbit the C++ tests for.
+		if !ok || pos >= len(raw) {
+			evenNumber()
+			return edges
+		}
+
+		lon, n, _ := statement.ScanFloat(raw[pos:])
+		pos += n
+		edges = append(edges, geo.Point{Lat: lat, Lon: lon})
+		if pos >= len(raw) {
+			return edges
+		}
+	}
 }
 
 func (s *Statement) Name() string       { return "polygon-query" }

@@ -49,27 +49,65 @@ func TestExecuteDoesNotTouchWays(t *testing.T) {
 	}
 }
 
+// requireError checks the exact message text, which is the C++'s own
+// (bbox_query.cc:156-194). A missing attribute and an out-of-range one share
+// one message per attribute, as they do there.
+func requireError(t *testing.T, gs *statement.GlobalSettings, want string) {
+	t.Helper()
+	if errs := gs.Errors.StaticErrors(); len(errs) != 1 || errs[0] != want {
+		t.Fatalf("static errors = %v; want exactly %q", errs, want)
+	}
+}
+
 func TestMissingAttributeIsStaticError(t *testing.T) {
 	gs := newGS()
 	New(1, map[string]string{"n": "10", "w": "0", "e": "10"}, gs)
-	if !gs.Errors.HasStaticError() {
-		t.Fatalf("expected missing 's' to record a static error")
-	}
+	requireError(t, gs, `For the attribute "s" of the element "bbox-query"`+
+		` the only allowed values are floats between -90.0 and 90.0.`)
 }
 
 func TestOutOfRangeAttributeIsStaticError(t *testing.T) {
 	gs := newGS()
 	New(1, map[string]string{"s": "-100", "n": "10", "w": "0", "e": "10"}, gs)
-	if !gs.Errors.HasStaticError() {
-		t.Fatalf("expected out-of-range 's' to record a static error")
-	}
+	requireError(t, gs, `For the attribute "s" of the element "bbox-query"`+
+		` the only allowed values are floats between -90.0 and 90.0.`)
+}
+
+func TestOutOfRangeLongitudeNamesTheLongitudeRange(t *testing.T) {
+	gs := newGS()
+	New(1, map[string]string{"s": "0", "n": "10", "w": "-200", "e": "10"}, gs)
+	requireError(t, gs, `For the attribute "w" of the element "bbox-query"`+
+		` the only allowed values are floats between -180.0 and 180.0.`)
 }
 
 func TestNorthLessThanSouthIsStaticError(t *testing.T) {
 	gs := newGS()
 	New(1, map[string]string{"s": "10", "n": "0", "w": "0", "e": "10"}, gs)
-	if !gs.Errors.HasStaticError() {
-		t.Fatalf("expected n < s to record a static error")
+	requireError(t, gs, `The value of attribute "n" of the element "bbox-query"`+
+		` must always be greater or equal than the value of attribute "s".`)
+}
+
+// TestNonNumericAttributeReadsAsZero pins the atof rule of the C++
+// constructor. A value that is not a number at all is 0.0 and raises nothing,
+// so this box is the northern half of the prime meridian's quarter rather than
+// an error. A numeric prefix is enough, which is why "10abc" is 10.
+func TestNonNumericAttributeReadsAsZero(t *testing.T) {
+	tx := store.NewMemTransaction()
+	tx.PutNode(datatypes.NodeSkeleton{ID: 1, Lat: 5, Lon: 5})    // inside
+	tx.PutNode(datatypes.NodeSkeleton{ID: 2, Lat: -5, Lon: 5})   // south of s=0
+	tx.PutNode(datatypes.NodeSkeleton{ID: 3, Lat: 5, Lon: 10.5}) // east of e=10
+
+	gs := newGS()
+	s := New(1, map[string]string{"s": "abc", "n": "10", "w": "0", "e": "10abc"}, gs)
+	if gs.Errors.HasStaticError() {
+		t.Fatalf("expected atof to accept a non-numeric value, got %v", gs.Errors.StaticErrors())
+	}
+
+	rman := resource.NewManager(resource.Limits{}, gs.Errors, tx)
+	s.Execute(rman)
+	nodes := rman.GetSet("_").Nodes[datatypes.UnindexedBucket]
+	if len(nodes) != 1 || nodes[0].ID != 1 {
+		t.Errorf("got %+v; want only node 1", nodes)
 	}
 }
 

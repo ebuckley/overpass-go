@@ -18,9 +18,7 @@
 package around
 
 import (
-	"fmt"
 	"math"
-	"strconv"
 	"strings"
 
 	"overpass-go/datatypes"
@@ -56,36 +54,42 @@ func New(lineNumber int, attributes map[string]string, gs *statement.GlobalSetti
 	s := &Statement{from: full["from"], into: full["into"]}
 	s.Init(lineNumber, gs.Errors, s)
 
-	radius, err := strconv.ParseFloat(full["radius"], 64)
-	if full["radius"] == "" || err != nil || radius < 0 {
-		gs.Errors.AddStaticError("around: attribute \"radius\" must be a nonnegative number.")
+	radius, _ := statement.Atof(full["radius"])
+	if radius < 0 || full["radius"] == "" {
+		gs.Errors.AddStaticError(`For the attribute "radius" of the element "around"` +
+			` the only allowed values are nonnegative floats.`)
 	}
 	s.radius = radius
 
+	// lat starts at the sentinel 100, which is what says "no centre was
+	// given" at the end of this function.
+	lat, lon := 100.0, 0.0
 	latStr, lonStr, polylineStr := full["lat"], full["lon"], full["polyline"]
 	if latStr != "" {
-		if lat, err := strconv.ParseFloat(latStr, 64); err != nil || lat < -90 || lat > 90 {
-			gs.Errors.AddStaticError("around: attribute \"lat\" must be a number in [-90,90].")
+		lat, _ = statement.Atof(latStr)
+		if lat < -90 || lat > 90 {
+			gs.Errors.AddStaticError(`For the attribute "lat" of the element "around"` +
+				` the only allowed values are floats between -90.0 and 90.0 or an empty value.`)
 		}
 	}
 	if lonStr != "" {
-		if lon, err := strconv.ParseFloat(lonStr, 64); err != nil || lon < -180 || lon > 180 {
-			gs.Errors.AddStaticError("around: attribute \"lon\" must be a number in [-180,180].")
+		lon, _ = statement.Atof(lonStr)
+		if lon < -180 || lon > 180 {
+			// "-1800.0" is the C++'s own typo (around.cc:492), kept.
+			gs.Errors.AddStaticError(`For the attribute "lon" of the element "around"` +
+				` the only allowed values are floats between -1800.0 and 180.0 or an empty value.`)
 		}
 	}
-	if polylineStr != "" && (latStr != "" || lonStr != "") {
-		gs.Errors.AddStaticError("around: polyline cannot be used together with lat or lon.")
-	}
 
-	switch {
-	case polylineStr != "":
+	if polylineStr != "" {
+		if latStr != "" || lonStr != "" {
+			gs.Errors.AddStaticError(`In "around", the attribute "polyline" cannot be used if "lat" or "lon" are used.`)
+		}
 		s.points = parsePolyline(polylineStr, gs)
 		for i := 0; i+1 < len(s.points); i++ {
 			s.segments = append(s.segments, geo.Segment{First: s.points[i], Second: s.points[i+1]})
 		}
-	case latStr != "":
-		lat, _ := strconv.ParseFloat(latStr, 64)
-		lon, _ := strconv.ParseFloat(lonStr, 64)
+	} else if lat < 100 {
 		s.points = []geo.Point{{Lat: lat, Lon: lon}}
 	}
 	// Neither polyline nor lat/lon given: s.points stays empty, meaning
@@ -94,23 +98,44 @@ func New(lineNumber int, attributes map[string]string, gs *statement.GlobalSetti
 	return s
 }
 
+// parsePolyline ports around.cc:501-527. Three things about it are surprising,
+// and all three are the C++'s:
+//
+//   - There is no "even number of values" check. A trailing value with no
+//     partner is dropped without a word, so "1,2,3" is the single point (1,2).
+//     The C++ reaches the same end by a comma-walking loop that reads its
+//     fields with substr(from, to) — where the second argument is a length,
+//     not an end — and gets the right numbers anyway, because atof stops at
+//     the comma.
+//   - Only the *last* point is range-checked. A polyline whose first point is
+//     at latitude 500 is accepted in silence.
+//   - The message for a bad longitude says "For a latitude entry", and gives
+//     the range as "-1800.0 and 180.0". Both are the C++'s own (around.cc:
+//     520-524).
+//
+// One divergence: the C++ reads points.back() without checking that any point
+// was found, so a polyline of one value alone reads off the end of an empty
+// vector. This guards instead.
 func parsePolyline(raw string, gs *statement.GlobalSettings) []geo.Point {
-	parts := strings.Split(raw, ",")
-	if len(parts)%2 != 0 {
-		gs.Errors.AddStaticError("around: polyline must contain an even number of comma-separated float values.")
-		return nil
-	}
-	points := make([]geo.Point, 0, len(parts)/2)
-	for i := 0; i+1 < len(parts); i += 2 {
-		lat, latErr := strconv.ParseFloat(strings.TrimSpace(parts[i]), 64)
-		lon, lonErr := strconv.ParseFloat(strings.TrimSpace(parts[i+1]), 64)
-		if latErr != nil || lat < -90 || lat > 90 {
-			gs.Errors.AddStaticError(fmt.Sprintf("around: polyline latitude %q out of range [-90,90].", parts[i]))
-		}
-		if lonErr != nil || lon < -180 || lon > 180 {
-			gs.Errors.AddStaticError(fmt.Sprintf("around: polyline longitude %q out of range [-180,180].", parts[i+1]))
-		}
+	fields := strings.Split(raw, ",")
+	points := make([]geo.Point, 0, len(fields)/2)
+	for i := 0; i+1 < len(fields); i += 2 {
+		lat, _ := statement.Atof(fields[i])
+		lon, _ := statement.Atof(fields[i+1])
 		points = append(points, geo.Point{Lat: lat, Lon: lon})
+	}
+	if len(points) == 0 {
+		return points
+	}
+
+	last := points[len(points)-1]
+	if last.Lat < -90 || last.Lat > 90 {
+		gs.Errors.AddStaticError(`For a latitude entry in the attribute "polyline" of the element "around"` +
+			` the only allowed values are floats between -90.0 and 90.0 or an empty value.`)
+	}
+	if last.Lon < -180 || last.Lon > 180 {
+		gs.Errors.AddStaticError(`For a latitude entry in the attribute "polyline" of the element "around"` +
+			` the only allowed values are floats between -1800.0 and 180.0 or an empty value.`)
 	}
 	return points
 }

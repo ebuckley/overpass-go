@@ -15,7 +15,6 @@ package bboxquery
 
 import (
 	"fmt"
-	"strconv"
 
 	"overpass-go/datatypes"
 	"overpass-go/geo"
@@ -38,7 +37,13 @@ type Statement struct {
 
 // New constructs a bbox-query statement. Every one of s/n/w/e's validity
 // checks is independent (none is short-circuited by another failing),
-// matching the C++ constructor.
+// matching the C++ constructor (bbox_query.cc:156-194).
+//
+// The reading rule is atof's, not this rewrite's: a value that is not a number
+// at all reads as 0.0 and raises nothing, so `s="abc"` is the equator. Only an
+// empty value or a number outside the range is an error. Each attribute has
+// one message for both faults, which is why "must be set" is not said
+// anywhere.
 func New(lineNumber int, attributes map[string]string, gs *statement.GlobalSettings) statement.Statement {
 	full := map[string]string{"into": "_", "s": "", "n": "", "w": "", "e": ""}
 	statement.EvalAttributesArray("bbox-query", full, attributes, gs.Errors)
@@ -51,8 +56,10 @@ func New(lineNumber int, attributes map[string]string, gs *statement.GlobalSetti
 	west, westOK := parseRange("w", full["w"], -180, 180, gs)
 	east, eastOK := parseRange("e", full["e"], -180, 180, gs)
 
-	if northOK && southOK && north < south {
-		gs.Errors.AddStaticError("bbox-query: n must be >= s.")
+	// The C++ compares the two read values whatever the range checks said.
+	if north < south {
+		gs.Errors.AddStaticError(`The value of attribute "n" of the element "bbox-query"` +
+			` must always be greater or equal than the value of attribute "s".`)
 	}
 
 	s.south, s.north, s.west, s.east = south, north, west, east
@@ -60,15 +67,17 @@ func New(lineNumber int, attributes map[string]string, gs *statement.GlobalSetti
 	return s
 }
 
+// parseRange ports one of the four range checks. min and max appear in the
+// message with one decimal place, which is how the C++ writes them.
 func parseRange(attrName, value string, min, max float64, gs *statement.GlobalSettings) (float64, bool) {
-	if value == "" {
-		gs.Errors.AddStaticError(fmt.Sprintf("bbox-query: attribute %q must be set.", attrName))
-		return 0, false
-	}
-	v, err := strconv.ParseFloat(value, 64)
-	if err != nil || v < min || v > max {
-		gs.Errors.AddStaticError(fmt.Sprintf("bbox-query: attribute %q must be a number in [%v,%v].", attrName, min, max))
-		return 0, false
+	// atof: a string that is not a number is 0.0, and a numeric prefix is
+	// enough ("10abc" is 10).
+	v, _ := statement.Atof(value)
+	if v < min || v > max || value == "" {
+		gs.Errors.AddStaticError(fmt.Sprintf(
+			`For the attribute %q of the element "bbox-query" the only allowed values are floats between %.1f and %.1f.`,
+			attrName, min, max))
+		return v, false
 	}
 	return v, true
 }

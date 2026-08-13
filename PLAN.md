@@ -2156,3 +2156,66 @@ geom`/`bb`/`center`. What it still does, unchanged: `timeline`/`compare`
 database), `(pivot)` as a filter, `changed`'s bare/`auto` form, the geometry and
 per-member evaluators, `for`'s group key as `.into.val`, `uid()`/`changeset()`,
 and JSON and CSV output.
+
+## Phase 15b — the leaf filters' static-error texts — done (2026-08-14)
+
+`bbox-query`, `around` and `polygon-query` reported their attribute faults in
+this rewrite's own words, which broke the convention CLAUDE.md states first:
+keep the exact error message text of the C++ engine. Phase 15 named the gap and
+left it, on the ground that fixing one statement alone would be inconsistent.
+This fixes all three together.
+
+It is not only wording. Each statement read its numbers with
+`strconv.ParseFloat`, and the C++ reads two of the three with `atof` and the
+third with `istringstream >>`. Both are looser than ParseFloat in ways that
+change what is an error, so `statement.Atof` and `statement.ScanFloat` port the
+C grammar (a prefix is enough, and an exponent marker with no digits is not
+consumed). `evaluator/number.go` keeps its own separate port of the same
+grammar, which is not a duplicate: that one fails on a range error, because the
+C++ function it ports checks errno, and this one ignores it as atof does.
+
+### What changed behind each message
+
+**`bbox-query`** (bbox_query.cc:156-194) now has one message per attribute
+covering both "missing" and "out of range", where this rewrite had two. A value
+that is not a number at all is 0.0 and raises nothing, so `s="abc"` is the
+equator. The n-versus-s comparison runs on the read values whatever the range
+checks said.
+
+**`around`** (around.cc:469-527) keeps two C++ typos, both now pinned by tests:
+the longitude message gives the range as **"-1800.0 and 180.0"**, and the
+polyline longitude message says **"For a latitude entry"**. Three behaviors
+came with them. There is no "even number of values" check on a polyline at all,
+so a trailing unpaired value is dropped in silence. Only the *last* point of a
+polyline is range-checked. And the C++ reads `points.back()` without checking
+that any point was found, which this guards.
+
+**`polygon-query`** (polygon_query.cc:281-310) now reads its bounds the way the
+C++ does, with a loop that mirrors `istringstream >>` rather than
+`strings.Fields`. Anything after the last complete pair that is not another
+number gives the even-number error, **a trailing space included** — which is
+why the Phase 15 corpus translations write no trailing space where the C++
+driver does, and that translation note is now backed by the parser itself. A
+value that is not a number stops the read where it stands. The range check
+walks every edge, unlike `around`'s, which looks at the last point alone.
+
+### What this cost, and what it found
+
+Three package doc comments lost a "divergence with a reason" paragraph.
+`bboxquery_test.go` had no assertion on any of its message texts, which is why
+the rewrite could pass with its own wording — the tests now check the exact
+text, and every quirk above has a test that pins it.
+
+One expectation of mine was wrong before the tests were written, and the code
+was right: `"0 0 0 1 1"` gives *two* errors, not one, because dropping the odd
+value leaves two pairs and two is also fewer than three.
+
+`coord-query` still has its own wording for the one message that is genuinely
+this rewrite's (the "exactly one of lat/lon or from" rule has no C++
+counterpart). The other leaf filters are done.
+
+### Status
+
+`gofmt` / `go build ./...` / `go vet ./...` / `go test ./...` clean. No
+comparison count changed: the corpus exercises valid input, so it neither
+caught this nor moved.
