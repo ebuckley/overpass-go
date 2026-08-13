@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<osm>
+  <trace id="3">
+    <group>
+      <vertex lat="52.0040000" lon="7.0025000"/>
+      <vertex lat="52.0050000" lon="7.0025000"/>
+    </group>
+    <group>
+      <vertex lat="52.0040000" lon="7.0015000"/>
+      <vertex lat="52.0050000" lon="7.0015000"/>
+    </group>
+  </trace>
+</osm>

@@ -74,11 +74,16 @@ Data moves in one direction through these layers:
 - `geo` — the geometry math, with the formulas and the constants of the C++
   engine. Pure functions: it imports nothing but `math`.
 - `geometry` — the geometry *value type* (`Geometry`, `Kind`, `Position`,
-  `Bbox`) and the builders that read a way's or a relation's coordinates out
-  of a `store.Transaction`. It is the collapse of the `Opaque_Geometry`
-  hierarchy into one struct with a kind. Geometry is computed on demand and
-  never stored on a skeleton; read its package doc for why, and for the
-  divergences.
+  `Bbox`), the collapse of the `Opaque_Geometry` hierarchy into one struct
+  with a kind, plus the algorithms that make a geometry out of other
+  geometries: `Length`, `Trace`, `Hull` and the right-hand-rule polygon
+  construction (`rhr.go`, `fourfield.go`, `interpolate.go`). It imports
+  nothing but `geo`.
+- `geomstore` — the store-backed builders: a way's or a relation's geometry,
+  read out of a `store.Transaction`. It was part of `geometry` until Phase
+  16b, which had to divide the two because `datatypes.Derived` now carries a
+  `geometry.Geometry`. Geometry is computed on demand and never stored on an
+  OSM skeleton; read both package docs for why, and for the divergences.
 - `evaluator` — the expression sub-language that `if`, `retro`, `set-prop`,
   `filter`, and `for` use: `context.go` (the per-element evaluation context),
   `number.go` (the string/number/boolean coercion rules everything else is
@@ -86,9 +91,14 @@ Data moves in one direction through these layers:
   `properties.go` (`id()`, `type()`, the `count_*` family, and friends),
   `endomorphisms.go` (`number()`, `abs()`, `date()`, and friends),
   `aggregators.go` (`min()`, `max()`, `sum()`, `set()`, `u()`, `count()` — the
-  evaluators that read a named set instead of the current element), `ql.go`
-  (the QL makers). Read its package doc comment for what is deliberately
-  absent.
+  evaluators that read a named set instead of the current element),
+  `setlist.go` (the `lrs_*` family), `geometry.go` (the evaluators whose value
+  is a *geometry*: `geom()`, `pt()`, `lstr()`, `poly()`, `center()`,
+  `trace()`, `hull()` and `gcat()`, plus `length()`), `ql.go` and
+  `ql_geometry.go` (the QL makers). A geometry-valued evaluator implements
+  `GeometryEvaluator` beside `Evaluator`; read `geometry.go`'s doc comment for
+  that choice and its cost. Read the package doc comment for what is
+  deliberately absent.
 - `statements/*` — one package for each statement. Each package registers
   itself in `init()`.
 - `ql` — the QL text front-end: `lexer.go` (tokens), `tree.go` (the
@@ -166,12 +176,11 @@ surprises:
 - The store holds only the current version of an element. There is no history,
   and thus no attic data, no `timeline`, and no `compare`.
 - The output layer writes XML only. JSON and CSV are absent; they are additive
-  work behind the same `output.Handler`. The geometry-bearing parts of the XML
-  format arrived with Phase 16a for OSM elements — `<bounds>`, `<center>`, and
-  the per-nd and per-member coordinates of `out geom`. `<vertex>`,
-  `<linestring>`, `<point>` and `<group>` are still absent, because only a
-  derived element carrying a geometry can reach them, and that is Phase 16b
-  together with the geometry evaluators.
+  work behind the same `output.Handler`. The whole of the geometry-bearing
+  XML is present since Phase 16b: `<bounds>`, `<center>` and the per-nd and
+  per-member coordinates of `out geom` for an OSM element (16a), and
+  `<point>`, `<vertex>`, `<linestring>` and `<group>` for a derived element
+  that a geometry evaluator gave a geometry to (16b).
 - Areas are the contents of a usual named set. There is no area database with
   an index by id, so `type="area"` in `id-query` and `query` gives no results.
 - The three spatial filters — `around`, `bbox-query` and `polygon-query` —
@@ -201,11 +210,11 @@ failed. In `engine` the whole pipeline *is* the subject, so the rule does not
 apply.
 
 **When you change what a statement produces**, run `go test ./engine/`. Those
-307 cases are the only check that a change still agrees with the real Overpass
+330 cases are the only check that a change still agrees with the real Overpass
 API, and every one of them compares against output the C++ itself produced,
 not against anything this repository generated. They come from two corpora:
 21 whole-document cases against the C++ suite's checked-in fixtures
-(`golden_test.go`), and 286 payload cases against the expected files of the
+(`golden_test.go`), and 309 payload cases against the expected files of the
 C++'s own per-statement unit tests (`unittests_test.go` and its per-driver
 files). Each file's doc comment says where its fixtures came from and how to
 regenerate them.

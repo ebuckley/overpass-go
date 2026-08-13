@@ -1,28 +1,35 @@
-// Package geometry is the geometry value type and its store-backed builders:
-// the Go analogue of core/geometry.h's Opaque_Geometry hierarchy, of
-// data/way_geometry_store.{h,cc} and data/relation_geometry_store.{h,cc}, and
-// of data/geometry_from_quad_coords.cc, which is the file that decides which
-// geometry an output mode asks for.
+// Package geometry is the geometry value type and the algorithms that make a
+// geometry out of other geometries: the Go analogue of core/geometry.h's
+// Opaque_Geometry hierarchy, and of core/geometry.cc's length, make_trace and
+// make_hull together with the right-hand-rule polygon construction they end
+// in.
+//
+// The store-backed builders — the ones that read a way's or a relation's
+// coordinates out of a store.Transaction — are in `geomstore`. They were part
+// of this package in Phase 16a; Phase 16b had to divide the two, because
+// datatypes.Derived now carries a geometry.Geometry of its own, and a package
+// that imports `datatypes` cannot be imported by it. See geomstore's package
+// doc.
 //
 // # Why this is beside `geo` and not inside it
 //
-// `geo` is pure math: it takes numbers and gives numbers, and it imports
-// nothing but `math`. This package must read elements, so it imports
-// `datatypes` and `store`. `datatypes` imports `geo`, so `geo` can never
-// import `datatypes` — putting the builders in `geo` is not possible, and
-// putting only the value type there would split one subject in two. The math
-// stays in `geo` and this package calls it (geo.BboxIntersectsSegment is the
-// one call).
+// `geo` is pure math on plain numbers: it takes coordinates and gives
+// coordinates, and it imports nothing but `math`. This package is a value
+// type with a taxonomy, which is a different subject; the math it needs stays
+// in `geo` and it calls it (geo.GreatCircleDist, geo.ILat and geo.ILon).
 //
 // # Geometry is computed on demand, and never stored on a skeleton
 //
 // A way's geometry is its nodes' coordinates, which is derived data. If it
 // were a field of datatypes.WaySkeleton then every statement that makes or
 // changes a set would have to keep it correct — some twenty-five statement
-// packages, for a field that only `print` and (from Phase 16b) a few
-// evaluators read. The C++ does the same thing: Way_Geometry_Store is built
-// per use out of the ways plus the resource manager, and nothing is cached
-// on Way_Skeleton.
+// packages, for a field that only `print` and a few evaluators read. The C++
+// does the same thing: Way_Geometry_Store is built per use out of the ways
+// plus the resource manager, and nothing is cached on Way_Skeleton.
+//
+// A *derived* element is the exception, in both engines. Its geometry is not
+// derived from anything — it is data that `make` or `convert` wrote with
+// `::geom=`, so Derived_Structure owns one and datatypes.Derived owns one.
 //
 // # One struct with a kind, not ten classes
 //
@@ -46,6 +53,8 @@
 //   - Partial_Way_Geometry     -> KindWay, some Position not known
 //   - Compound_Geometry        -> KindRelation, every component complete
 //   - Partial_Relation_Geometry-> KindRelation, some component not complete
+//   - Free_Polygon_Geometry    -> KindFreePolygon
+//   - RHR_Polygon_Geometry     -> KindRHRPolygon
 //
 // The one distinction that had to survive the collapse is
 // Partial_Way_Geometry's: a way whose nodes are not all in the store prints
@@ -56,10 +65,10 @@
 // without a magic number, and without letting the sentinel escape into
 // arithmetic.
 //
-// Free_Polygon_Geometry, RHR_Polygon_Geometry and the Compound_Geometry of
-// nested groups have no Kind, because nothing reaches them before Phase 16b:
-// they are made by the geometry evaluators (pt/lstr/poly, hull, trace, gcat),
-// not by an OSM element.
+// The two polygon kinds and the *nested* compound (a KindRelation whose
+// components are themselves KindRelation) are what only an evaluator builds:
+// `poly` and `hull` make the polygons, `gcat` and `trace` make the nested
+// compounds. No OSM element reaches them.
 //
 // # Divergences from the C++, each deliberate
 //
@@ -94,7 +103,7 @@ import "overpass-go/geo"
 // of Opaque_Geometry — see the package doc for the map onto the C++ classes.
 type Kind int
 
-// The five kinds an OSM element can produce.
+// The five kinds an OSM element can produce, and the two an evaluator can.
 const (
 	// KindNull is "no geometry", the answer for every element when the
 	// output mode asks for none.
@@ -108,8 +117,17 @@ const (
 	// It is the has_faithful_way_geometry() case of print_members.
 	KindWay
 	// KindRelation is one component for each of a relation's members, in
-	// order. It is the has_faithful_relation_geometry() case.
+	// order. It is the has_faithful_relation_geometry() case. It is also
+	// Compound_Geometry in its other use, as the result of `gcat` and of
+	// `trace`, where the components can themselves be compounds.
 	KindRelation
+	// KindFreePolygon is a list of rings that `poly` built and nothing has
+	// normalized — Free_Polygon_Geometry.
+	KindFreePolygon
+	// KindRHRPolygon is a list of rings that the right-hand-rule
+	// construction has split at every self-intersection and oriented —
+	// RHR_Polygon_Geometry, which `hull` and `poly` both end in.
+	KindRHRPolygon
 )
 
 // Position is one point of a way's geometry. Known reports whether the
@@ -167,12 +185,12 @@ func (b Bbox) CenterLon() float64 {
 // Center is CenterLat and CenterLon together.
 func (b Bbox) Center() geo.Point { return geo.Point{Lat: b.CenterLat(), Lon: b.CenterLon()} }
 
-// matches ports the matches_bbox method that Way_Bbox_Geometry_Store
+// Matches ports the matches_bbox method that Way_Bbox_Geometry_Store
 // (way_geometry_store.cc:143-152) and Relation_Geometry_Store
 // (relation_geometry_store.cc:139-148) spell identically, including its
 // "north < south means the box is off" convention and its support for a box
 // that crosses the date line.
-func (b Bbox) matches(lat, lon float64) bool {
+func (b Bbox) Matches(lat, lon float64) bool {
 	if b.North < b.South {
 		return true
 	}
@@ -181,10 +199,10 @@ func (b Bbox) matches(lat, lon float64) bool {
 			(b.East < b.West && (lon >= b.West || lon <= b.East)))
 }
 
-// matchesPos is matches for a Position. A position whose coordinate is not
+// MatchesPos is Matches for a Position. A position whose coordinate is not
 // known matches nothing; in the C++ the same test runs on the decoded
 // sentinel, which lies at lat -91 and is therefore outside every valid box.
-func (b Bbox) matchesPos(p Position) bool { return p.Known && b.matches(p.Lat, p.Lon) }
+func (b Bbox) MatchesPos(p Position) bool { return p.Known && b.Matches(p.Lat, p.Lon) }
 
 // Geometry is the geometry of one element. The zero value is a KindNull
 // geometry, which is what every element gets when the output mode asks for
@@ -193,6 +211,7 @@ type Geometry struct {
 	kind  Kind
 	pts   []Position
 	comps []Geometry
+	lines [][]geo.Point
 	box   Bbox
 }
 
@@ -217,6 +236,37 @@ func Way(pts []Position) Geometry { return Geometry{kind: KindWay, pts: pts} }
 // Partial_Relation_Geometry when one is not.
 func Relation(comps []Geometry) Geometry { return Geometry{kind: KindRelation, comps: comps} }
 
+// Compound is Relation under the other name the same C++ class carries: the
+// container `gcat` and `trace` build, whose components need not be a
+// relation's members and can be compounds themselves.
+func Compound(comps []Geometry) Geometry { return Relation(comps) }
+
+// Linestring returns a Linestring_Geometry over a plain point list — the way
+// `lstr` and `hull` build one. Every position is known by construction, which
+// is what makes it a Linestring_Geometry and not a Partial_Way_Geometry.
+func Linestring(pts []geo.Point) Geometry {
+	positions := make([]Position, 0, len(pts))
+	for _, p := range pts {
+		positions = append(positions, Position{Lat: p.Lat, Lon: p.Lon, Known: true})
+	}
+	return Way(positions)
+}
+
+// FreePolygon returns a Free_Polygon_Geometry over the rings `poly` was given,
+// with each ring closed the way the C++ constructor closes it
+// (core/geometry.cc:427-436): a ring whose last point is not its first gets
+// its first point appended.
+func FreePolygon(rings [][]geo.Point) Geometry {
+	closed := make([][]geo.Point, 0, len(rings))
+	for _, ring := range rings {
+		if len(ring) > 0 && ring[0] != ring[len(ring)-1] {
+			ring = append(append([]geo.Point(nil), ring...), ring[0])
+		}
+		closed = append(closed, ring)
+	}
+	return Geometry{kind: KindFreePolygon, lines: closed}
+}
+
 // Kind reports which shape this geometry has.
 func (g Geometry) Kind() Kind { return g.kind }
 
@@ -231,14 +281,130 @@ func (g Geometry) Positions() []Position {
 	return g.pts
 }
 
+// PointList returns the positions this geometry holds directly: a point's one
+// position and a way's whole list. It is nil for every other kind, the
+// polygons included — their points are rings, and MultilineGeometry is how to
+// read them.
+func (g Geometry) PointList() []Position { return g.pts }
+
 // Components returns a relation's per-member geometries in member order, and
 // nil for every other kind. A non-nil result is the
-// has_faithful_relation_geometry() case (output_xml.cc:329-359).
+// has_faithful_relation_geometry() case (output_xml.cc:329-359). Use
+// HasComponents to tell "not a compound" from "a compound with no components",
+// which `gcat` over an empty set makes and which print_geometry does treat
+// differently.
 func (g Geometry) Components() []Geometry {
 	if g.kind != KindRelation {
 		return nil
 	}
 	return g.comps
+}
+
+// HasComponents is Opaque_Geometry::has_components: true for the two compound
+// classes whatever they hold, false for everything else.
+func (g Geometry) HasComponents() bool { return g.kind == KindRelation }
+
+// HasLineGeometry is Opaque_Geometry::has_line_geometry: one unbroken line of
+// points. Linestring_Geometry always answers true; Partial_Way_Geometry
+// answers true only when its points fall into exactly one run of known
+// positions (core/geometry.h:311-313), because a gap makes it two lines.
+func (g Geometry) HasLineGeometry() bool {
+	return g.kind == KindWay && len(g.validSegments()) == 1
+}
+
+// LineGeometry is Opaque_Geometry::get_line_geometry, and is nil unless
+// HasLineGeometry.
+func (g Geometry) LineGeometry() []geo.Point {
+	if !g.HasLineGeometry() {
+		return nil
+	}
+	return g.validSegments()[0]
+}
+
+// HasMultilineGeometry is Opaque_Geometry::has_multiline_geometry: several
+// lines of points. Partial_Way_Geometry answers true unconditionally — even
+// when it has exactly one run, so a partial way answers true to both this and
+// HasLineGeometry, and the caller's test order decides. The two polygon
+// classes answer true as well, and Linestring_Geometry answers false.
+func (g Geometry) HasMultilineGeometry() bool {
+	switch g.kind {
+	case KindFreePolygon, KindRHRPolygon:
+		return true
+	case KindWay:
+		return !g.wayIsComplete()
+	}
+	return false
+}
+
+// MultilineGeometry is Opaque_Geometry::get_multiline_geometry: a polygon's
+// rings, or a partial way's runs of known positions. It is nil for every other
+// kind.
+func (g Geometry) MultilineGeometry() [][]geo.Point {
+	switch g.kind {
+	case KindFreePolygon, KindRHRPolygon:
+		return g.lines
+	case KindWay:
+		if g.wayIsComplete() {
+			return nil
+		}
+		return g.validSegments()
+	}
+	return nil
+}
+
+// wayIsComplete reports whether every position of a way is known, which is
+// exactly the Linestring_Geometry / Partial_Way_Geometry distinction that
+// new_opaque_geometry makes (evaluator.cc:254-280). An empty way is complete,
+// as it is there: the C++ folds an empty list with &=, which leaves the flag
+// true.
+func (g Geometry) wayIsComplete() bool {
+	for _, p := range g.pts {
+		if !p.Known {
+			return false
+		}
+	}
+	return true
+}
+
+// validSegments ports Partial_Way_Geometry's valid_segments
+// (core/geometry.cc:315-336): the runs of known positions, in order. A
+// complete way is one run — the whole list — which is Linestring_Geometry's
+// own get_line_geometry.
+//
+// The C++ builds the list once in the constructor and starts it with one empty
+// run whenever has_coords, so a way whose *first* position is unknown keeps a
+// leading empty run. That empty run is what makes has_line_geometry() false
+// for such a way even when the rest of it is one unbroken line, so it is
+// reproduced rather than dropped.
+func (g Geometry) validSegments() [][]geo.Point {
+	if g.kind != KindWay {
+		return nil
+	}
+	if g.wayIsComplete() {
+		pts := make([]geo.Point, 0, len(g.pts))
+		for _, p := range g.pts {
+			pts = append(pts, p.Point())
+		}
+		return [][]geo.Point{pts}
+	}
+	if !g.wayHasCoords() {
+		return nil
+	}
+
+	segments := [][]geo.Point{{}}
+	if len(g.pts) > 0 && g.pts[0].Known {
+		segments[0] = append(segments[0], g.pts[0].Point())
+	}
+	for i := 1; i < len(g.pts); i++ {
+		if !g.pts[i].Known {
+			continue
+		}
+		if !g.pts[i-1].Known {
+			segments = append(segments, nil)
+		}
+		segments[len(segments)-1] = append(segments[len(segments)-1], g.pts[i].Point())
+	}
+	return segments
 }
 
 // Bbox returns the bounding box, and reports whether there is one — the
@@ -259,6 +425,12 @@ func (g Geometry) Bbox() (Bbox, bool) {
 	case KindRelation:
 		b := calcBoundsComponents(g.comps)
 		return b, b.Valid()
+	case KindFreePolygon, KindRHRPolygon:
+		// Both polygon classes hard-code has_bbox() to true, so an empty
+		// ring list gives the invalid sentinel as data. That is the C++'s
+		// answer and there is no second one to weigh it against, unlike the
+		// empty way this package does diverge on.
+		return calcBoundsLines(g.lines), true
 	}
 	return Bbox{}, false
 }
@@ -342,6 +514,20 @@ func calcBoundsPositions(pts []Position) Bbox {
 		return Bbox{South: south, West: wrappedWest, North: north, East: wrappedEast}
 	}
 	return Bbox{South: south, West: -180, North: north, East: 180}
+}
+
+// calcBoundsLines ports calc_bounds for a list of point lists
+// (core/geometry.cc:371-425), which is what Free_Polygon_Geometry,
+// RHR_Polygon_Geometry and Partial_Way_Geometry's multiline form use. It is
+// the point-list rule of calcBoundsPositions over every point of every line.
+func calcBoundsLines(lines [][]geo.Point) Bbox {
+	pts := []Position{}
+	for _, line := range lines {
+		for _, p := range line {
+			pts = append(pts, Position{Lat: p.Lat, Lon: p.Lon, Known: true})
+		}
+	}
+	return calcBoundsPositions(pts)
 }
 
 // calcBoundsComponents ports calc_bounds for a component list

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<osm>
+  <hull id="2">
+    <linestring>
+      <vertex lat="51.0020000" lon="-179.9990000"/>
+      <vertex lat="51.0000000" lon="179.9980000"/>
+      <vertex lat="50.9980000" lon="179.9990000"/>
+      <vertex lat="51.0000000" lon="-179.9980000"/>
+      <vertex lat="51.0020000" lon="-179.9990000"/>
+    </linestring>
+  </hull>
+</osm>

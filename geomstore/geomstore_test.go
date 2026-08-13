@@ -1,10 +1,11 @@
-package geometry_test
+package geomstore_test
 
 import (
 	"testing"
 
 	"overpass-go/datatypes"
 	"overpass-go/geometry"
+	"overpass-go/geomstore"
 	"overpass-go/store"
 )
 
@@ -47,12 +48,40 @@ func relationOf(t *testing.T, tx *store.MemTransaction, id datatypes.ObjectID) d
 	return r
 }
 
+// known, wantBbox and wantNoBbox are the same three helpers the geometry
+// package's own tests use. They are repeated here rather than exported,
+// because a test helper is not part of what geometry offers.
+func known(lat, lon float64) geometry.Position {
+	return geometry.Position{Lat: lat, Lon: lon, Known: true}
+}
+
+func wantBbox(t *testing.T, g geometry.Geometry, want geometry.Bbox) {
+	t.Helper()
+	got, ok := g.Bbox()
+	if !ok {
+		t.Fatalf("Bbox() reported no box, want %+v", want)
+	}
+	if got != want {
+		t.Errorf("Bbox() = %+v, want %+v", got, want)
+	}
+}
+
+func wantNoBbox(t *testing.T, g geometry.Geometry) {
+	t.Helper()
+	if got, ok := g.Bbox(); ok {
+		t.Errorf("Bbox() = %+v, want none", got)
+	}
+	if got, ok := g.Center(); ok {
+		t.Errorf("Center() = %+v, want none", got)
+	}
+}
+
 // TestForWayDetailNoneBuildsNothing pins the gate print.cc:220 puts on the
 // whole geometry subsystem: with none of the three mode bits set, no store is
 // built and every element gets a Null_Geometry.
 func TestForWayDetailNoneBuildsNothing(t *testing.T) {
 	tx := fixture()
-	g := geometry.ForWay(wayOf(t, tx, 10), tx, nil, geometry.DetailNone)
+	g := geomstore.ForWay(wayOf(t, tx, 10), tx, nil, geomstore.DetailNone)
 	if g.Kind() != geometry.KindNull {
 		t.Errorf("Kind() = %v, want KindNull", g.Kind())
 	}
@@ -60,7 +89,7 @@ func TestForWayDetailNoneBuildsNothing(t *testing.T) {
 
 func TestForWayWithNoTransactionBuildsNothing(t *testing.T) {
 	tx := fixture()
-	g := geometry.ForWay(wayOf(t, tx, 10), nil, nil, geometry.DetailFull)
+	g := geomstore.ForWay(wayOf(t, tx, 10), nil, nil, geomstore.DetailFull)
 	if g.Kind() != geometry.KindNull {
 		t.Errorf("Kind() = %v, want KindNull", g.Kind())
 	}
@@ -68,11 +97,13 @@ func TestForWayWithNoTransactionBuildsNothing(t *testing.T) {
 
 func TestForWayFull(t *testing.T) {
 	tx := fixture()
-	g := geometry.ForWay(wayOf(t, tx, 10), tx, nil, geometry.DetailFull)
+	g := geomstore.ForWay(wayOf(t, tx, 10), tx, nil, geomstore.DetailFull)
 	if g.Kind() != geometry.KindWay {
 		t.Fatalf("Kind() = %v, want KindWay", g.Kind())
 	}
-	want := []geometry.Position{known(51, 7), known(50, 8), known(52, 6)}
+	want := []geometry.Position{geometry.Position{Lat: 51, Lon: 7, Known: true},
+		geometry.Position{Lat: 50, Lon: 8, Known: true},
+		geometry.Position{Lat: 52, Lon: 6, Known: true}}
 	got := g.Positions()
 	if len(got) != len(want) {
 		t.Fatalf("Positions() = %v, want %v", got, want)
@@ -90,7 +121,7 @@ func TestForWayFull(t *testing.T) {
 // the reference.
 func TestForWayFullKeepsAMissingNodesPlace(t *testing.T) {
 	tx := fixture()
-	got := geometry.ForWay(wayOf(t, tx, 11), tx, nil, geometry.DetailFull).Positions()
+	got := geomstore.ForWay(wayOf(t, tx, 11), tx, nil, geomstore.DetailFull).Positions()
 	if len(got) != 3 {
 		t.Fatalf("Positions() = %v, want three", got)
 	}
@@ -106,13 +137,13 @@ func TestForWayBoundsAndCenter(t *testing.T) {
 	tx := fixture()
 	w := wayOf(t, tx, 10)
 
-	bounds := geometry.ForWay(w, tx, nil, geometry.DetailBounds)
+	bounds := geomstore.ForWay(w, tx, nil, geomstore.DetailBounds)
 	if bounds.Kind() != geometry.KindBbox {
 		t.Fatalf("Kind() = %v, want KindBbox", bounds.Kind())
 	}
 	wantBbox(t, bounds, geometry.Bbox{South: 50, West: 6, North: 52, East: 8})
 
-	center := geometry.ForWay(w, tx, nil, geometry.DetailCenter)
+	center := geomstore.ForWay(w, tx, nil, geomstore.DetailCenter)
 	if center.Kind() != geometry.KindPoint {
 		t.Fatalf("Kind() = %v, want KindPoint", center.Kind())
 	}
@@ -132,16 +163,16 @@ func TestForWayBoundsHasNoAntimeridianRule(t *testing.T) {
 	tx.PutNode(datatypes.NodeSkeleton{ID: 2, Lat: 51, Lon: -179})
 	w := datatypes.WaySkeleton{ID: 10, NodeRefs: []datatypes.ObjectID{1, 2}}
 
-	wantBbox(t, geometry.ForWay(w, tx, nil, geometry.DetailBounds),
+	wantBbox(t, geomstore.ForWay(w, tx, nil, geomstore.DetailBounds),
 		geometry.Bbox{South: 50, West: -179, North: 51, East: 179})
-	wantBbox(t, geometry.ForWay(w, tx, nil, geometry.DetailFull),
+	wantBbox(t, geomstore.ForWay(w, tx, nil, geomstore.DetailFull),
 		geometry.Bbox{South: 50, West: 179, North: 51, East: -179})
 }
 
 func TestForWayBoundsOfAWayWithNoKnownNodeIsNull(t *testing.T) {
 	tx := store.NewMemTransaction()
 	w := datatypes.WaySkeleton{ID: 10, NodeRefs: []datatypes.ObjectID{99}}
-	if g := geometry.ForWay(w, tx, nil, geometry.DetailBounds); g.Kind() != geometry.KindNull {
+	if g := geomstore.ForWay(w, tx, nil, geomstore.DetailBounds); g.Kind() != geometry.KindNull {
 		t.Errorf("Kind() = %v, want KindNull", g.Kind())
 	}
 }
@@ -149,16 +180,16 @@ func TestForWayBoundsOfAWayWithNoKnownNodeIsNull(t *testing.T) {
 func TestForRelationBuildsNothingWithoutAModeOrATransaction(t *testing.T) {
 	tx := fixture()
 	r := relationOf(t, tx, 20)
-	if g := geometry.ForRelation(r, tx, nil, geometry.DetailNone); g.Kind() != geometry.KindNull {
+	if g := geomstore.ForRelation(r, tx, nil, geomstore.DetailNone); g.Kind() != geometry.KindNull {
 		t.Errorf("DetailNone gave %v, want KindNull", g.Kind())
 	}
-	if g := geometry.ForRelation(r, nil, nil, geometry.DetailFull); g.Kind() != geometry.KindNull {
+	if g := geomstore.ForRelation(r, nil, nil, geomstore.DetailFull); g.Kind() != geometry.KindNull {
 		t.Errorf("a nil transaction gave %v, want KindNull", g.Kind())
 	}
 }
 
 func TestForNodeIsAlwaysItsOwnPoint(t *testing.T) {
-	g := geometry.ForNode(datatypes.NodeSkeleton{ID: 1, Lat: 51, Lon: 7})
+	g := geomstore.ForNode(datatypes.NodeSkeleton{ID: 1, Lat: 51, Lon: 7})
 	if c, ok := g.Center(); !ok || c.Lat != 51 || c.Lon != 7 {
 		t.Errorf("Center() = %+v, %v", c, ok)
 	}
@@ -168,7 +199,7 @@ func TestForNodeIsAlwaysItsOwnPoint(t *testing.T) {
 // becomes a point, a way member a way, and a relation member nothing at all.
 func TestForRelationFullComponents(t *testing.T) {
 	tx := fixture()
-	g := geometry.ForRelation(relationOf(t, tx, 20), tx, nil, geometry.DetailFull)
+	g := geomstore.ForRelation(relationOf(t, tx, 20), tx, nil, geomstore.DetailFull)
 	if g.Kind() != geometry.KindRelation {
 		t.Fatalf("Kind() = %v, want KindRelation", g.Kind())
 	}
@@ -198,7 +229,7 @@ func TestForRelationReadsAOneNodeWayMemberAsAPoint(t *testing.T) {
 	r := datatypes.RelationSkeleton{ID: 22, Members: []datatypes.RelationMember{
 		{Type: "way", Ref: 12},
 	}}
-	comps := geometry.ForRelation(r, tx, nil, geometry.DetailFull).Components()
+	comps := geomstore.ForRelation(r, tx, nil, geomstore.DetailFull).Components()
 	if comps[0].Kind() != geometry.KindPoint {
 		t.Fatalf("Kind() = %v, want KindPoint", comps[0].Kind())
 	}
@@ -218,7 +249,7 @@ func TestForRelationOfADegenerateWayMember(t *testing.T) {
 	r := datatypes.RelationSkeleton{ID: 22, Members: []datatypes.RelationMember{
 		{Type: "way", Ref: 13}, {Type: "way", Ref: 14},
 	}}
-	for i, c := range geometry.ForRelation(r, tx, nil, geometry.DetailFull).Components() {
+	for i, c := range geomstore.ForRelation(r, tx, nil, geomstore.DetailFull).Components() {
 		if c.Kind() != geometry.KindNull {
 			t.Errorf("component %d = %v, want KindNull", i, c.Kind())
 		}
@@ -230,7 +261,7 @@ func TestForRelationOfAMissingWayIsANullComponent(t *testing.T) {
 	r := datatypes.RelationSkeleton{ID: 22, Members: []datatypes.RelationMember{
 		{Type: "way", Ref: 999}, {Type: "node", Ref: 999},
 	}}
-	for i, c := range geometry.ForRelation(r, tx, nil, geometry.DetailFull).Components() {
+	for i, c := range geomstore.ForRelation(r, tx, nil, geomstore.DetailFull).Components() {
 		if c.Kind() != geometry.KindNull {
 			t.Errorf("component %d = %v, want KindNull", i, c.Kind())
 		}
@@ -242,10 +273,10 @@ func TestForRelationBoundsAndCenter(t *testing.T) {
 	r := relationOf(t, tx, 20)
 
 	// The node member (49/9) and the way's three nodes together.
-	wantBbox(t, geometry.ForRelation(r, tx, nil, geometry.DetailBounds),
+	wantBbox(t, geomstore.ForRelation(r, tx, nil, geomstore.DetailBounds),
 		geometry.Bbox{South: 49, West: 6, North: 52, East: 9})
 
-	center := geometry.ForRelation(r, tx, nil, geometry.DetailCenter)
+	center := geomstore.ForRelation(r, tx, nil, geomstore.DetailCenter)
 	if c, _ := center.Center(); c.Lat != 50.5 || c.Lon != 7.5 {
 		t.Errorf("Center() = %+v, want 50.5/7.5", c)
 	}
@@ -262,7 +293,7 @@ func TestForRelationBoundsHasAnAntimeridianRule(t *testing.T) {
 	r := datatypes.RelationSkeleton{ID: 20, Members: []datatypes.RelationMember{
 		{Type: "node", Ref: 1}, {Type: "node", Ref: 2},
 	}}
-	wantBbox(t, geometry.ForRelation(r, tx, nil, geometry.DetailBounds),
+	wantBbox(t, geomstore.ForRelation(r, tx, nil, geomstore.DetailBounds),
 		geometry.Bbox{South: 50, West: 179, North: 51, East: -179})
 }
 
@@ -271,7 +302,7 @@ func TestForRelationOfNoResolvableMemberIsNull(t *testing.T) {
 	r := datatypes.RelationSkeleton{ID: 22, Members: []datatypes.RelationMember{
 		{Type: "relation", Ref: 21},
 	}}
-	if g := geometry.ForRelation(r, tx, nil, geometry.DetailBounds); g.Kind() != geometry.KindNull {
+	if g := geomstore.ForRelation(r, tx, nil, geomstore.DetailBounds); g.Kind() != geometry.KindNull {
 		t.Errorf("Kind() = %v, want KindNull", g.Kind())
 	}
 }
@@ -304,7 +335,7 @@ func knownLons(pos []geometry.Position) []float64 {
 func TestClipKeepsThePositionsTheBoxCanSee(t *testing.T) {
 	tx, w := clipFixture()
 	clip := geometry.Bbox{South: 49, West: 1.5, North: 51, East: 2.5}
-	got := geometry.ForWay(w, tx, &clip, geometry.DetailFull).Positions()
+	got := geomstore.ForWay(w, tx, &clip, geomstore.DetailFull).Positions()
 	if len(got) != 5 {
 		t.Fatalf("Positions() = %v, want all five kept as positions", got)
 	}
@@ -332,7 +363,7 @@ func TestClipKeepsASegmentThatCrossesTheBox(t *testing.T) {
 	w := datatypes.WaySkeleton{ID: 10, NodeRefs: []datatypes.ObjectID{1, 2}}
 
 	clip := geometry.Bbox{South: 49, West: 1.5, North: 51, East: 2.5}
-	got := geometry.ForWay(w, tx, &clip, geometry.DetailFull).Positions()
+	got := geomstore.ForWay(w, tx, &clip, geomstore.DetailFull).Positions()
 	if lons := knownLons(got); len(lons) != 2 {
 		t.Errorf("known longitudes %v, want both ends kept", lons)
 	}
@@ -353,7 +384,7 @@ func TestClipOfARelationsWayMemberHasNoSegmentTest(t *testing.T) {
 	}}
 
 	clip := geometry.Bbox{South: 49, West: 1.5, North: 51, East: 2.5}
-	comps := geometry.ForRelation(r, tx, &clip, geometry.DetailFull).Components()
+	comps := geomstore.ForRelation(r, tx, &clip, geomstore.DetailFull).Components()
 	if lons := knownLons(comps[0].Positions()); len(lons) != 0 {
 		t.Errorf("known longitudes %v, want none", lons)
 	}
@@ -365,7 +396,7 @@ func TestClipDropsANodeMemberOutsideTheBox(t *testing.T) {
 	tx := fixture()
 	r := relationOf(t, tx, 20)
 	clip := geometry.Bbox{South: 51.5, West: 5, North: 52.5, East: 7}
-	comps := geometry.ForRelation(r, tx, &clip, geometry.DetailFull).Components()
+	comps := geomstore.ForRelation(r, tx, &clip, geomstore.DetailFull).Components()
 	// Node 4 is at 49/9, well outside.
 	if comps[0].Kind() != geometry.KindNull {
 		t.Errorf("the node member's component = %v, want KindNull", comps[0].Kind())
@@ -378,7 +409,7 @@ func TestClipDropsANodeMemberOutsideTheBox(t *testing.T) {
 func TestClipDropsAWayTheBoxCannotSeeAtAll(t *testing.T) {
 	tx, w := clipFixture()
 	clip := geometry.Bbox{South: 10, West: 10, North: 11, East: 11}
-	got := geometry.ForWay(w, tx, &clip, geometry.DetailFull).Positions()
+	got := geomstore.ForWay(w, tx, &clip, geomstore.DetailFull).Positions()
 	if len(got) != 5 {
 		t.Fatalf("Positions() = %v, want all five kept as positions", got)
 	}
@@ -398,7 +429,7 @@ func TestClipTreatsAnUnknownPositionAsOutside(t *testing.T) {
 	w := datatypes.WaySkeleton{ID: 10, NodeRefs: []datatypes.ObjectID{1, 2, 3}}
 
 	clip := geometry.Bbox{South: 49, West: 1.5, North: 51, East: 2.5}
-	got := geometry.ForWay(w, tx, &clip, geometry.DetailFull).Positions()
+	got := geomstore.ForWay(w, tx, &clip, geomstore.DetailFull).Positions()
 	if len(got) != 3 {
 		t.Fatalf("Positions() = %v, want three", got)
 	}
@@ -420,7 +451,7 @@ func TestClipOfARelationsWayMemberKeepsANeighbour(t *testing.T) {
 		{Type: "way", Ref: 10},
 	}}
 	clip := geometry.Bbox{South: 49, West: 1.5, North: 51, East: 2.5}
-	comps := geometry.ForRelation(r, tx, &clip, geometry.DetailFull).Components()
+	comps := geomstore.ForRelation(r, tx, &clip, geomstore.DetailFull).Components()
 	want := []float64{1, 2, 3}
 	lons := knownLons(comps[0].Positions())
 	if len(lons) != len(want) {
@@ -443,7 +474,7 @@ func TestClipOfARelationsWayMemberDropsTheMiddle(t *testing.T) {
 		{Type: "way", Ref: 10},
 	}}
 	clip := geometry.Bbox{South: 49, West: -0.5, North: 51, East: 0.5}
-	comps := geometry.ForRelation(r, tx, &clip, geometry.DetailFull).Components()
+	comps := geomstore.ForRelation(r, tx, &clip, geomstore.DetailFull).Components()
 	want := []float64{0, 1}
 	lons := knownLons(comps[0].Positions())
 	if len(lons) != len(want) {
@@ -464,7 +495,7 @@ func TestClipOffKeepsANodeMember(t *testing.T) {
 	tx := fixture()
 	r := relationOf(t, tx, 20)
 	clip := geometry.Bbox{South: 1, West: 0, North: 0, East: 0}
-	comps := geometry.ForRelation(r, tx, &clip, geometry.DetailFull).Components()
+	comps := geomstore.ForRelation(r, tx, &clip, geomstore.DetailFull).Components()
 	if comps[0].Kind() != geometry.KindPoint {
 		t.Errorf("the node member's component = %v, want KindPoint", comps[0].Kind())
 	}
@@ -482,7 +513,7 @@ func TestClipWithABoxCrossingTheDateLine(t *testing.T) {
 		{Type: "node", Ref: 1}, {Type: "node", Ref: 2}, {Type: "node", Ref: 3},
 	}}
 	clip := geometry.Bbox{South: 49, West: 179, North: 51, East: -179}
-	comps := geometry.ForRelation(r, tx, &clip, geometry.DetailFull).Components()
+	comps := geomstore.ForRelation(r, tx, &clip, geomstore.DetailFull).Components()
 	if comps[0].Kind() != geometry.KindPoint || comps[1].Kind() != geometry.KindPoint {
 		t.Errorf("the two members next to the date line should be inside the box")
 	}
@@ -496,7 +527,7 @@ func TestClipWithABoxCrossingTheDateLine(t *testing.T) {
 func TestClipWithNorthBelowSouthIsOff(t *testing.T) {
 	tx, w := clipFixture()
 	clip := geometry.Bbox{South: 1, West: 0, North: 0, East: 0}
-	got := geometry.ForWay(w, tx, &clip, geometry.DetailFull).Positions()
+	got := geomstore.ForWay(w, tx, &clip, geomstore.DetailFull).Positions()
 	if lons := knownLons(got); len(lons) != 5 {
 		t.Errorf("known longitudes %v, want all five", lons)
 	}
@@ -509,14 +540,14 @@ func TestClipWithNorthBelowSouthIsOff(t *testing.T) {
 // resolve is left out entirely, joining its two neighbours into one segment.
 func TestPolylineDropsWhatTheStoreDoesNotHold(t *testing.T) {
 	tx := fixture()
-	got := geometry.Polyline(wayOf(t, tx, 11), tx)
+	got := geomstore.Polyline(wayOf(t, tx, 11), tx)
 	if len(got) != 2 {
 		t.Fatalf("Polyline() = %v, want two points", got)
 	}
 	if got[0].Lon != 7 || got[1].Lon != 8 {
 		t.Errorf("Polyline() = %v", got)
 	}
-	if geometry.Polyline(wayOf(t, tx, 10), nil) != nil {
+	if geomstore.Polyline(wayOf(t, tx, 10), nil) != nil {
 		t.Error("no transaction should give no points")
 	}
 }

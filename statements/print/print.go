@@ -64,6 +64,7 @@ import (
 	"overpass-go/datatypes"
 	"overpass-go/diagnostics"
 	"overpass-go/geometry"
+	"overpass-go/geomstore"
 	"overpass-go/output"
 	"overpass-go/resource"
 	"overpass-go/statement"
@@ -269,16 +270,16 @@ func (s *Statement) outputMode() output.Mode {
 // make, in the order Geometry_From_Quad_Coords::make_way_geom tests the bits
 // (geometry_from_quad_coords.cc:56-58): GEOMETRY wins over BOUNDS, which wins
 // over CENTER.
-func geometryDetail(mode output.Mode) geometry.Detail {
+func geometryDetail(mode output.Mode) geomstore.Detail {
 	switch {
 	case mode.Has(output.ModeGeometry):
-		return geometry.DetailFull
+		return geomstore.DetailFull
 	case mode.Has(output.ModeBounds):
-		return geometry.DetailBounds
+		return geomstore.DetailBounds
 	case mode.Has(output.ModeCenter):
-		return geometry.DetailCenter
+		return geomstore.DetailCenter
 	}
-	return geometry.DetailNone
+	return geomstore.DetailNone
 }
 
 // clipBbox is the s/w/n/e restriction as the geometry builders want it, or
@@ -312,7 +313,7 @@ func (s *Statement) printCount(rman *resource.Manager) {
 	}
 	c := s.LastCounts
 	mode := s.outputMode() | output.ModeTags
-	h.PrintDerived("count", 0, []output.Tag{
+	h.PrintDerived("count", 0, geometry.Null(), []output.Tag{
 		{K: "nodes", V: strconv.Itoa(c.Nodes)},
 		{K: "ways", V: strconv.Itoa(c.Ways)},
 		{K: "relations", V: strconv.Itoa(c.Relations)},
@@ -344,13 +345,13 @@ func (s *Statement) printSet(rman *resource.Manager, set *datatypes.Set) {
 		if s.overLimit(&count) {
 			return
 		}
-		h.PrintWay(w, geometry.ForWay(w, txn, clip, detail), output.SortedTags(w.Tags), mode)
+		h.PrintWay(w, geomstore.ForWay(w, txn, clip, detail), output.SortedTags(w.Tags), mode)
 	}
 	for _, r := range byID(set.Relations, func(r datatypes.RelationSkeleton) datatypes.ObjectID { return r.ID }) {
 		if s.overLimit(&count) {
 			return
 		}
-		h.PrintRelation(r, geometry.ForRelation(r, txn, clip, detail), output.SortedTags(r.Tags), mode)
+		h.PrintRelation(r, geomstore.ForRelation(r, txn, clip, detail), output.SortedTags(r.Tags), mode)
 	}
 	// print.cc routes areas through the same Derived_Skeleton printer under
 	// the fixed type name "area" (print.cc:318-323).
@@ -358,13 +359,13 @@ func (s *Statement) printSet(rman *resource.Manager, set *datatypes.Set) {
 		if s.overLimit(&count) {
 			return
 		}
-		h.PrintDerived("area", a.ID, output.SortedTags(a.Tags), mode)
+		h.PrintDerived("area", a.ID, geometry.Null(), output.SortedTags(a.Tags), mode)
 	}
 	for _, d := range byID(set.Deriveds, func(d datatypes.Derived) datatypes.ObjectID { return d.ID }) {
 		if s.overLimit(&count) {
 			return
 		}
-		h.PrintDerived(d.Type, d.ID, output.OrderedTags(d.Tags), mode)
+		h.PrintDerived(d.Type, d.ID, d.Geom, output.OrderedTags(d.Tags), mode)
 	}
 }
 

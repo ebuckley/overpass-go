@@ -10,9 +10,11 @@
 // already has — so this reuses PrefixOperator rather than duplicating it, and
 // the only thing per function is its process().
 //
-// Not ported from the neighbouring files: the geometry endomorphisms
-// (geometry_endomorphisms.h — trace(), hull(), center(), geom(), length(), and
-// the lrs_* family), which need a geometry subsystem this rewrite does not have.
+// The neighbouring files are ported too, since Phase 16b: the geometry
+// endomorphisms (geometry_endomorphisms.h — center(), trace() and hull()) are
+// in geometry.go, together with geom() and length(), and the lrs_* family of
+// set_list_operators.h is in setlist.go. Those three files share this one's
+// shape and its maker, and differ only in what a "process" is.
 
 package evaluator
 

@@ -25,7 +25,7 @@ import (
 
 	"overpass-go/datatypes"
 	"overpass-go/geo"
-	"overpass-go/geometry"
+	"overpass-go/geomstore"
 	"overpass-go/resource"
 	"overpass-go/statement"
 	"overpass-go/store"
@@ -164,7 +164,7 @@ func (s *Statement) geometry(rman *resource.Manager) source {
 	}
 	for _, ways := range from.Ways {
 		for _, w := range ways {
-			src.addPolyline(geometry.Polyline(w, txn))
+			src.addPolyline(geomstore.Polyline(w, txn))
 		}
 	}
 	for _, rels := range from.Relations {
@@ -183,7 +183,7 @@ func (s *Statement) geometry(rman *resource.Manager) source {
 						continue
 					}
 					if w, ok := txn.WayByID(m.Ref); ok {
-						src.addPolyline(geometry.Polyline(w, txn))
+						src.addPolyline(geomstore.Polyline(w, txn))
 					}
 				}
 			}
@@ -290,7 +290,7 @@ func (s *Statement) segmentInside(seg geo.Segment, src source) bool {
 // neighbours into one segment; the C++ cannot reach that case, because its
 // way geometry store always resolves every member.
 func (s *Statement) wayInside(w datatypes.WaySkeleton, txn store.Transaction, src source) bool {
-	points := geometry.Polyline(w, txn)
+	points := geomstore.Polyline(w, txn)
 	for _, p := range points {
 		if s.inExpandedBBox(p, src) && s.isInside(p, src) {
 			return true

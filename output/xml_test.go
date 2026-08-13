@@ -183,7 +183,7 @@ func TestUnknownMemberTypeIsCalledInvalid(t *testing.T) {
 
 func TestDerivedUsesItsOwnTypeName(t *testing.T) {
 	got := render(func(x *output.XML) {
-		x.PrintDerived("count", 0, []output.Tag{{K: "total", V: "3"}}, bodyMode)
+		x.PrintDerived("count", 0, geometry.Null(), []output.Tag{{K: "total", V: "3"}}, bodyMode)
 	})
 	want := "  <count id=\"0\">\n    <tag k=\"total\" v=\"3\"/>\n  </count>\n"
 	if got != want {
@@ -196,7 +196,7 @@ func TestDerivedUsesItsOwnTypeName(t *testing.T) {
 // not alphabetical.
 func TestDerivedTagOrderIsTheCallers(t *testing.T) {
 	got := render(func(x *output.XML) {
-		x.PrintDerived("count", 0, []output.Tag{
+		x.PrintDerived("count", 0, geometry.Null(), []output.Tag{
 			{K: "nodes", V: "1"}, {K: "ways", V: "2"}, {K: "total", V: "3"},
 		}, bodyMode)
 	})

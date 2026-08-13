@@ -111,24 +111,22 @@ func (s *Statement) Execute(rman *resource.Manager) {
 		}
 	}
 
-	var tags datatypes.TagList
-	var id datatypes.ObjectID
+	result := datatypes.Derived{Type: s.typ}
 	idSet := false
 	for _, ev := range s.evaluators {
 		// nil EvalContext: a make has no source element, so its props
 		// evaluate with no current element (make.cc builds its
 		// Prepare_Task_Context from an empty Set_With_Context for the same
 		// reason).
-		ev.Apply(rman, nil, "", &tags, &idSet, &id, declaredKeys)
+		ev.Apply(rman, nil, "", &result, &idSet, declaredKeys)
 	}
 
 	if !idSet {
-		id = rman.DispenseDerivedID()
+		result.ID = rman.DispenseDerivedID()
 	}
 
 	into := datatypes.NewSet()
-	into.Deriveds[datatypes.UnindexedBucket] = append(into.Deriveds[datatypes.UnindexedBucket],
-		datatypes.Derived{Type: s.typ, ID: id, Tags: tags})
+	into.Deriveds[datatypes.UnindexedBucket] = append(into.Deriveds[datatypes.UnindexedBucket], result)
 
 	rman.SwapSet(s.into, into)
 	rman.HealthCheck(0, 1)

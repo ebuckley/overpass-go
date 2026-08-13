@@ -287,8 +287,9 @@ func (h *fakeHandler) PrintNode(datatypes.NodeSkeleton, []output.Tag, output.Mod
 func (h *fakeHandler) PrintWay(datatypes.WaySkeleton, geometry.Geometry, []output.Tag, output.Mode) {}
 func (h *fakeHandler) PrintRelation(datatypes.RelationSkeleton, geometry.Geometry, []output.Tag, output.Mode) {
 }
-func (h *fakeHandler) PrintDerived(string, datatypes.ObjectID, []output.Tag, output.Mode) {}
-func (h *fakeHandler) Err() error                                                         { return nil }
+func (h *fakeHandler) PrintDerived(string, datatypes.ObjectID, geometry.Geometry, []output.Tag, output.Mode) {
+}
+func (h *fakeHandler) Err() error { return nil }
 
 // TestSetOutputHandlerWiresTheRuntimeDiagnosticSink pins that installing a
 // handler is also what makes a runtime remark reach the document, the way the

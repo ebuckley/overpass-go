@@ -1,20 +1,32 @@
-// This file holds the store-backed builders: the Go analogue of
-// Way_Geometry_Store and Way_Bbox_Geometry_Store (data/way_geometry_store.cc),
+// Package geomstore holds the store-backed geometry builders: the Go analogue
+// of Way_Geometry_Store and Way_Bbox_Geometry_Store (data/way_geometry_store.cc),
 // of Relation_Geometry_Store (data/relation_geometry_store.cc), and of
 // Geometry_From_Quad_Coords, the broker in data/geometry_from_quad_coords.cc
 // that turns those stores' coordinate lists into an Opaque_Geometry for the
 // output mode at hand.
+//
+// # Why this is a package of its own
+//
+// It was part of `geometry` in Phase 16a. Phase 16b had to divide the two,
+// because a derived element carries its own geometry (Derived_Structure::
+// get_geometry, which `make` writes and `print` reads), so datatypes.Derived
+// must hold a geometry.Geometry — and these builders read a datatypes
+// skeleton through a store.Transaction. One package holding both the value
+// type and the builders would make datatypes and geometry import each other.
+// The value type went down below datatypes, where it needs nothing but `geo`,
+// and the builders stayed up here, above `store`.
 //
 // Cost divergence, and it is only cost: the C++ builds one store for a whole
 // Set before it prints anything, so every node a way needs is read in one
 // indexed range scan. There is no tile index here (PLAN.md, Phase 1), so
 // ForWay and ForRelation look each node up by id through store.Transaction as
 // they meet it. Both give the same coordinates.
-package geometry
+package geomstore
 
 import (
 	"overpass-go/datatypes"
 	"overpass-go/geo"
+	"overpass-go/geometry"
 	"overpass-go/store"
 )
 
@@ -44,7 +56,7 @@ const (
 // ForNode returns a node's geometry, which is always its own coordinate.
 // print.cc:264-268 builds a Point_Geometry for a node whatever the mode is,
 // so this takes no Detail.
-func ForNode(n datatypes.NodeSkeleton) Geometry { return Point(n.Lat, n.Lon) }
+func ForNode(n datatypes.NodeSkeleton) geometry.Geometry { return geometry.Point(n.Lat, n.Lon) }
 
 // ForWay returns the geometry `detail` asks for, reading the way's nodes out
 // of txn. It ports Geometry_From_Quad_Coords::make_way_geom
@@ -54,9 +66,9 @@ func ForNode(n datatypes.NodeSkeleton) Geometry { return Point(n.Lat, n.Lon) }
 // what it does. A nil txn gives a null geometry, as does DetailNone — the
 // C++ reaches the same answer by leaving way_geometry_store a null pointer
 // unless one of the three mode bits is set (print.cc:220-222).
-func ForWay(w datatypes.WaySkeleton, txn store.Transaction, clip *Bbox, detail Detail) Geometry {
+func ForWay(w datatypes.WaySkeleton, txn store.Transaction, clip *geometry.Bbox, detail Detail) geometry.Geometry {
 	if txn == nil || detail == DetailNone {
-		return Null()
+		return geometry.Null()
 	}
 	pts := wayPositions(w, txn)
 	if clip != nil {
@@ -64,45 +76,45 @@ func ForWay(w datatypes.WaySkeleton, txn store.Transaction, clip *Bbox, detail D
 	}
 
 	if detail == DetailFull {
-		return Way(pts)
+		return geometry.Way(pts)
 	}
 
 	b, ok := plainBounds(pts)
 	if !ok {
-		return Null()
+		return geometry.Null()
 	}
 	if detail == DetailBounds {
-		return Box(b)
+		return geometry.Box(b)
 	}
 	// make_way_geom builds the center as the plain mean of the extremes
 	// rather than through Bbox_Double::center_lon, so it has no
 	// antimeridian correction. It needs none: plainBounds never returns a
 	// box whose east is smaller than its west.
-	return Point((b.South+b.North)/2, (b.West+b.East)/2)
+	return geometry.Point((b.South+b.North)/2, (b.West+b.East)/2)
 }
 
 // ForRelation returns the geometry `detail` asks for, reading the relation's
 // node and way members out of txn. It ports
 // Geometry_From_Quad_Coords::make_relation_geom
 // (geometry_from_quad_coords.cc:186-262).
-func ForRelation(r datatypes.RelationSkeleton, txn store.Transaction, clip *Bbox, detail Detail) Geometry {
+func ForRelation(r datatypes.RelationSkeleton, txn store.Transaction, clip *geometry.Bbox, detail Detail) geometry.Geometry {
 	if txn == nil || detail == DetailNone {
-		return Null()
+		return geometry.Null()
 	}
 	comps := relationComponents(r, txn, clip)
 
 	if detail == DetailFull {
-		return Relation(comps)
+		return geometry.Relation(comps)
 	}
 
 	b, ok := relationPlainBounds(comps)
 	if !ok {
-		return Null()
+		return geometry.Null()
 	}
 	if detail == DetailBounds {
-		return Box(b)
+		return geometry.Box(b)
 	}
-	return Point((b.South+b.North)/2, (b.West+b.East)/2)
+	return geometry.Point((b.South+b.North)/2, (b.West+b.East)/2)
 }
 
 // Polyline returns a way's known member coordinates in order — the
@@ -129,13 +141,13 @@ func Polyline(w datatypes.WaySkeleton, txn store.Transaction) []geo.Point {
 // wayPositions is Way_Geometry_Store::get_geometry: one entry for each node
 // reference, in order, marked not-known when the store does not hold the
 // node. The C++ writes Quad_Coord(0, 0) for that case.
-func wayPositions(w datatypes.WaySkeleton, txn store.Transaction) []Position {
-	pts := make([]Position, 0, len(w.NodeRefs))
+func wayPositions(w datatypes.WaySkeleton, txn store.Transaction) []geometry.Position {
+	pts := make([]geometry.Position, 0, len(w.NodeRefs))
 	for _, ref := range w.NodeRefs {
 		if n, ok := txn.NodeByID(ref); ok {
-			pts = append(pts, Position{Lat: n.Lat, Lon: n.Lon, Known: true})
+			pts = append(pts, geometry.Position{Lat: n.Lat, Lon: n.Lon, Known: true})
 		} else {
-			pts = append(pts, Position{})
+			pts = append(pts, geometry.Position{})
 		}
 	}
 	return pts
@@ -167,21 +179,21 @@ func wayPositions(w datatypes.WaySkeleton, txn store.Transaction) []Position {
 //     nested <nd> the C++ never prints;
 //   - a relation member becomes a KindNull component. The C++ never resolves
 //     one either.
-func relationComponents(r datatypes.RelationSkeleton, txn store.Transaction, clip *Bbox) []Geometry {
-	comps := make([]Geometry, 0, len(r.Members))
+func relationComponents(r datatypes.RelationSkeleton, txn store.Transaction, clip *geometry.Bbox) []geometry.Geometry {
+	comps := make([]geometry.Geometry, 0, len(r.Members))
 	for _, m := range r.Members {
 		switch m.Type {
 		case "node":
 			n, ok := txn.NodeByID(m.Ref)
-			if !ok || (clip != nil && !clip.matches(n.Lat, n.Lon)) {
-				comps = append(comps, Null())
+			if !ok || (clip != nil && !clip.Matches(n.Lat, n.Lon)) {
+				comps = append(comps, geometry.Null())
 				continue
 			}
-			comps = append(comps, Point(n.Lat, n.Lon))
+			comps = append(comps, geometry.Point(n.Lat, n.Lon))
 		case "way":
 			w, ok := txn.WayByID(m.Ref)
 			if !ok {
-				comps = append(comps, Null())
+				comps = append(comps, geometry.Null())
 				continue
 			}
 			pts := wayPositions(w, txn)
@@ -190,16 +202,16 @@ func relationComponents(r datatypes.RelationSkeleton, txn store.Transaction, cli
 			}
 			switch {
 			case len(pts) == 0:
-				comps = append(comps, Null())
+				comps = append(comps, geometry.Null())
 			case len(pts) == 1 && pts[0].Known:
-				comps = append(comps, Point(pts[0].Lat, pts[0].Lon))
+				comps = append(comps, geometry.Point(pts[0].Lat, pts[0].Lon))
 			case len(pts) == 1:
-				comps = append(comps, Null())
+				comps = append(comps, geometry.Null())
 			default:
-				comps = append(comps, Way(pts))
+				comps = append(comps, geometry.Way(pts))
 			}
 		default:
-			comps = append(comps, Null())
+			comps = append(comps, geometry.Null())
 		}
 	}
 	return comps
@@ -214,7 +226,7 @@ func relationComponents(r datatypes.RelationSkeleton, txn store.Transaction, cli
 //
 // ok is false when no position was known, which the C++ spells as
 // min_lat > max_lat and answers with a Null_Geometry.
-func plainBounds(pts []Position) (Bbox, bool) {
+func plainBounds(pts []geometry.Position) (geometry.Bbox, bool) {
 	minLat, maxLat, minLon, maxLon := 100.0, -100.0, 200.0, -200.0
 	for _, p := range pts {
 		if !p.Known {
@@ -224,28 +236,28 @@ func plainBounds(pts []Position) (Bbox, bool) {
 		minLon, maxLon = min(minLon, p.Lon), max(maxLon, p.Lon)
 	}
 	if minLat > maxLat {
-		return Bbox{}, false
+		return geometry.Bbox{}, false
 	}
-	return Bbox{South: minLat, West: minLon, North: maxLat, East: maxLon}, true
+	return geometry.Bbox{South: minLat, West: minLon, North: maxLat, East: maxLon}, true
 }
 
 // relationPlainBounds ports the min/max fold make_relation_geom runs for the
 // BOUNDS and CENTER modes (geometry_from_quad_coords.cc:190-256). Unlike the
 // way fold it does have an antimeridian rule, and unlike calcBoundsPositions
 // that rule triggers at a span of 180 degrees rather than over 180.
-func relationPlainBounds(comps []Geometry) (Bbox, bool) {
+func relationPlainBounds(comps []geometry.Geometry) (geometry.Bbox, bool) {
 	minLat, maxLat, minLon, maxLon := 100.0, -100.0, 200.0, -200.0
-	forEachKnown(comps, func(p Position) {
+	forEachKnown(comps, func(p geometry.Position) {
 		minLat, maxLat = min(minLat, p.Lat), max(maxLat, p.Lat)
 		minLon, maxLon = min(minLon, p.Lon), max(maxLon, p.Lon)
 	})
 	if minLat > maxLat {
-		return Bbox{}, false
+		return geometry.Bbox{}, false
 	}
 
 	if maxLon-minLon >= 180 {
 		minLon, maxLon = 200, -200
-		forEachKnown(comps, func(p Position) {
+		forEachKnown(comps, func(p geometry.Position) {
 			if p.Lon < 0 {
 				maxLon = max(maxLon, p.Lon)
 			} else {
@@ -253,15 +265,15 @@ func relationPlainBounds(comps []Geometry) (Bbox, bool) {
 			}
 		})
 	}
-	return Bbox{South: minLat, West: minLon, North: maxLat, East: maxLon}, true
+	return geometry.Bbox{South: minLat, West: minLon, North: maxLat, East: maxLon}, true
 }
 
 // forEachKnown visits every known position of every component. A KindPoint
 // component contributes its one point and a KindWay component every point it
 // has, which is the two-branch loop of make_relation_geom.
-func forEachKnown(comps []Geometry, visit func(Position)) {
+func forEachKnown(comps []geometry.Geometry, visit func(geometry.Position)) {
 	for _, c := range comps {
-		for _, p := range c.pts {
+		for _, p := range c.PointList() {
 			if p.Known {
 				visit(p)
 			}
@@ -288,24 +300,24 @@ func forEachKnown(comps []Geometry, visit func(Position)) {
 // missing-node sentinel, which lies at lat -91 and is outside every valid
 // box; its segment tests then run on that nonsense coordinate, and this one
 // does not.
-func clipWay(pts []Position, b Bbox) {
+func clipWay(pts []geometry.Position, b geometry.Bbox) {
 	if len(pts) == 0 || b.North < b.South {
 		return
 	}
 	lastDropped := false
 	for i := 0; i < len(pts); i++ {
-		if i < len(pts)-1 && b.matchesPos(pts[i+1]) {
+		if i < len(pts)-1 && b.MatchesPos(pts[i+1]) {
 			i += 2 // The next and the following position are inside.
 			lastDropped = false
 			continue
 		}
 		if !lastDropped {
-			if b.matchesPos(pts[i]) {
+			if b.MatchesPos(pts[i]) {
 				i++ // The next position is next to one inside.
 				lastDropped = false
 				continue
 			}
-			if i > 0 && b.matchesPos(pts[i-1]) {
+			if i > 0 && b.MatchesPos(pts[i-1]) {
 				lastDropped = false
 				continue
 			}
@@ -319,7 +331,7 @@ func clipWay(pts []Position, b Bbox) {
 			lastDropped = false
 			continue
 		}
-		pts[i] = Position{}
+		pts[i] = geometry.Position{}
 		lastDropped = true
 	}
 }
@@ -329,36 +341,36 @@ func clipWay(pts []Position, b Bbox) {
 // It is a weaker rule than clipWay's: a position survives only when it or one
 // of its two neighbours is inside the box, with no segment test at all. That
 // is the C++'s asymmetry, not a simplification made here.
-func clipRelationWay(pts []Position, b Bbox) {
+func clipRelationWay(pts []geometry.Position, b geometry.Bbox) {
 	if len(pts) == 0 || b.North < b.South {
 		return
 	}
 	if len(pts) == 1 {
-		if !b.matchesPos(pts[0]) {
-			pts[0] = Position{}
+		if !b.MatchesPos(pts[0]) {
+			pts[0] = geometry.Position{}
 		}
 		return
 	}
 
-	this, next := b.matchesPos(pts[0]), b.matchesPos(pts[1])
+	this, next := b.MatchesPos(pts[0]), b.MatchesPos(pts[1])
 	if !this && !next {
-		pts[0] = Position{}
+		pts[0] = geometry.Position{}
 	}
 	for i := 1; i < len(pts)-1; i++ {
 		last := this
-		this, next = next, b.matchesPos(pts[i+1])
+		this, next = next, b.MatchesPos(pts[i+1])
 		if !last && !this && !next {
-			pts[i] = Position{}
+			pts[i] = geometry.Position{}
 		}
 	}
 	if !this && !next {
-		pts[len(pts)-1] = Position{}
+		pts[len(pts)-1] = geometry.Position{}
 	}
 }
 
 // crosses reports whether the segment between two known positions meets the
 // box. An unknown endpoint means no segment.
-func crosses(from, to Position, b Bbox) bool {
+func crosses(from, to geometry.Position, b geometry.Bbox) bool {
 	if !from.Known || !to.Known {
 		return false
 	}

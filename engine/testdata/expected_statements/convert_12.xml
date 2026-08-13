@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<osm>
+  <trace id="2">
+    <group>
+      <point lat="51.0125000" lon="7.0375000"/>
+    </group>
+  </trace>
+  <trace id="3">
+    <group>
+      <point lat="51.0125000" lon="7.0625000"/>
+    </group>
+  </trace>
+  <trace id="4">
+    <group>
+      <vertex lat="51.0375000" lon="7.0375000"/>
+      <vertex lat="51.0375000" lon="7.0625000"/>
+    </group>
+  </trace>
+  <trace id="5">
+    <group>
+      <point lat="51.0125000" lon="7.0125000"/>
+    </group>
+    <group>
+      <point lat="51.0125000" lon="7.0375000"/>
+    </group>
+    <group>
+      <point lat="51.0375000" lon="7.0125000"/>
+    </group>
+    <group>
+      <point lat="51.0375000" lon="7.0375000"/>
+    </group>
+  </trace>
+  <trace id="6">
+  </trace>
+</osm>

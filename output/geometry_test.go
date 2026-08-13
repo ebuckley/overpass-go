@@ -1,8 +1,10 @@
-// These tests cover what output gained in Phase 16a: the geometry-bearing
-// branches of output_xml.cc that an OSM element can reach — print_bounds'
-// <bounds> and <center>, the per-nd coordinates of a way, and the per-member
-// coordinates of a relation with the nested <nd> form a way member takes.
-// They live in a file of their own so xml_test.go stays what it was.
+// These tests cover the geometry-bearing branches of output_xml.cc: the ones
+// an OSM element can reach, which Phase 16a added — print_bounds' <bounds>
+// and <center>, the per-nd coordinates of a way, and the per-member
+// coordinates of a relation with the nested <nd> form a way member takes —
+// and, at the end of the file, print_geometry, which Phase 16b added and
+// which only a derived element reaches. They live in a file of their own so
+// xml_test.go stays what it was.
 package output_test
 
 import (
@@ -10,6 +12,7 @@ import (
 	"testing"
 
 	"overpass-go/datatypes"
+	"overpass-go/geo"
 	"overpass-go/geometry"
 	"overpass-go/output"
 )
@@ -255,5 +258,151 @@ func TestBoundsCrossingTheDateLine(t *testing.T) {
 	})
 	if !strings.Contains(got, "minlon=\"179.0000000\" maxlat=\"51.0000000\" maxlon=\"-179.0000000\"") {
 		t.Errorf("expected east smaller than west, got:\n%s", got)
+	}
+}
+
+// ---------------------------------------------------------------------
+// print_geometry (Phase 16b)
+// ---------------------------------------------------------------------
+
+// The tests below cover print_geometry (output_xml.cc:191-284), which only a
+// derived element reaches. It is a different function from print_bounds, with
+// its own element names and its own indent.
+
+func p(lat, lon float64) geo.Point { return geo.Point{Lat: lat, Lon: lon} }
+
+func line(pts ...geo.Point) geometry.Geometry { return geometry.Linestring(pts) }
+
+// derived renders one derived element carrying geom.
+func derived(geom geometry.Geometry, tags []output.Tag, mode output.Mode) string {
+	return render(func(x *output.XML) { x.PrintDerived("thing", 3, geom, tags, mode) })
+}
+
+// TestDerivedWithNoGeometrySelfCloses pins the answer for every derived
+// element this repository could make before Phase 16b, and for an area, which
+// print.cc hands a Null_Geometry outright.
+func TestDerivedWithNoGeometrySelfCloses(t *testing.T) {
+	if got := derived(geometry.Null(), nil, geomMode); got != "  <thing id=\"3\"/>\n" {
+		t.Errorf("got %q", got)
+	}
+}
+
+// TestDerivedPointWritesAPoint pins the fourth branch, which is reached by
+// has_center() and not by any of the shape predicates.
+func TestDerivedPointWritesAPoint(t *testing.T) {
+	want := "  <thing id=\"3\">\n" +
+		"    <point lat=\"51.0000000\" lon=\"7.0000000\"/>\n" +
+		"  </thing>\n"
+	if got := derived(geometry.Point(51, 7), nil, geomMode); got != want {
+		t.Errorf("got:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+// TestDerivedLineWritesBareVertices pins the second branch. A <vertex> carries
+// no ref, which is what tells it apart from a way's <nd>.
+func TestDerivedLineWritesBareVertices(t *testing.T) {
+	want := "  <thing id=\"3\">\n" +
+		"    <vertex lat=\"51.0000000\" lon=\"7.0000000\"/>\n" +
+		"    <vertex lat=\"52.0000000\" lon=\"8.0000000\"/>\n" +
+		"  </thing>\n"
+	if got := derived(line(p(51, 7), p(52, 8)), nil, geomMode); got != want {
+		t.Errorf("got:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+// TestDerivedPolygonWrapsEachRingInALinestring pins the third branch, and
+// that its vertices are indented one level further than the <linestring> that
+// holds them.
+func TestDerivedPolygonWrapsEachRingInALinestring(t *testing.T) {
+	geom := geometry.FreePolygon([][]geo.Point{{p(51, 7), p(52, 8), p(51, 9)}})
+	want := "  <thing id=\"3\">\n" +
+		"    <linestring>\n" +
+		"      <vertex lat=\"51.0000000\" lon=\"7.0000000\"/>\n" +
+		"      <vertex lat=\"52.0000000\" lon=\"8.0000000\"/>\n" +
+		"      <vertex lat=\"51.0000000\" lon=\"9.0000000\"/>\n" +
+		"      <vertex lat=\"51.0000000\" lon=\"7.0000000\"/>\n" +
+		"    </linestring>\n" +
+		"  </thing>\n"
+	if got := derived(geom, nil, geomMode); got != want {
+		t.Errorf("got:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+// TestDerivedCompoundNestsAGroupPerComponent pins the first branch and its
+// growing indent: a compound inside a compound is two levels deep.
+func TestDerivedCompoundNestsAGroupPerComponent(t *testing.T) {
+	geom := geometry.Compound([]geometry.Geometry{
+		geometry.Point(51, 7),
+		geometry.Compound([]geometry.Geometry{line(p(52, 8), p(53, 9))}),
+	})
+	want := "  <thing id=\"3\">\n" +
+		"    <group>\n" +
+		"      <point lat=\"51.0000000\" lon=\"7.0000000\"/>\n" +
+		"    </group>\n" +
+		"    <group>\n" +
+		"      <group>\n" +
+		"        <vertex lat=\"52.0000000\" lon=\"8.0000000\"/>\n" +
+		"        <vertex lat=\"53.0000000\" lon=\"9.0000000\"/>\n" +
+		"      </group>\n" +
+		"    </group>\n" +
+		"  </thing>\n"
+	if got := derived(geom, nil, geomMode); got != want {
+		t.Errorf("got:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+// TestDerivedEmptyCompoundOpensAndCloses pins the case that tells "a compound
+// with nothing in it" from "no geometry at all": the first branch fires on the
+// predicate alone, so the element gets a body and writes nothing into it. The
+// C++'s own convert corpus prints exactly this for `trace(geom())` of an
+// element that has no geometry.
+func TestDerivedEmptyCompoundOpensAndCloses(t *testing.T) {
+	want := "  <thing id=\"3\">\n  </thing>\n"
+	if got := derived(geometry.Compound(nil), nil, geomMode); got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+// TestDerivedGeometryComesBeforeTags pins the order print_item writes the two
+// in, which is the same order print_way writes <bounds> and <tag> in.
+func TestDerivedGeometryComesBeforeTags(t *testing.T) {
+	got := derived(geometry.Point(51, 7), []output.Tag{{K: "k", V: "v"}}, geomMode)
+	if strings.Index(got, "<point") > strings.Index(got, "<tag") {
+		t.Errorf("expected the geometry before the tags, got:\n%s", got)
+	}
+}
+
+// TestDerivedGeometryNeedsTheGeometryBit pins that the first four branches are
+// all gated on GEOMETRY: `out` and `out bb` reach neither the <point> nor the
+// <vertex> form.
+func TestDerivedGeometryNeedsTheGeometryBit(t *testing.T) {
+	if got := derived(line(p(51, 7), p(52, 8)), nil, bodyMode); got != "  <thing id=\"3\"/>\n" {
+		t.Errorf("got %q, want a self-closing element", got)
+	}
+}
+
+// TestDerivedBoundsBranchIsReachedWithoutGeometry pins the fifth branch, which
+// only `out bb` reaches, and its fixed four-space indent — the C++ reuses
+// print_bounds' literal there rather than the indent argument.
+func TestDerivedBoundsBranchIsReachedWithoutGeometry(t *testing.T) {
+	mode := bodyMode | output.ModeBounds
+	want := "  <thing id=\"3\">\n" +
+		"    <bounds minlat=\"51.0000000\" minlon=\"7.0000000\"" +
+		" maxlat=\"52.0000000\" maxlon=\"8.0000000\"/>\n" +
+		"  </thing>\n"
+	if got := derived(line(p(51, 7), p(52, 8)), nil, mode); got != want {
+		t.Errorf("got:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+// TestDerivedCenterBranchIsReachedWithoutGeometryOrBounds pins the last one,
+// which `out center` reaches.
+func TestDerivedCenterBranchIsReachedWithoutGeometryOrBounds(t *testing.T) {
+	mode := bodyMode | output.ModeCenter
+	want := "  <thing id=\"3\">\n" +
+		"    <center lat=\"51.5000000\" lon=\"7.5000000\"/>\n" +
+		"  </thing>\n"
+	if got := derived(line(p(51, 7), p(52, 8)), nil, mode); got != want {
+		t.Errorf("got:\n%s\nwant:\n%s", got, want)
 	}
 }

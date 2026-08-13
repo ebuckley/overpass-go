@@ -6,6 +6,7 @@ import (
 	"slices"
 
 	"overpass-go/geo"
+	"overpass-go/geometry"
 )
 
 // Index is a coarse spatial/temporal bucket key. The C++ engine computes
@@ -184,13 +185,20 @@ func NewTagList(m map[string]string) TagList {
 	return l
 }
 
-// Derived is a synthetic element produced by make/convert. There is
-// deliberately no geometry field yet (see statements/make, statements/convert
-// package docs for the Phase 5 simplification this implies) — only tags.
+// Derived is a synthetic element produced by make/convert: a type name, an
+// id, an ordered tag list, and a geometry.
+//
+// Geom is the one geometry this data model stores rather than computes, and
+// it is Derived_Structure::get_geometry (core/datatypes.h). A node's, a way's
+// or a relation's geometry is its coordinates and is derived data, so
+// geomstore builds it on demand; a derived element's geometry is not derived
+// from anything — it is what a `::geom=` property wrote. Its zero value is a
+// Null_Geometry, which is what a derived element with no such property has.
 type Derived struct {
 	Type string
 	ID   ObjectID
 	Tags TagList
+	Geom geometry.Geometry
 }
 
 // Set is the plain aggregate every statement reads and writes: six

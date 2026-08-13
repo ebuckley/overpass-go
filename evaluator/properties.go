@@ -20,11 +20,9 @@
 //     two fields would be a data-model change, and would want to be done
 //     together with statements/user's documented uid-matching simplification
 //     rather than piecemeal — see PLAN.md's Phase 11 section.
-//   - lat()/lon() answer for a node, and are "NaN" for every other element
-//     type. That is not a divergence: the C++ reads the element's *geometry*
-//     center, and returns exactly "NaN" when there is no geometry to read.
-//     There is no geometry subsystem here, and a node is the one element whose
-//     coordinates are part of its skeleton.
+//   - lat()/lon() read the element's *geometry* center, as the C++ does, and
+//     are "NaN" when there is none. Until Phase 16b they answered only for a
+//     node, because there was no geometry to read for anything else.
 
 package evaluator
 
@@ -53,28 +51,37 @@ func init() {
 // function name that spells the property, and how to read it off the context.
 type propertyDef struct {
 	funcName string
-	eval     func(ctx *EvalContext) string
+	eval     func(rman *resource.Manager, ctx *EvalContext) string
 }
 
 // propertyDefs maps each C++ statement name to its function name and semantics.
+//
+// Only lat() and lon() need the Manager, because only they read a geometry,
+// which is built on demand out of the store. fromElement wraps the eight that
+// read the element alone.
 var propertyDefs = map[string]propertyDef{
-	"eval-id":        {"id", evalID},
-	"eval-type":      {"type", evalType},
-	"eval-version":   {"version", evalVersion},
-	"eval-timestamp": {"timestamp", evalTimestamp},
-	"eval-changeset": {"changeset", evalChangeset},
-	"eval-uid":       {"uid", evalUID},
-	"eval-user":      {"user", evalUser},
-	"eval-is-closed": {"is_closed", evalIsClosed},
+	"eval-id":        {"id", fromElement(evalID)},
+	"eval-type":      {"type", fromElement(evalType)},
+	"eval-version":   {"version", fromElement(evalVersion)},
+	"eval-timestamp": {"timestamp", fromElement(evalTimestamp)},
+	"eval-changeset": {"changeset", fromElement(evalChangeset)},
+	"eval-uid":       {"uid", fromElement(evalUID)},
+	"eval-user":      {"user", fromElement(evalUser)},
+	"eval-is-closed": {"is_closed", fromElement(evalIsClosed)},
 	"eval-lat":       {"lat", evalLat},
 	"eval-lon":       {"lon", evalLon},
+}
+
+// fromElement adapts a property that reads the current element alone.
+func fromElement(f func(ctx *EvalContext) string) func(*resource.Manager, *EvalContext) string {
+	return func(_ *resource.Manager, ctx *EvalContext) string { return f(ctx) }
 }
 
 // ElementProperty is one zero-argument element-dependent evaluator.
 type ElementProperty struct {
 	statement.Base
 	name string
-	eval func(ctx *EvalContext) string
+	eval func(rman *resource.Manager, ctx *EvalContext) string
 }
 
 func newElementProperty(name string, def propertyDef) statement.Maker {
@@ -95,7 +102,7 @@ func (p *ElementProperty) Execute(rman *resource.Manager) {}
 // these is "" — each C++ task's no-element eval() overload returns "" (e.g.
 // tag_value.h:112's Id_Eval_Task).
 func (p *ElementProperty) EvalString(rman *resource.Manager, ctx *EvalContext) string {
-	return p.eval(ctx)
+	return p.eval(rman, ctx)
 }
 
 // evalID ports Id_Eval_Task (tag_value.h:110-131).
@@ -159,26 +166,28 @@ func evalIsClosed(ctx *EvalContext) string {
 }
 
 // evalLat ports Lat_Eval_Task (item_geometry.h:250-286) and evalLon its
-// longitude twin: seven fixed decimals, or "NaN" when there is no geometry with
-// a center to read. See the file doc comment on why only a node has one here.
-func evalLat(ctx *EvalContext) string {
-	if ctx == nil {
-		return ""
-	}
-	if ctx.Node == nil {
-		return "NaN"
-	}
-	return strconv.FormatFloat(ctx.Node.Lat, 'f', 7, 64)
-}
+// longitude twin: the center of the element's geometry to seven fixed
+// decimals, or "NaN" when the element has no geometry with a center.
+//
+// Since Phase 16b that is a way's and a relation's bounding-box center as well
+// as a node's own coordinate, and a derived element's geometry when it has
+// one. Before it, only a node answered.
+func evalLat(rman *resource.Manager, ctx *EvalContext) string { return evalCenter(rman, ctx, true) }
 
-func evalLon(ctx *EvalContext) string {
+func evalLon(rman *resource.Manager, ctx *EvalContext) string { return evalCenter(rman, ctx, false) }
+
+func evalCenter(rman *resource.Manager, ctx *EvalContext, wantLat bool) string {
 	if ctx == nil {
 		return ""
 	}
-	if ctx.Node == nil {
+	p, ok := ElementGeometry(ctx, rman.Transaction()).Center()
+	if !ok {
 		return "NaN"
 	}
-	return strconv.FormatFloat(ctx.Node.Lon, 'f', 7, 64)
+	if wantLat {
+		return strconv.FormatFloat(p.Lat, 'f', 7, 64)
+	}
+	return strconv.FormatFloat(p.Lon, 'f', 7, 64)
 }
 
 // ---------------------------------------------------------------------
