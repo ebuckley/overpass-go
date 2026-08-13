@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<osm>
+  <generic-key id="1">
+    <tag k="node_key" v="node_few"/>
+    <tag k="node_key_7" v="node_value_1;node_value_2"/>
+    <tag k="relation_key" v="relation_few"/>
+    <tag k="relation_key_7" v="relation_value_1"/>
+    <tag k="way_key_7" v="way_value_1"/>
+  </generic-key>
+</osm>

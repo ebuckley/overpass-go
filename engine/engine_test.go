@@ -55,6 +55,48 @@ func TestRunQLWrapsThePayloadInAWholeDocument(t *testing.T) {
 	}
 }
 
+// TestRunXMLIsTheSameRunThroughTheOtherFrontDoor pins that the two query
+// languages meet: the XML spelling of the query above produces the same
+// document, byte for byte. Everything after the parse is shared code, so this
+// is the whole of what RunXML adds.
+func TestRunXMLIsTheSameRunThroughTheOtherFrontDoor(t *testing.T) {
+	want, _, err := runQL(t, `node[amenity=cafe]; out ids;`)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var got strings.Builder
+	res, err := engine.RunXML(`<query type="node"><has-kv k="amenity" v="cafe"/></query>`+
+		`<print mode="ids_only"/>`,
+		smallStore(), &got, engine.Options{Timestamp: "test-stamp"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Errors.HasStaticError() {
+		t.Fatalf("static errors: %v", res.Errors.StaticErrors())
+	}
+	if got.String() != want {
+		t.Errorf("got:\n%s\nwant:\n%s", got.String(), want)
+	}
+}
+
+// TestRunXMLStaticErrorSuppressesTheWholeRun pins that the contract below
+// holds through the XML front door too — an unknown tag is a static error, and
+// a static error means nothing runs and nothing is written.
+func TestRunXMLStaticErrorSuppressesTheWholeRun(t *testing.T) {
+	var got strings.Builder
+	res, err := engine.RunXML(`<print/><nonesuch/>`, smallStore(), &got, engine.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.Errors.HasStaticError() {
+		t.Fatal("expected a static error")
+	}
+	if got.String() != "" {
+		t.Errorf("expected nothing to be written, got %q", got.String())
+	}
+}
+
 // TestStaticErrorSuppressesTheWholeRun pins §1.1's contract at the top
 // level: a query that failed to build executes nothing, and therefore writes
 // nothing at all — not even a header.

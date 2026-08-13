@@ -58,12 +58,27 @@ type unitCase struct {
 	n int
 	// cc says what the driver builds, since there is no query text to quote.
 	cc string
-	// ql is this rewrite's hand-written translation.
+	// ql is this rewrite's hand-written translation, in Overpass QL.
 	ql string
+	// xml is the translation instead written in the XML query language, for a
+	// case QL cannot spell. Exactly one of ql and xml is set. Phase 17 added
+	// the second front-end and with it 111 cases that had no QL form, all of
+	// them in the make and convert drivers: a statement's type name is its
+	// element name in the output, and a name with a hyphen in it is not a QL
+	// identifier. See xmlquery's package doc comment.
+	xml string
 	// sorted compares the element lines sorted, and drops the tag lines,
 	// for a case whose expected file the C++ suite itself reduces that way
 	// (`grep "^  <" | sort`) because the case's order is undefined.
 	sorted bool
+}
+
+// source is the query text of a case and the front door that runs it.
+func (tc unitCase) source() (src string, xml bool) {
+	if tc.xml != "" {
+		return tc.xml, true
+	}
+	return tc.ql, false
 }
 
 // runUnitCases runs every case of one driver against the shared dataset.
@@ -92,8 +107,14 @@ func runUnitCases(t *testing.T, exec string, cases []unitCase) {
 				withElements++
 			}
 
+			src, isXML := tc.source()
+			run := engine.RunQL
+			if isXML {
+				run = engine.RunXML
+			}
+
 			var got strings.Builder
-			res, err := engine.RunQL(tc.ql, tx, &got, engine.Options{Timestamp: "mock-up-init"})
+			res, err := run(src, tx, &got, engine.Options{Timestamp: "mock-up-init"})
 			if err != nil {
 				t.Fatalf("runtime error: %v", err)
 			}
@@ -102,8 +123,8 @@ func runUnitCases(t *testing.T, exec string, cases []unitCase) {
 			}
 
 			if payload := reduce(got.String()); payload != want {
-				t.Errorf("output differs from the C++ engine's.\nWhat the C++ driver builds:\n%s\nQL translation:\n%s\n%s",
-					tc.cc, tc.ql, firstDifference(want, payload))
+				t.Errorf("output differs from the C++ engine's.\nWhat the C++ driver builds:\n%s\nTranslation:\n%s\n%s",
+					tc.cc, src, firstDifference(want, payload))
 			}
 		})
 	}
@@ -143,3 +164,86 @@ func sortedElementsOf(doc string) string {
 	sort.Strings(lines)
 	return strings.Join(lines, "\n")
 }
+
+// ---------------------------------------------------------------------
+// The XML builders that the make and convert corpora write their cases with
+// ---------------------------------------------------------------------
+
+// el is one XML element: a name, a ready-made attribute string (empty for
+// none), and any number of children. With no child it closes itself, which is
+// what every leaf evaluator looks like.
+func el(name, attrs string, children ...string) string {
+	open := "<" + name
+	if attrs != "" {
+		open += " " + attrs
+	}
+	if len(children) == 0 {
+		return open + "/>"
+	}
+	return open + ">" + strings.Join(children, "") + "</" + name + ">"
+}
+
+// attr is one name="value" pair, escaped.
+func attr(name, value string) string { return name + `="` + escapeAttr(value) + `"` }
+
+// escapeAttr escapes a value for an XML attribute. Tab, newline and carriage
+// return become character references and not themselves: an XML parser
+// replaces each *literal* one of them in an attribute value with a space
+// (attribute-value normalization), and several values of the lrs corpus are
+// exactly one of those characters. A character reference is not normalized, so
+// it carries the character through unchanged.
+func escapeAttr(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		switch r {
+		case '&':
+			b.WriteString("&amp;")
+		case '<':
+			b.WriteString("&lt;")
+		case '>':
+			b.WriteString("&gt;")
+		case '"':
+			b.WriteString("&quot;")
+		case '\t':
+			b.WriteString("&#9;")
+		case '\n':
+			b.WriteString("&#10;")
+		case '\r':
+			b.WriteString("&#13;")
+		default:
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
+// fixed is Evaluator_Fixed, the drivers' add_fixed_stmt.
+func fixed(v string) string { return el("eval-fixed", attr("v", v)) }
+
+// ev is any evaluator element that takes no attributes.
+func ev(name string, children ...string) string { return el(name, "", children...) }
+
+// prop is Set_Prop_Statement in tag mode, the drivers' add_prop_stmt.
+func prop(k string, children ...string) string {
+	return el("set-prop", attr("k", k), children...)
+}
+
+// geomProp is Set_Prop_Statement with keytype="geometry".
+func geomProp(children ...string) string {
+	return el("set-prop", `keytype="geometry"`, children...)
+}
+
+// mk is Make_Statement with a type and nothing else.
+func mk(typ string, children ...string) string {
+	return el("make", attr("type", typ), children...)
+}
+
+// pt is the drivers' add_point: an Evaluator_Point over two fixed values.
+func pt(lat, lon string) string { return ev("eval-point", fixed(lat), fixed(lon)) }
+
+// out is Print_Statement with no attributes, and outGeom is the one with
+// geometry="full" that every geometry case ends with.
+const (
+	out     = `<print/>`
+	outGeom = `<print geometry="full"/>`
+)

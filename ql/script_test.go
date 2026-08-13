@@ -179,7 +179,7 @@ func TestOutWithAnInvalidModifier(t *testing.T) {
 func TestOutQuirksModeReachesPrintsOwnValidation(t *testing.T) {
 	_, gs := parseScript(`out quirks;`)
 	requireStaticError(t, gs,
-		`For the attribute "mode" of the element "print" the only allowed values are "ids", "skel", "body", "tags", "meta", or "count".`)
+		`For the attribute "mode" of the element "print" the only allowed values are "ids_only", "skeleton", "body", "tags",  "count", or "meta".`)
 }
 
 // --- a realistic whole query ----------------------------------------------

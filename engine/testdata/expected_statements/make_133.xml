@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<osm>
+  <test-abs id="1">
+    <tag k="nan" v="NaN"/>
+    <tag k="pi" v="3.14"/>
+    <tag k="minus_pi" v="3.14"/>
+    <tag k="one_trillion" v="1000000000000"/>
+    <tag k="minus_one_trillion" v="1000000000000"/>
+    <tag k="fourty-two" v="42"/>
+    <tag k="minus_fourty-two" v="42"/>
+  </test-abs>
+</osm>

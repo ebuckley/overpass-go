@@ -21,11 +21,13 @@ Two documents control the work. Read both before you change code:
   section numbers and does not repeat them. The C++ sources are in
   `../Overpass-API/src/overpass_api/`.
 
-The engine has no `main` package and no front-end for XML *queries*. It is a
-library, and its tests are the only user. Since Phase 12 it does have an output
-layer (`output`) and a front door that runs a whole query text end to end
-(`engine`), which is what makes the byte-for-byte comparison against the C++
-engine's own golden fixtures possible.
+The engine has no `main` package. It is a library, and its tests are the only
+user. Since Phase 12 it does have an output layer (`output`) and a front door
+that runs a whole query text end to end (`engine`), which is what makes the
+byte-for-byte comparison against the C++ engine's own golden fixtures
+possible. Since Phase 17 it reads both query languages: Overpass QL (`ql`) and
+the XML query language (`xmlquery`), which is what lets those fixtures run
+verbatim.
 
 ## Commands
 
@@ -45,12 +47,14 @@ clean. There is no linter configuration and no build script.
 
 Data moves in one direction through these layers:
 
-`ql` (QL text) → `statement.Create`/`AddStatement` (statement tree) →
-`dispatch.RunTopLevel` → each statement's `Execute` → named sets in
-`resource.Manager`, with element data read through `store.Transaction` →
-`print` serializing through the `output.Handler` on the `Manager`.
+`ql` (QL text) or `xmlquery` (XML text) → `statement.Create`/`AddStatement`
+(statement tree) → `dispatch.RunTopLevel` → each statement's `Execute` →
+named sets in `resource.Manager`, with element data read through
+`store.Transaction` → `print` serializing through the `output.Handler` on the
+`Manager`.
 
-`engine.RunQL` is that whole chain in one call.
+`engine.RunQL` is that whole chain in one call, and `engine.RunXML` is the
+same chain with the other parser at the front.
 
 ### Core packages
 
@@ -105,13 +109,22 @@ Data moves in one direction through these layers:
   expression tree), `parser.go` (the grammar), `criterion.go` (the
   criterion registry), `value.go` (the evaluator-expression parser and its
   two registries).
+- `xmlquery` — the XML query front-end, the other way to write a query:
+  `ParseScript` over Go's `encoding/xml`, plus the C++'s `autocomplete`, which
+  supplies the `<osm-script>` root a fragment leaves out. It is small because
+  an XML query is the statement tree written out — the parser is the tokenizer
+  plus `statement.Create` and `AddStatement`. It exists because a type name
+  with a hyphen in it (`make type="min-value"`) has no QL spelling, which
+  blocked 118 cases of the C++'s own corpus. Read its package doc for the four
+  divergences.
 - `output` — the serialization layer: the `Handler` interface (the
   `Output_Handler` seam), the `Mode` bitmask, and `XML`, the one format that
   exists. `resource.Manager` carries the installed handler; a nil one means
   "discard".
 - `engine` — the front door: `RunQL(text, txn, w, opts)` parses, executes and
-  serializes in one call, and blank-imports every `statements/*` package so
-  they register. This is where the comparison against the C++ engine lives.
+  serializes in one call, `RunXML` is the same for an XML query, and the
+  package blank-imports every `statements/*` package so they register. This is
+  where the comparison against the C++ engine lives.
 
 ### The statement contract
 
@@ -130,7 +143,9 @@ text.
 ### The four registries
 
 - `statement.Register(name, maker)` — keyed by element name (`"around"`,
-  `"has-kv"`). Each statement package calls it in `init()`.
+  `"has-kv"`). Each statement package calls it in `init()`. This is also the
+  whole vocabulary of the XML front-end, which is why a name here must be the
+  C++'s own.
 - `ql.RegisterCriterion(keyword, maker)` — keyed by QL keyword (`"id"`,
   `"around"`). A statement package calls it from its own `criterion.go`.
 - `ql.RegisterEvaluator(token, maker)` — keyed by the token an evaluator's
@@ -210,11 +225,12 @@ failed. In `engine` the whole pipeline *is* the subject, so the rule does not
 apply.
 
 **When you change what a statement produces**, run `go test ./engine/`. Those
-330 cases are the only check that a change still agrees with the real Overpass
+463 cases are the only check that a change still agrees with the real Overpass
 API, and every one of them compares against output the C++ itself produced,
 not against anything this repository generated. They come from two corpora:
-21 whole-document cases against the C++ suite's checked-in fixtures
-(`golden_test.go`), and 309 payload cases against the expected files of the
+21 whole-document cases against the C++ suite's checked-in fixtures, run twice
+each — once as a QL translation and once as the fixture's own XML, verbatim
+(`golden_test.go`) — and 421 payload cases against the expected files of the
 C++'s own per-statement unit tests (`unittests_test.go` and its per-driver
 files). Each file's doc comment says where its fixtures came from and how to
 regenerate them.

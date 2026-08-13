@@ -57,6 +57,7 @@ import (
 
 func init() {
 	statement.Register("eval-literal", NewLiteral)
+	statement.Register("eval-fixed", NewFixed)
 	statement.Register("tag-value", NewTagValue)
 }
 
@@ -82,28 +83,50 @@ type Evaluator interface {
 // Literal
 // ---------------------------------------------------------------------
 
-// Literal is a fixed-string evaluator, registered as "eval-literal". There
-// is no single corresponding C++ class name — this collapses several
-// literal-producing C++ evaluators (e.g. runtime_value's constant form) into
-// one deliberately trivial evaluator, sufficient for testing and composing
-// If/Retro/BinaryOp without needing a real tag lookup.
+// Literal is a fixed-string evaluator, registered twice: as "eval-literal"
+// with an attribute named "value", and as "eval-fixed" with one named "v".
+//
+// "eval-literal" came first (Phase 4b) and has no single corresponding C++
+// class name — it collapses several literal-producing C++ evaluators (e.g.
+// runtime_value's constant form) into one deliberately trivial evaluator,
+// sufficient for testing and composing If/Retro/BinaryOp without needing a
+// real tag lookup. "eval-fixed" is Evaluator_Fixed (tag_value.h:45-70,
+// tag_value.cc:53-64), and it is this one exactly: a constructor that reads a
+// single string attribute and an eval that answers with it, whatever the
+// element. Phase 17 registered the C++ name beside this rewrite's own,
+// because the XML front-end lets a query name a statement directly and there
+// is no honest reason to make a C++ query text spell a name the C++ does not
+// know.
 type Literal struct {
 	statement.Base
+	name  string
 	value string
 }
 
-// NewLiteral constructs a Literal evaluator. Attribute: value (default "",
-// no validation needed — any string is legal).
+// NewLiteral constructs a Literal evaluator under this rewrite's own name.
+// Attribute: value (default "", no validation needed — any string is legal).
 func NewLiteral(lineNumber int, attributes map[string]string, gs *statement.GlobalSettings) statement.Statement {
-	full := map[string]string{"value": ""}
-	statement.EvalAttributesArray("eval-literal", full, attributes, gs.Errors)
+	return constructLiteral("eval-literal", "value", lineNumber, attributes, gs)
+}
 
-	l := &Literal{value: full["value"]}
+// NewFixed constructs the same evaluator under the C++'s name for it.
+// Attribute: v, Evaluator_Fixed's own (tag_value.cc:53-64).
+func NewFixed(lineNumber int, attributes map[string]string, gs *statement.GlobalSettings) statement.Statement {
+	return constructLiteral("eval-fixed", "v", lineNumber, attributes, gs)
+}
+
+func constructLiteral(name, attribute string, lineNumber int, attributes map[string]string,
+	gs *statement.GlobalSettings) statement.Statement {
+
+	full := map[string]string{attribute: ""}
+	statement.EvalAttributesArray(name, full, attributes, gs.Errors)
+
+	l := &Literal{name: name, value: full[attribute]}
 	l.Init(lineNumber, gs.Errors, l)
 	return l
 }
 
-func (l *Literal) Name() string                   { return "eval-literal" }
+func (l *Literal) Name() string                   { return l.name }
 func (l *Literal) ResultName() string             { return "" }
 func (l *Literal) Execute(rman *resource.Manager) {}
 
@@ -116,9 +139,17 @@ func (l *Literal) EvalString(rman *resource.Manager, ctx *EvalContext) string { 
 // TagValue
 // ---------------------------------------------------------------------
 
-// TagValue is registered as "tag-value", the real C++ name for the closest
-// analogue (Evaluator_Tag_Value, tag_value.h:270-300). It reads one tag of
-// "the current element", and resolves what that means in two ways:
+// TagValue is registered as "tag-value", which is this rewrite's own name.
+// The closest C++ analogue is Evaluator_Value (tag_value.h:268-300), whose
+// name is "eval-value" and which takes the key it reads as a *child
+// evaluator* rather than as an attribute, so that `t[a + b]` is a legal
+// expression there. This one takes a key attribute and cannot represent that,
+// which is why Phase 17 did not register "eval-value" as a second name for it
+// the way it did register "eval-fixed" for Literal: the two literals are the
+// same evaluator, and these two are not.
+//
+// It reads one tag of "the current element", and resolves what that means in
+// two ways:
 //
 //   - Given an EvalContext, it reads that element's tags. This is the C++
 //     behavior exactly, and is the path `filter` and `for` (Phase 11) drive.

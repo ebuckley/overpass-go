@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<osm>
+  <test-less-equal id="1">
+    <tag k="less-equal" v="1"/>
+  </test-less-equal>
+</osm>

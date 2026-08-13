@@ -150,12 +150,17 @@ func parseSetup(lex *Lexer, gs *statement.GlobalSettings, attrs map[string]strin
 // parseOutput ports parse_output (map_ql_parser.cc:725-809): the `out`
 // statement and its space-separated modifier words.
 //
-// The C++ maps each modifier onto Print_Statement's XML attribute spelling
-// ("ids" -> mode="ids_only", "skel" -> mode="skeleton"); this rewrite's print
-// takes the QL spellings themselves as its mode values (see statements/print),
-// so the mapping is the identity for the six modes it has. "quirks" is passed
-// through unchanged and rejected by print's own mode validation -- this
-// rewrite has no quirks mode.
+// Each modifier word maps onto Print_Statement's attribute spelling exactly as
+// map_ql_parser.cc:742-755 maps it: "ids" -> mode="ids_only", "skel" ->
+// mode="skeleton", "asc" -> order="id", "qt" -> order="quadtile", and the
+// other four mode words onto themselves. "quirks" is passed through unchanged
+// and rejected by print's own mode validation -- this rewrite has no quirks
+// mode, and neither does the C++ statement.
+//
+// Until Phase 17 this rewrite skipped the translation and gave print the QL
+// words themselves. Nothing could tell the difference while QL was the only
+// front-end; the XML one can, because there the attribute value is written by
+// hand.
 //
 // "noids" maps onto print's ids="no" attribute, which clears the ID bit of
 // the output mode.
@@ -168,7 +173,7 @@ func parseOutput(lex *Lexer, gs *statement.GlobalSettings, from string) statemen
 	lineNr := currentLine(lex)
 	lex.Next() // consume "out"
 
-	mode, order, limit, ids := "body", "asc", "", "yes"
+	mode, order, limit, ids := "body", "id", "", "yes"
 	geom := "skeleton"
 	south, west, north, east := "", "", "", ""
 
@@ -179,12 +184,16 @@ func parseOutput(lex *Lexer, gs *statement.GlobalSettings, from string) statemen
 		}
 
 		switch tok.Text {
-		case "ids", "tags", "skel", "body", "meta", "quirks", "count":
+		case "ids":
+			mode = "ids_only"
+		case "skel":
+			mode = "skeleton"
+		case "tags", "body", "meta", "quirks", "count":
 			mode = tok.Text
 		case "qt":
-			order = "qt"
+			order = "quadtile"
 		case "asc":
-			order = "asc"
+			order = "id"
 		case "noids":
 			// ids="no" is a plain Print_Statement attribute (print.cc:127-129),
 			// and clearing the ID bit needs nothing this rewrite lacks.

@@ -14,12 +14,14 @@
 // Not ported from these files: dump_xml/dump_compact_ql (there is no
 // serialization layer), get_operator_priority (used only by those dump methods
 // — the QL parser has its own priority table, ported in ql/tree.go), and
-// get_geometry_task/return_type (no geometry subsystem, and every evaluator
-// here is string-valued).
+// return_type, which this rewrite reads off the Go type instead (see
+// geometry.go). Of the fifteen operators only the ternary one has a geometry
+// valuation, in the C++ as here; Phase 17's corpus is what asked for it.
 
 package evaluator
 
 import (
+	"overpass-go/geometry"
 	"overpass-go/resource"
 	"overpass-go/statement"
 )
@@ -429,4 +431,33 @@ func (t *Ternary) EvalString(rman *resource.Manager, ctx *EvalContext) string {
 		return ""
 	}
 	return t.rhs.EvalString(rman, ctx)
+}
+
+// EvalGeometry ports Ternary_Eval_Geometry_Task::eval (ternary_operator.cc:
+// 248-320): the same choice as EvalString, made over the two branches'
+// geometry valuations instead of their string ones. The condition keeps its
+// string valuation — get_geometry_task builds a *string* task for it
+// (ternary_operator.cc:240-246).
+//
+// This is the one evaluator in this rewrite whose kind depends on its
+// children: `?:` is geometry-valued when its branches are, and string-valued
+// otherwise, which the C++ records in return_type_ when it attaches the lhs
+// (ternary_operator.cc:32-35). A Go type assertion cannot ask that, so
+// Ternary implements GeometryEvaluator always and answers ok=false when the
+// selected branch has no geometry valuation — which is the same "no answer"
+// the C++'s null Eval_Geometry_Task gives, and which set-prop reads as
+// "leave the field alone". See geometry.go's file doc comment.
+func (t *Ternary) EvalGeometry(rman *resource.Manager, ctx *EvalContext) (geometry.Geometry, bool) {
+	branch := t.rhs
+	if t.condition == nil {
+		return geometry.Null(), false
+	}
+	if StringRepresentsBooleanTrue(t.condition.EvalString(rman, ctx)) {
+		branch = t.lhs
+	}
+	ge, ok := branch.(GeometryEvaluator)
+	if !ok {
+		return geometry.Null(), false
+	}
+	return ge.EvalGeometry(rman, ctx)
 }

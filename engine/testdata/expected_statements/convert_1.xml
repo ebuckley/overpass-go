@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<osm>
+  <just-copy id="2">
+    <tag k="node_key" v="node_few"/>
+    <tag k="node_key_7" v="node_value_1"/>
+  </just-copy>
+  <just-copy id="3">
+    <tag k="node_key" v="node_few"/>
+    <tag k="node_key_7" v="node_value_2"/>
+  </just-copy>
+  <just-copy id="4">
+    <tag k="way_key" v="way_few"/>
+    <tag k="way_key_7" v="way_value_1"/>
+  </just-copy>
+  <just-copy id="5">
+    <tag k="relation_key" v="relation_few"/>
+    <tag k="relation_key_7" v="relation_value_1"/>
+  </just-copy>
+  <just-copy id="6">
+    <tag k="number" v="1000"/>
+  </just-copy>
+</osm>

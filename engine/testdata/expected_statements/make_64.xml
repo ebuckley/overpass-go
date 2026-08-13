@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<osm>
+  <test-minus id="1">
+    <tag k="negation" v="-100000000000000000"/>
+  </test-minus>
+</osm>

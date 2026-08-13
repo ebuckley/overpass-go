@@ -23,7 +23,7 @@ func hasError(gs *statement.GlobalSettings, want string) bool {
 }
 
 func TestModeValidation(t *testing.T) {
-	for _, m := range []string{"ids", "skel", "body", "tags", "meta", "count"} {
+	for _, m := range []string{"ids_only", "skeleton", "body", "tags", "meta", "count"} {
 		gs := newGS()
 		New(1, map[string]string{"mode": m}, gs)
 		if gs.Errors.HasStaticError() {
@@ -33,7 +33,7 @@ func TestModeValidation(t *testing.T) {
 
 	gs := newGS()
 	New(1, map[string]string{"mode": "bogus"}, gs)
-	want := `For the attribute "mode" of the element "print" the only allowed values are "ids", "skel", "body", "tags", "meta", or "count".`
+	want := `For the attribute "mode" of the element "print" the only allowed values are "ids_only", "skeleton", "body", "tags",  "count", or "meta".`
 	if !gs.Errors.HasStaticError() || !hasError(gs, want) {
 		t.Fatalf("mode=bogus: expected error %q, got %v", want, gs.Errors.StaticErrors())
 	}
@@ -63,7 +63,7 @@ func TestLimitValidation(t *testing.T) {
 }
 
 func TestOrderValidation(t *testing.T) {
-	for _, o := range []string{"asc", "qt"} {
+	for _, o := range []string{"id", "quadtile"} {
 		gs := newGS()
 		New(1, map[string]string{"order": o}, gs)
 		if gs.Errors.HasStaticError() {
@@ -73,14 +73,14 @@ func TestOrderValidation(t *testing.T) {
 
 	gs := newGS()
 	New(1, map[string]string{"order": "bogus"}, gs)
-	want := `For the attribute "order" of the element "print" the only allowed values are "asc" or "qt".`
+	want := `For the attribute "order" of the element "print" the only allowed values are "id" or "quadtile".`
 	if !gs.Errors.HasStaticError() || !hasError(gs, want) {
 		t.Fatalf("order=bogus: expected error %q, got %v", want, gs.Errors.StaticErrors())
 	}
 }
 
-// TestOrderQTMatchesAscObservableBehavior pins that order="qt" doesn't
-// change Execute's observable behavior versus order="asc" for the same
+// TestOrderQTMatchesAscObservableBehavior pins that order="quadtile" doesn't
+// change Execute's observable behavior versus order="id" for the same
 // input, since this rewrite has no quadtile index to sort by — same
 // reasoning as statements/user's criterion="touched"-equals-"last" pinning
 // test from Phase 7.
@@ -101,8 +101,8 @@ func TestOrderQTMatchesAscObservableBehavior(t *testing.T) {
 		return s.LastCounts
 	}
 
-	asc := run("asc")
-	qt := run("qt")
+	asc := run("id")
+	qt := run("quadtile")
 	if asc != qt {
 		t.Fatalf("expected order=asc and order=qt to produce identical LastCounts, got asc=%+v qt=%+v", asc, qt)
 	}
@@ -206,7 +206,7 @@ func TestNonCountModesLeaveLastCountsZero(t *testing.T) {
 	set := datatypes.NewSet()
 	set.Nodes[datatypes.UnindexedBucket] = []datatypes.NodeSkeleton{{ID: 1}, {ID: 2}}
 
-	for _, m := range []string{"ids", "skel", "body", "tags", "meta"} {
+	for _, m := range []string{"ids_only", "skeleton", "body", "tags", "meta"} {
 		gs := newGS()
 		s := New(1, map[string]string{"mode": m, "from": from}, gs).(*Statement)
 		if gs.Errors.HasStaticError() {

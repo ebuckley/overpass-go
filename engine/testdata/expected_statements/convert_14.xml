@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<osm>
+  <lat-lon id="2">
+    <tag k="lat" v="51.0125000"/>
+    <tag k="lon" v="7.1625000"/>
+  </lat-lon>
+  <lat-lon id="3">
+    <tag k="lat" v="51.0125000"/>
+    <tag k="lon" v="7.3375000"/>
+  </lat-lon>
+  <lat-lon id="4">
+    <tag k="lat" v="51.0375000"/>
+    <tag k="lon" v="7.1750000"/>
+  </lat-lon>
+  <lat-lon id="5">
+    <tag k="lat" v="51.5000000"/>
+    <tag k="lon" v="7.5000000"/>
+  </lat-lon>
+  <lat-lon id="6">
+    <tag k="lat" v="NaN"/>
+    <tag k="lon" v="NaN"/>
+  </lat-lon>
+  <lat-lon id="8">
+    <tag k="lat" v="-15.0000000"/>
+    <tag k="lon" v="5.5500000"/>
+  </lat-lon>
+</osm>

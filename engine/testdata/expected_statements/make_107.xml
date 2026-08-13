@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<osm>
+  <make-polygon id="1">
+    <linestring>
+      <vertex lat="45.0000000" lon="179.9900000"/>
+      <vertex lat="44.9960000" lon="179.9900000"/>
+      <vertex lat="44.9920000" lon="179.9900000"/>
+      <vertex lat="44.9880000" lon="179.9900000"/>
+      <vertex lat="44.9840000" lon="179.9900000"/>
+      <vertex lat="44.9800000" lon="179.9900000"/>
+      <vertex lat="44.9825003" lon="179.9949993"/>
+      <vertex lat="44.9850004" lon="179.9999991"/>
+      <vertex lat="44.9875003" lon="-179.9950007"/>
+      <vertex lat="44.9900000" lon="-179.9900000"/>
+      <vertex lat="44.9925003" lon="-179.9949993"/>
+      <vertex lat="44.9950004" lon="-179.9999991"/>
+      <vertex lat="44.9975003" lon="179.9950007"/>
+      <vertex lat="45.0000000" lon="179.9900000"/>
+    </linestring>
+  </make-polygon>
+</osm>

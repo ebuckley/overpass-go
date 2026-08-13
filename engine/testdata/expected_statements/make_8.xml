@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<osm>
+  <count-from-foo id="2">
+    <tag k="nodes" v="1"/>
+    <tag k="ways" v="1"/>
+    <tag k="relations" v="1"/>
+    <tag k="deriveds" v="1"/>
+    <tag k="nwr" v="3"/>
+    <tag k="nw" v="2"/>
+    <tag k="wr" v="2"/>
+    <tag k="nr" v="2"/>
+    <tag k="tags" v="5"/>
+    <tag k="members" v="4"/>
+  </count-from-foo>
+</osm>

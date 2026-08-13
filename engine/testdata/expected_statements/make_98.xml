@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<osm>
+  <make-linestring id="1">
+    <vertex lat="51.1000000" lon="7.1000000"/>
+    <vertex lat="51.2000000" lon="7.2000000"/>
+    <vertex lat="51.3000000" lon="7.3000000"/>
+  </make-linestring>
+</osm>

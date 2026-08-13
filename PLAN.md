@@ -2442,3 +2442,189 @@ database), `(pivot)` as a filter, `changed`'s bare/`auto` form, the
 per-*member* evaluators (`per_member`, `per_vertex`, `pos`, `role`, `mtype`,
 `ref`), `for`'s group key as `.into.val`, `uid()`/`changeset()`, and JSON and
 CSV output.
+
+## Phase 17 — the XML query front-end — done (2026-08-14)
+
+New top-level package **`xmlquery`** (`ParseScript`, ~200 lines), a second
+entry point in `engine` (`RunXML`, `RunXMLWith`), and the 111 corpus cases the
+two of them unlock. This is the phase Phase 13a's blockage asked for.
+
+### Why an XML front-end at all
+
+A statement's *type name* is its element name in the output. The C++'s
+per-statement drivers name each case after what it tests — "with-tags",
+"min-value", "count-from-default", "make-polygon" — and a hyphen ends an
+identifier in the QL tokenizer (`map_ql_input.cc:391-396`;
+`get_identifier_token`, `tokenizer_utils.cc:72-93`, refuses a quoted one). So
+`make type="min-value"` has no QL spelling, and 118 cases of `make` and
+`convert` were unreachable from this repository. In XML a type name is an
+attribute value, and the C++ has accepted both languages all along.
+
+### What was built
+
+`xmlquery.ParseScript` is `dispatch/scripting_core.cc:108-140` — `start`
+creates a statement from the element name, the line number and the attributes
+through `statement.Create`, pushes it on a stack and saves the text seen so
+far; `end` pops it, gives it its final text and hands it to its parent with
+`AddStatement(child, text)` — over Go's `encoding/xml` in place of expat. An
+unknown name leaves a `nil` on the stack, exactly as `create_statement` leaves
+a null pointer, so the shape of the document survives the error.
+
+It also ports the XML half of **`autocomplete`** (`user_interface.cc:36-105`),
+which is what answers "where does the root tag come from": a fragment that
+does not mention `<osm-script` is wrapped in one and given a declaration line,
+a document that does mention it gets the declaration line alone, and both
+remarks are the C++'s own text. Porting the *added lines* matters, not just
+the wrapping: they shift every line number the parser reports. The C++ suite's
+own `interpreter_4`, `_8`, `_9` and `_10` expect `Unknown tag "foo" in line 3.`
+and `... in line 4.` for one- and two-line fragments, and
+`xmlquery_test.go` pins all four.
+
+`engine.Run` and `engine.RunXMLWith` now share everything after the root
+statement exists; only the parser call differs, which is also all that differs
+between `parse_and_validate`'s two branches.
+
+### The corpus, which is the point
+
+| driver | before | after | of |
+|---|---|---|---|
+| `make` | 24 | **128** | 133 |
+| `convert` | 5 | **13** | 15 |
+
+`engine` runs **463** comparisons against C++ output, up from 330: 42 whole
+documents and 421 payloads.
+
+**The 21 golden cases now run twice.** `TestGoldenAgainstCppFixturesInXML`
+feeds each fixture's *own input file*, verbatim — the same bytes the C++ suite
+fed its own engine — and compares against the same expected document. Nothing
+is translated on either side. All 21 passed on the first run, including
+`osm3s_query_3`, whose input has no root tag at all and so is the check on
+`autocomplete`.
+
+**`poly` agreed with the C++ on the first run.** Phase 16b reported it as the
+one geometry evaluator with no C++ check, because every case that builds one
+is named "make-polygon" or "polygon-intersection". Cases 100 to 109 are those
+cases: seven polygon shapes, the date-line one, eleven polygons whose edges
+touch or cross, and the same two-line polygon under all 24 orderings of its
+four longitudes — 46 polygons in all, every one byte for byte.
+
+### What the corpus caught, and what it did not
+
+**The ternary operator had no geometry valuation** (make 131 and 132).
+`Ternary_Evaluator` is geometry-valued when its branches are
+(`ternary_operator.cc:240-320`), and `Ternary` here implemented `Evaluator`
+only, so `::geom=cond ? pt(..) : pt(..)` set nothing. `EvalGeometry` is added.
+It is the one evaluator in this rewrite whose kind depends on its children, so
+it implements `GeometryEvaluator` always and answers "no geometry" when the
+selected branch has none — which is what the C++'s null `Eval_Geometry_Task`
+does, and what `set-prop` reads as "leave the field alone".
+
+Nothing else. Every other one of the 111 new cases passed on its first run.
+
+### Two things the front-end itself caught in existing code
+
+**`print` took the QL spelling of `mode` and `order`.** `mode="ids"` and
+`order="asc"` were this rewrite's attribute values; the C++ statement's are
+`mode="ids_only"` and `order="id"`, and `parse_output`
+(`map_ql_parser.cc:742-755`) is what translates the QL modifier words into
+them. Nothing could tell the difference while QL was the only front-end — the
+bitmask was right either way — and the XML one can, because there the value is
+written by hand: `<print mode="ids_only"/>`, which is in 12 of the 21 golden
+fixtures, was refused. `statements/print` now takes the C++ values,
+`ql/script.go` does the translation the C++ does, and the two static-error
+messages are the C++'s exact text again, the double space in `"tags",  "count"`
+included.
+
+**`statement.Create`'s unknown-name message** was `Unknown element "foo".`
+where `create_statement` (`statement.cc:139-144`) writes
+`Unknown tag "foo" in line 3.`. Until this phase no caller could reach it with
+a name a *user* wrote, since `ql` only ever creates names it chose itself.
+
+### The evaluator names, and the one alias that was added
+
+**`eval-fixed` is registered as a second name for `Literal`.** The C++'s
+`Evaluator_Fixed` (`tag_value.h:45-70`) is a constructor that reads one string
+attribute and an eval that answers with it — which is exactly `eval-literal`,
+this rewrite's Phase 4b invention, under another name and with the attribute
+called `v` instead of `value`. The alias costs one maker and buys the ability
+to write the C++'s own XML, so every corpus case below writes
+`<eval-fixed v="..."/>`.
+
+**`eval-value` is not registered, and `tag-value` is used in its place.**
+`Evaluator_Value` takes the key it reads as a *child evaluator*, so `t[a + b]`
+is a legal expression in the C++; `tag-value` takes a key attribute and cannot
+represent that at all. Registering the name would be a claim to something this
+rewrite does not have. Every use of it in the two drivers has a constant key,
+which is what `tag-value` does, so the seven cases that need it are translated
+rather than aliased. (The doc comment on `TagValue` also said "tag-value, the
+real C++ name", which was wrong; corrected.)
+
+### The seven cases that are still out, with the reason for each
+
+- **`make` 87 to 90 (generic-key) — this rewrite cannot answer them.**
+  `keytype="generic"` is a documented from-scratch design here, not a port
+  (see `statements/setprop`): it copies the tags of *one* element. The C++
+  builds the union of every key in the set and evaluates the prop's value
+  evaluator once per key, so case 87 wants one tag per key of a four-element
+  set carrying the *set-wide* value of that key. That is the aggregating shape
+  of `Evaluator_Generic`, and giving it to `setprop` is a phase of its own.
+  Note that `convert`'s generic cases (1 to 6) *do* pass: there the value is
+  the source element's own tag, which is what this design computes.
+- **`make` 76 — the expected file is wrong at a node-id offset of 0.** It
+  wants `set(id())` over node 1, way 1, relation 1 and node 2 to be `1;1;2`,
+  and the generator writes it as `1;<offset+1>;<offset+2>`. `Evaluator_Set_Value`
+  aggregates into a `std::set< std::string >` (`aggregators.cc:349-368`), so
+  the three are distinct only when the offset is not 0. At the offset this
+  corpus uses the C++ would print `1;2`, which is what this rewrite prints.
+  The case is translated and left out.
+- **`convert` 15 — the per-member evaluators.** `per_member`, `per_vertex`,
+  `pos`, `role`, `mtype` and `ref` need the member-position context
+  `evaluator.EvalContext` deliberately omits. No front-end reaches them.
+- **`convert` 13 — element order.** Unchanged from Phase 16b: four relations
+  come out in tile-index order in the C++ and by id here, so the derived ids
+  differ while every trace is byte for byte the C++'s.
+
+### Divergences from the C++, all of them in `xmlquery`
+
+- **A parse error is a static error**, and its message is Go's `encoding/xml`
+  text rather than expat's `XML_ErrorString`. The C++ has three
+  construction-time channels (encoding, parse, static) and stops execution if
+  any is not empty; `diagnostics.ErrorOutput` has one, and `ql` already folds
+  its own parse errors into it. An encoding error and an encoding remark map
+  the same way, onto a static error and a static remark.
+- **Text that is not XML at all is refused, not run as QL.**
+  `parse_and_validate` (`scripting_core.cc:148-153`) reads the first
+  non-whitespace character and hands the whole text to the map-QL parser when
+  it is not `<`. Here the two front doors are separate calls, so `xmlquery`
+  records a static error of its own wording instead of quietly parsing
+  something else.
+- **The text around a child is carried but almost never read.** Both engines
+  hand a child's leading text to its parent's `AddStatement`. In the C++
+  nearly every parent then calls `assure_no_text` on it; no statement in this
+  rewrite looks at the argument, because until now nothing could put text
+  there — QL always passes `""`. `Base.AddFinalText` does check, so
+  `<print>x</print>` is a static error here as it is there, but
+  `<union>x<item/></union>` is one only there. The gap is in the statements,
+  not in the parser, and the parser is what exposes it.
+- **Only the front of the statement stack is executed.** The C++ executes
+  every statement left on it (`osm3s_query.cc:253-255`). After `autocomplete`
+  there is exactly one, unless a query supplies its own declaration and then
+  several root elements — which is not a well-formed document, and which the
+  ported stack rule turns into the C++'s own "cannot be subelement" static
+  error anyway.
+
+### Status of 17
+
+`gofmt` / `go build ./...` / `go vet ./...` / `go test ./...` clean. `engine`
+runs 463 comparisons against C++ output, up from 330. Coverage: `xmlquery`
+96.7%, `engine` 100%, `ql` 96.7%, `statements/print` unchanged.
+
+**What the closing "what it cannot" list of Phase 12 no longer contains:**
+nothing — this phase adds a front-end rather than a statement. What it still
+holds, unchanged: `timeline`/`compare` (version history), `local`
+(localization layer), `(area:<ref>)` (by-id area database), `(pivot)` as a
+filter, `changed`'s bare/`auto` form, the per-*member* evaluators
+(`per_member`, `per_vertex`, `pos`, `role`, `mtype`, `ref`), `for`'s group key
+as `.into.val`, `uid()`/`changeset()`, and JSON and CSV output. To it this
+phase adds one more: **`set-prop keytype="generic"` does not aggregate**, which
+is the whole of what the four `generic-key` cases want.

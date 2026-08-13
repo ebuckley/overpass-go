@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<osm>
+  <test-divided id="1">
+    <tag k="quotient" v="0.88888888888889"/>
+  </test-divided>
+</osm>

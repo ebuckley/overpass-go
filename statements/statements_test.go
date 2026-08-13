@@ -47,7 +47,7 @@ func TestAllLeafStatementsRegisterWithoutCollision(t *testing.T) {
 		"union", "foreach", "for", "complete", "difference",
 		"recurse", "item", "filter",
 		"if", "else", "retro",
-		"eval-literal", "tag-value",
+		"eval-literal", "eval-fixed", "tag-value",
 		"eval-and", "eval-or", "eval-equal", "eval-not-equal",
 		"eval-less", "eval-less-equal", "eval-greater", "eval-greater-equal",
 		"eval-plus", "eval-minus", "eval-times", "eval-divided-by",
@@ -87,6 +87,7 @@ func TestAllLeafStatementsRegisterWithoutCollision(t *testing.T) {
 		"else":          {},
 		"retro":         {},
 		"eval-literal":  {},
+		"eval-fixed":    {},
 		"tag-value":     {"k": "amenity"},
 		// The operator evaluators all take no attributes.
 		"eval-and":           {},

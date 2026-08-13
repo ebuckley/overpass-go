@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<osm>
+  <test-ternary id="1">
+    <point lat="52.5000000" lon="10.0000000"/>
+  </test-ternary>
+</osm>

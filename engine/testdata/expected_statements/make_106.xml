@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<osm>
+  <make-polygon id="1">
+    <linestring>
+      <vertex lat="41.0100000" lon="0.0100000"/>
+      <vertex lat="41.0066668" lon="0.0066663"/>
+      <vertex lat="41.0033334" lon="0.0033330"/>
+      <vertex lat="41.0000000" lon="0.0000000"/>
+      <vertex lat="41.0000000" lon="0.0001746"/>
+      <vertex lat="41.0000000" lon="0.0010000"/>
+      <vertex lat="41.0037504" lon="0.0046236"/>
+      <vertex lat="41.0075007" lon="0.0082475"/>
+      <vertex lat="41.0112509" lon="0.0118719"/>
+      <vertex lat="41.0150009" lon="0.0154967"/>
+      <vertex lat="41.0187509" lon="0.0191219"/>
+      <vertex lat="41.0225007" lon="0.0227475"/>
+      <vertex lat="41.0262504" lon="0.0263736"/>
+      <vertex lat="41.0300000" lon="0.0300000"/>
+      <vertex lat="41.0333334" lon="0.0266670"/>
+      <vertex lat="41.0366668" lon="0.0233337"/>
+      <vertex lat="41.0400000" lon="0.0200000"/>
+      <vertex lat="41.0357143" lon="0.0185709"/>
+      <vertex lat="41.0314287" lon="0.0171419"/>
+      <vertex lat="41.0271430" lon="0.0157132"/>
+      <vertex lat="41.0228572" lon="0.0142846"/>
+      <vertex lat="41.0185715" lon="0.0128562"/>
+      <vertex lat="41.0142858" lon="0.0114280"/>
+      <vertex lat="41.0100000" lon="0.0100000"/>
+    </linestring>
+    <linestring>
+      <vertex lat="41.0310000" lon="0.0200000"/>
+      <vertex lat="41.0290000" lon="0.0210000"/>
+      <vertex lat="41.0290000" lon="0.0190000"/>
+      <vertex lat="41.0310000" lon="0.0200000"/>
+    </linestring>
+  </make-polygon>
+</osm>

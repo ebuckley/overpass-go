@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<osm>
+  <test-and id="1">
+    <tag k="and" v="0"/>
+  </test-and>
+</osm>

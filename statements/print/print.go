@@ -22,7 +22,7 @@
 //
 // # Divergences, each forced by a subsystem this rewrite does not have
 //
-//   - order="qt" is accepted and behaves as order="asc". Quadtile order is
+//   - order="quadtile" is accepted and behaves as order="id". Quadtile order is
 //     the order of the tile index, and there is no tile index here — every
 //     statement writes results under datatypes.UnindexedBucket, so a
 //     bucket-ordered walk and an id-ordered walk see the same one bucket.
@@ -103,17 +103,20 @@ type Statement struct {
 }
 
 var validModes = map[string]bool{
-	"ids": true, "skel": true, "body": true, "tags": true, "meta": true, "count": true,
+	"ids_only": true, "skeleton": true, "body": true, "tags": true, "meta": true, "count": true,
 }
 
-// outputModes maps this rewrite's QL-spelled mode values onto Output_Mode
-// bitmasks. The C++ switches on the XML spellings ("ids_only", "skeleton")
-// at print.cc:73-96; ql/script.go hands print the QL spellings instead, so
-// the names differ but every bitmask is the one print.cc builds.
+// outputModes maps the mode attribute onto Output_Mode bitmasks, exactly as
+// print.cc:73-96 does. The values are the statement's own spellings
+// ("ids_only", "skeleton"), which is what an XML query writes; ql/script.go's
+// parseOutput translates its modifier words into them ("out ids" ->
+// mode="ids_only"), the same translation map_ql_parser.cc:742-755 does. Until
+// Phase 17 this rewrite kept the QL spellings here instead, which nothing
+// could tell apart while QL was the only front-end.
 var outputModes = map[string]output.Mode{
-	"ids":  output.ModeID,
-	"skel": output.ModeID | output.ModeCoords | output.ModeNDs | output.ModeMembers,
-	"tags": output.ModeID | output.ModeTags,
+	"ids_only": output.ModeID,
+	"skeleton": output.ModeID | output.ModeCoords | output.ModeNDs | output.ModeMembers,
+	"tags":     output.ModeID | output.ModeTags,
 	"body": output.ModeID | output.ModeCoords | output.ModeNDs | output.ModeMembers |
 		output.ModeTags,
 	"meta": output.ModeID | output.ModeCoords | output.ModeNDs | output.ModeMembers |
@@ -141,7 +144,7 @@ func New(lineNumber int, attributes map[string]string, gs *statement.GlobalSetti
 		"mode":     "body",
 		"geometry": "skeleton",
 		"limit":    "",
-		"order":    "asc",
+		"order":    "id",
 		"s":        "",
 		"w":        "",
 		"n":        "",
@@ -152,8 +155,10 @@ func New(lineNumber int, attributes map[string]string, gs *statement.GlobalSetti
 	s := &Statement{from: full["from"]}
 	s.Init(lineNumber, gs.Errors, s)
 
+	// The message is print.cc:94-96 verbatim, the double space before
+	// "count" and the trailing "or "meta"" included.
 	if !validModes[full["mode"]] {
-		gs.Errors.AddStaticError(`For the attribute "mode" of the element "print" the only allowed values are "ids", "skel", "body", "tags", "meta", or "count".`)
+		gs.Errors.AddStaticError(`For the attribute "mode" of the element "print" the only allowed values are "ids_only", "skeleton", "body", "tags",  "count", or "meta".`)
 	}
 	s.mode = full["mode"]
 
@@ -184,8 +189,8 @@ func New(lineNumber int, attributes map[string]string, gs *statement.GlobalSetti
 		}
 	}
 
-	if full["order"] != "asc" && full["order"] != "qt" {
-		gs.Errors.AddStaticError(`For the attribute "order" of the element "print" the only allowed values are "asc" or "qt".`)
+	if full["order"] != "id" && full["order"] != "quadtile" {
+		gs.Errors.AddStaticError(`For the attribute "order" of the element "print" the only allowed values are "id" or "quadtile".`)
 	}
 	s.order = full["order"]
 

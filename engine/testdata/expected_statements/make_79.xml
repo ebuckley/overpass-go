@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<osm>
+  <test-number id="1">
+    <tag k="nan" v="NaN"/>
+    <tag k="three" v="3"/>
+    <tag k="one_trillion" v="1000000000000"/>
+    <tag k="minus_fourty-two" v="-42"/>
+    <tag k="is_nan" v="0"/>
+    <tag k="is_three" v="1"/>
+    <tag k="is_one_trillion" v="1"/>
+    <tag k="is_minus_fourty-two" v="1"/>
+    <tag k="empty_isnt_num" v="0"/>
+  </test-number>
+</osm>

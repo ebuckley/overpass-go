@@ -1,46 +1,40 @@
-// The convert corpus: 5 of the 15 cases of the C++ suite's convert.test.cc,
-// translated to QL. See unittests_test.go for how this corpus works and what
-// it compares.
+// The convert corpus: 13 of the 15 cases of the C++ suite's convert.test.cc.
+// See unittests_test.go for how this corpus works and what it compares.
 //
-// Each case first builds the same input by hand (prepare_value_test,
+// Most cases first build the same input by hand (prepare_value_test,
 // convert.test.cc:36-64): a union of one node, one way and one relation that
 // share an id, a second node, and one made derived element. The convert then
 // rewrites each of those five into a derived element. The made element takes
-// derived id 1, so the converted ones are 2 to 6 — which is why the expected
+// derived id 1, so the converted ones are 2 to 6 — which is why those expected
 // files start at 2.
 //
-// # Why twelve of the fifteen cases are missing
+// Phase 13b translated 3 cases and Phase 16b 2 more: every one whose type name
+// Overpass QL can spell. Phase 17 added 8, because the XML front-end can spell
+// the rest — "just-copy", "count-from-default", "is-tag" and "lat-lon" are
+// attribute values there, and are not QL identifiers (a hyphen ends one;
+// map_ql_input.cc:391-396). The 5 earlier cases are left in QL, since a
+// translation that already agrees with the C++ gains nothing from being
+// rewritten.
 //
-// Their type names cannot be written in Overpass QL. The driver builds its
-// statement tree in C++ and passes `type` as a string, so it uses names like
-// "just-copy", "count-from-default" and "per-member"; the QL tokenizer builds
-// an identifier out of a letter or underscore followed by letters, digits and
-// underscores (map_ql_input.cc:391-396), so "just-copy" arrives at parse_make
-// as the three tokens `just`, `-`, `copy` and the statement never forms.
-// Quoting does not help: get_identifier_token (tokenizer_utils.cc:72-93)
-// refuses a token that does not start with a letter or an underscore. The
-// element name is what the expected file holds, so the name cannot be changed
-// either. Only cases 4, 5 and 6, whose types are "into" and "rewrite", have a
-// name QL can spell.
+// # keytype="generic" has no child evaluator here
 //
-// This is a new kind of gap for this corpus: not a feature this rewrite is
-// missing, but a statement tree the C++'s own query language cannot express.
-// The C++ suite reaches it because its drivers bypass the parser.
+// Every C++ generic set-prop carries an Evaluator_Generic child, and each of
+// these cases writes `<set-prop keytype="generic"/>` with none. This rewrite's
+// generic mode is a from-scratch design that copies the source element's tags
+// itself (see statements/setprop's package doc), so the child would have
+// nothing to do. What the C++ evaluator adds is the ability to compute the
+// *value* of each copied key — which is what make's own generic-key cases
+// need, and why those four are the only cases of either driver this rewrite
+// cannot answer (see unittests_make_test.go).
 //
-// Several of the nine are blocked a second time over, and would be even with
-// a spellable name: cases 7, 9 and 10 count set contents with
-// Evaluator_Set_Count, the aggregator shape Phase 11f deferred; case 14 makes
-// a point geometry in a "lat-lon" type; and case 15 uses the per-member
-// evaluators.
+// # The two cases that are not here
 //
-// Phase 16b added cases 11 and 12, whose types are "geometry" and "trace" and
-// which were blocked only by the geometry subsystem. They pin what the make
-// corpus cannot: `convert` runs its properties once per *source* element, so
-// each of them shows geom() and trace() applied to a real node, way and
-// relation one at a time rather than folded together.
+// Case 15 uses the per-member evaluators (per_member, per_vertex, pos, role,
+// mtype, ref). They need the member-position context evaluator.EvalContext
+// deliberately omits, and no amount of front-end reaches them; see the
+// evaluator package doc.
 //
-// # Case 13 is translated and left out, and the reason is not geometry
-//
+// Case 13 is translated and left out, and the reason is not the evaluators.
 // It converts four *relations*, and `convert` emits one derived element per
 // source element in the order the source set yields them. In the C++ that
 // order is the tile index: relations 2, 6, 9 and 10 come out as 9, 6, 10, 2.
@@ -51,10 +45,6 @@
 // it would need a reduction that drops the ids and sorts the elements, which
 // no case of this corpus uses and which would stop the case from checking the
 // one thing the corpus is for.
-//
-// What cases 4 to 6 cover is the whole of the tag half: the generic copy, an
-// added tag, two deleted tags, the order they come out in, and both spellings
-// of `into`.
 package engine_test
 
 import (
@@ -87,8 +77,116 @@ func prepare(ref1, ref2 int, derivedNum, into string) string {
 	return union + ";"
 }
 
+// prepareXML is the same prepare_value_test written in XML. Its `into` rule is
+// the driver's own and is not make.test.cc's: the attribute is written unless
+// the set is the default one.
+func prepareXML(from string, ref1, ref2 int, derivedNum string) string {
+	parts := []string{idQuery("node", ref1), idQuery("way", ref1), idQuery("relation", ref1)}
+	if ref1 != ref2 {
+		parts = append(parts, idQuery("node", ref2))
+	}
+	if derivedNum != "" {
+		parts = append(parts, mk("derivee", prop("number", fixed(derivedNum))))
+	}
+
+	into := ""
+	if from != "_" {
+		into = attr("into", from)
+	}
+	return el("union", into, parts...)
+}
+
+// convertStmt is Convert_Statement with a type, an optional source set and an
+// optional target set.
+func convertStmt(typ, from, into string, children ...string) string {
+	return el("convert", attrList(attr("type", typ), fromAttr(from, true), intoAttr(into)), children...)
+}
+
+// justCopyTest is just_copy_test (convert.test.cc:83-99): one generic set-prop
+// and nothing else, which copies every tag of every source element.
+func justCopyTest(typ, from string, ref1, ref2 int, derivedNum string) string {
+	return prepareXML(from, ref1, ref2, derivedNum) +
+		convertStmt(typ, from, "", `<set-prop keytype="generic"/>`) + out
+}
+
+// convertCountTest is count_test (convert.test.cc:149-256): twelve counts of
+// one source element at a time — three that count the *set* and nine that
+// count the element's own tags and members.
+func convertCountTest(typ string, ref int) string {
+	prepare := el("union", "", idQuery("node", ref), idQuery("way", ref), idQuery("relation", ref))
+
+	setCount := func(what string) string {
+		return el("eval-set-count", attr("type", what))
+	}
+	propCount := func(attrs ...string) string {
+		return el("eval-prop-count", attrList(attrs...))
+	}
+
+	return prepare + convertStmt(typ, "", "",
+		prop("nodes", setCount("nodes")),
+		prop("ways", setCount("ways")),
+		prop("relations", setCount("relations")),
+		prop("tags", propCount(attr("type", "tags"))),
+		prop("members", propCount(attr("type", "members"))),
+		prop("distinct_members", propCount(attr("type", "distinct_members"))),
+		prop("by_role", propCount(attr("type", "by_role"), attr("role", "one"))),
+		prop("distinct_by_role", propCount(attr("type", "distinct_by_role"), attr("role", "one"))),
+		prop("members_with_type", propCount(attr("type", "members"), attr("members_type", "nodes"))),
+		prop("distinct_members_with_type",
+			propCount(attr("type", "distinct_members"), attr("members_type", "nodes"))),
+		prop("by_role_with_type",
+			propCount(attr("type", "by_role"), attr("role", "one"), attr("members_type", "nodes"))),
+		prop("distinct_by_role_with_type",
+			propCount(attr("type", "distinct_by_role"), attr("role", "one"), attr("members_type", "nodes"))),
+	) + out
+}
+
+// isTagTest is is_tag_test (convert.test.cc:259-286): is_tag() for four keys,
+// each of which exists on exactly one of the five source elements.
+func isTagTest(typ string) string {
+	isTag := func(key string) string { return el("eval-is-tag", attr("k", key)) }
+	return prepareXML("_", 7, 14, "1000") +
+		convertStmt(typ, "", "",
+			prop("node_key", isTag("node_key")),
+			prop("way_key", isTag("way_key")),
+			prop("relation_key", isTag("relation_key")),
+			prop("number", isTag("number")),
+		) + out
+}
+
+// latLonTest is lat_lon_test (convert.test.cc:289-330): lat() and lon() of
+// every source element, then the same again over a made element that carries
+// an explicit point. The make writes into the default set, so the second
+// convert sees that one element and nothing else — and it takes derived id 7,
+// which is why the second answer is id 8.
+func latLonTest(typ string) string {
+	latLon := func() string {
+		return convertStmt(typ, "", "",
+			prop("lat", ev("eval-lat")),
+			prop("lon", ev("eval-lon")),
+		) + out
+	}
+	return prepareXML("_", 7, 14, "1000") + latLon() +
+		mk("derivee", geomProp(ev("eval-point", fixed("-15.0"), fixed("5.55")))) +
+		latLon()
+}
+
 var convertCases = []unitCase{
 	{
+		n:   1,
+		cc:  `prepare(7, 14, 1000); convert just-copy { set-prop keytype=generic }; print`,
+		xml: justCopyTest("just-copy", "_", 7, 14, "1000"),
+	}, {
+		// ref 0 finds nothing and no made element is added either, so the
+		// convert has no source element and the document is empty.
+		n:   2,
+		cc:  `prepare(0, 0, ""); convert just-copy { set-prop keytype=generic }; print`,
+		xml: justCopyTest("just-copy", "_", 0, 0, ""),
+	}, {
+		n:   3,
+		cc:  `prepare(7, 14, 1000) into some_set; convert just-copy from=some_set; print`,
+		xml: justCopyTest("just-copy", "some_set", 7, 14, "1000"),
+	}, {
 		n:  4,
 		cc: `prepare(7, 14, 1000); convert into { set-prop keytype=generic }; print`,
 		ql: prepare(7, 14, "1000", "") + ` convert into ::=::; out;`,
@@ -107,6 +205,28 @@ var convertCases = []unitCase{
 		ql: prepare(7, 14, "1000", "some_set") +
 			` .some_set convert rewrite ::=::, extra_key="extra_value", !node_key, !number; out;`,
 	}, {
+		// The counts are of one element at a time, which is what tells this
+		// case apart from make's: three of the twelve count the whole set and
+		// answer the same for every element, and the other nine count that
+		// element's own tags and members.
+		n:   7,
+		cc:  `count_test(type=count-from-default, from=_, ref=1)`,
+		xml: convertCountTest("count-from-default", 1),
+	}, {
+		n:   8,
+		cc:  `is_tag_test(type=is-tag)`,
+		xml: isTagTest("is-tag"),
+	}, {
+		n:   9,
+		cc:  `count_test(type=count-from-default, from=_, ref=2)`,
+		xml: convertCountTest("count-from-default", 2),
+	}, {
+		// Relation 10 is the one with roles on its members, so this is the
+		// case where by_role and distinct_by_role are not 0.
+		n:   10,
+		cc:  `count_test(type=count-from-default, from=_, ref=10)`,
+		xml: convertCountTest("count-from-default", 10),
+	}, {
 		// The geometry of each source element in turn: a node's point, a
 		// way's line, a relation's compound of one component per member, and
 		// the made element's, which is none at all — id 6 prints
@@ -122,6 +242,13 @@ var convertCases = []unitCase{
 		n:  12,
 		cc: `prepare(2, 3, 1000); convert trace ::geom=trace(geom()); print geometry=full`,
 		ql: prepare(2, 3, "1000", "") + ` convert trace ::geom=trace(geom()); out geom;`,
+	}, {
+		// The center of every element, and of the made point: lat() and lon()
+		// read the geometry's center, so a way answers with the middle of its
+		// bounding box and the tagless made element with NaN.
+		n:   14,
+		cc:  `lat_lon_test(type=lat-lon)`,
+		xml: latLonTest("lat-lon"),
 	},
 }
 
