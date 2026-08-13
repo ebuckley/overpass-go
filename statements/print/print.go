@@ -10,7 +10,8 @@
 //
 // # What is ported
 //
-// The mode → Output_Mode bitmask mapping, order=id's "collect across every
+// The mode → Output_Mode bitmask mapping, the geometry attribute's own three
+// extra bits (print.cc:115-122), order=id's "collect across every
 // index bucket, then sort by id" rule (collect_items_by_id, print.cc:441-459),
 // the container order nodes → ways → relations → areas → deriveds, the
 // limit's shared-counter semantics across all of those containers (which
@@ -27,10 +28,6 @@
 //     bucket-ordered walk and an id-ordered walk see the same one bucket.
 //     This is the same gap PLAN.md has recorded since Phase 1, now visible
 //     in output rather than only in a Set.
-//   - The bbox restriction (s/w/n/e) is parsed and validated but does not
-//     restrict anything. In the C++ it is not an output filter at all: it is
-//     handed to the Way_Bbox_Geometry_Store so that a way's *geometry* is
-//     clipped, and there is no geometry here to clip.
 //   - mode="count" counts areas unconditionally. The C++ gates the "areas"
 //     tag and the areas term of "total" on having an area transaction
 //     (print.cc:757-774); there is no area database in this rewrite, but
@@ -43,6 +40,20 @@
 //     prefetched from the database at once; tags travel with the skeleton
 //     here (PLAN.md Phase 3), so there is nothing to prefetch and the chunk
 //     loop would change no output.
+//
+// # The geometry side
+//
+// The C++ builds one Way_Bbox_Geometry_Store and one Relation_Geometry_Store
+// for the whole input set before it prints anything, and only when one of the
+// GEOMETRY/BOUNDS/CENTER bits is set (Extra_Data, print.cc:214-247). This
+// asks package geometry for one element's geometry at a time, for the same
+// three bits and with the same s/w/n/e restriction; see that package for why
+// geometry is never stored on a skeleton, and for the cost difference an
+// absent tile index makes here.
+//
+// The s/w/n/e attributes are therefore no longer inert. They are not an
+// output filter in either engine: they clip a way's *geometry*, so that a way
+// which leaves the box keeps only the positions the box can see.
 package print
 
 import (
@@ -52,6 +63,7 @@ import (
 
 	"overpass-go/datatypes"
 	"overpass-go/diagnostics"
+	"overpass-go/geometry"
 	"overpass-go/output"
 	"overpass-go/resource"
 	"overpass-go/statement"
@@ -76,6 +88,7 @@ type Statement struct {
 
 	from     string
 	mode     string
+	geometry string
 	noIDs    bool
 	limit    int
 	hasLimit bool
@@ -107,19 +120,31 @@ var outputModes = map[string]output.Mode{
 	"count": output.ModeID | output.ModeCount,
 }
 
+// geometryModes maps the `geometry` attribute onto the extra bits it adds
+// (print.cc:115-122). "full" — what `out geom` spells — sets GEOMETRY *and*
+// BOUNDS, which is why a way printed with it carries a <bounds> element as
+// well as its per-nd coordinates.
+var geometryModes = map[string]output.Mode{
+	"skeleton": 0,
+	"full":     output.ModeGeometry | output.ModeBounds,
+	"bounds":   output.ModeBounds,
+	"center":   output.ModeCenter,
+}
+
 // New constructs a print statement. Bad attributes are recorded as static
 // errors on gs.Errors; construction always finishes normally (§1.1).
 func New(lineNumber int, attributes map[string]string, gs *statement.GlobalSettings) statement.Statement {
 	full := map[string]string{
-		"from":  "_",
-		"ids":   "yes",
-		"mode":  "body",
-		"limit": "",
-		"order": "asc",
-		"s":     "",
-		"w":     "",
-		"n":     "",
-		"e":     "",
+		"from":     "_",
+		"ids":      "yes",
+		"mode":     "body",
+		"geometry": "skeleton",
+		"limit":    "",
+		"order":    "asc",
+		"s":        "",
+		"w":        "",
+		"n":        "",
+		"e":        "",
 	}
 	statement.EvalAttributesArray("print", full, attributes, gs.Errors)
 
@@ -130,6 +155,13 @@ func New(lineNumber int, attributes map[string]string, gs *statement.GlobalSetti
 		gs.Errors.AddStaticError(`For the attribute "mode" of the element "print" the only allowed values are "ids", "skel", "body", "tags", "meta", or "count".`)
 	}
 	s.mode = full["mode"]
+
+	// The message is print.cc:126-127 verbatim, the serial comma before
+	// "or" included.
+	if _, ok := geometryModes[full["geometry"]]; !ok {
+		gs.Errors.AddStaticError(`For the attribute "geometry" of the element "print" the only allowed values are "skeleton", "full", "bounds", or "center".`)
+	}
+	s.geometry = full["geometry"]
 
 	// ids="no" clears the ID bit rather than selecting a mode of its own
 	// (print.cc:127-136), which is why `out ids skel;` and `out skel noids;`
@@ -226,11 +258,38 @@ func (s *Statement) Execute(rman *resource.Manager) {
 // outputMode is the Output_Mode bitmask this statement's attributes add up
 // to: the mode value's own mask, less the ID bit when ids="no".
 func (s *Statement) outputMode() output.Mode {
-	mode := outputModes[s.mode]
+	mode := outputModes[s.mode] | geometryModes[s.geometry]
 	if s.noIDs {
 		mode &^= output.ModeID
 	}
 	return mode
+}
+
+// geometryDetail reads back off the mode which geometry the builders should
+// make, in the order Geometry_From_Quad_Coords::make_way_geom tests the bits
+// (geometry_from_quad_coords.cc:56-58): GEOMETRY wins over BOUNDS, which wins
+// over CENTER.
+func geometryDetail(mode output.Mode) geometry.Detail {
+	switch {
+	case mode.Has(output.ModeGeometry):
+		return geometry.DetailFull
+	case mode.Has(output.ModeBounds):
+		return geometry.DetailBounds
+	case mode.Has(output.ModeCenter):
+		return geometry.DetailCenter
+	}
+	return geometry.DetailNone
+}
+
+// clipBbox is the s/w/n/e restriction as the geometry builders want it, or
+// nil when the query gave none. The C++ passes four doubles that default to
+// south=1, north=0 — a box whose north is south of its south, which every
+// matches_bbox reads as "off" (print.cc:55).
+func (s *Statement) clipBbox() *geometry.Bbox {
+	if !s.hasBbox {
+		return nil
+	}
+	return &geometry.Bbox{South: s.south, West: s.west, North: s.north, East: s.east}
 }
 
 // printCount emits mode="count"'s synthetic element: one Derived_Structure
@@ -272,6 +331,7 @@ func (s *Statement) printSet(rman *resource.Manager, set *datatypes.Set) {
 		return
 	}
 	mode := s.outputMode()
+	detail, clip, txn := geometryDetail(mode), s.clipBbox(), rman.Transaction()
 	count := 0
 
 	for _, n := range byID(set.Nodes, func(n datatypes.NodeSkeleton) datatypes.ObjectID { return n.ID }) {
@@ -284,13 +344,13 @@ func (s *Statement) printSet(rman *resource.Manager, set *datatypes.Set) {
 		if s.overLimit(&count) {
 			return
 		}
-		h.PrintWay(w, output.SortedTags(w.Tags), mode)
+		h.PrintWay(w, geometry.ForWay(w, txn, clip, detail), output.SortedTags(w.Tags), mode)
 	}
 	for _, r := range byID(set.Relations, func(r datatypes.RelationSkeleton) datatypes.ObjectID { return r.ID }) {
 		if s.overLimit(&count) {
 			return
 		}
-		h.PrintRelation(r, output.SortedTags(r.Tags), mode)
+		h.PrintRelation(r, geometry.ForRelation(r, txn, clip, detail), output.SortedTags(r.Tags), mode)
 	}
 	// print.cc routes areas through the same Derived_Skeleton printer under
 	// the fixed type name "area" (print.cc:318-323).

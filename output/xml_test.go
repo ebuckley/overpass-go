@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"overpass-go/datatypes"
+	"overpass-go/geometry"
 	"overpass-go/output"
 )
 
@@ -113,7 +114,7 @@ func TestWayWithNodeRefsAndTags(t *testing.T) {
 	way := datatypes.WaySkeleton{ID: 5, NodeRefs: []datatypes.ObjectID{3, 1, 2},
 		Tags: map[string]string{"highway": "track"}}
 	got := render(func(x *output.XML) {
-		x.PrintWay(way, output.SortedTags(way.Tags), bodyMode)
+		x.PrintWay(way, geometry.Null(), output.SortedTags(way.Tags), bodyMode)
 	})
 	want := "  <way id=\"5\">\n" +
 		"    <nd ref=\"3\"/>\n" +
@@ -131,7 +132,7 @@ func TestWayWithNodeRefsAndTags(t *testing.T) {
 // silent corruption. The previous test's refs are 3,1,2 for that reason.
 func TestWayNodeRefOrderIsNotSorted(t *testing.T) {
 	way := datatypes.WaySkeleton{ID: 5, NodeRefs: []datatypes.ObjectID{3, 1, 2}}
-	got := render(func(x *output.XML) { x.PrintWay(way, nil, bodyMode) })
+	got := render(func(x *output.XML) { x.PrintWay(way, geometry.Null(), nil, bodyMode) })
 	if strings.Index(got, `ref="3"`) > strings.Index(got, `ref="1"`) {
 		t.Errorf("node references were reordered: %q", got)
 	}
@@ -143,7 +144,7 @@ func TestWayInSkeletonModeKeepsRefsButDropsTags(t *testing.T) {
 	way := datatypes.WaySkeleton{ID: 5, NodeRefs: []datatypes.ObjectID{1},
 		Tags: map[string]string{"k": "v"}}
 	got := render(func(x *output.XML) {
-		x.PrintWay(way, output.SortedTags(way.Tags), bodyMode&^output.ModeTags)
+		x.PrintWay(way, geometry.Null(), output.SortedTags(way.Tags), bodyMode&^output.ModeTags)
 	})
 	want := "  <way id=\"5\">\n    <nd ref=\"1\"/>\n  </way>\n"
 	if got != want {
@@ -157,7 +158,7 @@ func TestRelationMembers(t *testing.T) {
 		{Type: "way", Ref: 9, Role: ""},
 		{Type: "relation", Ref: 4, Role: "sub"},
 	}}
-	got := render(func(x *output.XML) { x.PrintRelation(rel, nil, bodyMode) })
+	got := render(func(x *output.XML) { x.PrintRelation(rel, geometry.Null(), nil, bodyMode) })
 	want := "  <relation id=\"2\">\n" +
 		"    <member type=\"node\" ref=\"1\" role=\"one\"/>\n" +
 		"    <member type=\"way\" ref=\"9\" role=\"\"/>\n" +
@@ -174,7 +175,7 @@ func TestUnknownMemberTypeIsCalledInvalid(t *testing.T) {
 	rel := datatypes.RelationSkeleton{ID: 1, Members: []datatypes.RelationMember{
 		{Type: "wombat", Ref: 1},
 	}}
-	got := render(func(x *output.XML) { x.PrintRelation(rel, nil, bodyMode) })
+	got := render(func(x *output.XML) { x.PrintRelation(rel, geometry.Null(), nil, bodyMode) })
 	if !strings.Contains(got, `type="invalid"`) {
 		t.Errorf("expected the invalid fallback, got %q", got)
 	}

@@ -1,9 +1,8 @@
 // Package output is the serialization layer: the Go analogue of the C++
 // engine's Output_Handler (frontend/output_handler.h) and its format
-// implementations (output_formats/). Until now this rewrite had no output
-// layer at all — every statement was tested by assertions on Set contents —
-// which is why `print` counted elements and printed nothing, and why the QL
-// front-end had to reject `out geom`/`bb`/`center`.
+// implementations (output_formats/). Until Phase 12 this rewrite had no
+// output layer at all — every statement was tested by assertions on Set
+// contents — which is why `print` counted elements and printed nothing.
 //
 // Handler is the seam. resource.Manager carries one, statements/print writes
 // through it, and the engine package installs one for a whole query run.
@@ -17,14 +16,19 @@
 // (which is also how areas and `out count`'s result are printed, exactly as
 // print.cc does it).
 //
+// Since Phase 16a that includes the geometry-bearing branches an OSM element
+// can reach: print_bounds' <bounds> and <center> (output_xml.cc:160-188), the
+// per-nd lat/lon of a way (287-306), and the per-member coordinates of a
+// relation with the nested <nd> form a way member then takes (309-365). The
+// GEOMETRY/BOUNDS/CENTER mode bits are what `out geom`/`bb`/`center` set, and
+// the geometry itself is a geometry.Geometry that statements/print builds.
+//
 // # What is deliberately absent
 //
-//   - Every geometry-bearing branch of output_xml.cc (<bounds>, <center>,
-//     <vertex>, <linestring>, <point>, per-nd and per-member coordinates,
-//     <group>). They need the Opaque_Geometry subsystem this rewrite has
-//     documented as missing since Phase 5. The GEOMETRY/BOUNDS/CENTER mode
-//     bits exist here with their real values, but nothing ever sets them —
-//     ql/script.go reports the gap when a query asks for them.
+//   - print_geometry (output_xml.cc:191-284) and its <group>, <linestring>,
+//     <vertex> and <point> elements. It is called from one place only, the
+//     Derived_Skeleton overload of print_item, so nothing but a derived
+//     element made by a geometry evaluator can reach it — Phase 16b.
 //   - The diff/augmented-diff machinery: Feature_Action, <action>, <old>,
 //     <new>, visible="false". It needs the version history Phase 7
 //     documented as missing.
@@ -33,7 +37,14 @@
 //     against; the others are additive work behind the same interface.
 //   - write_http_headers, since nothing here speaks CGI.
 //
-// # Two divergences inside what is ported
+// # Divergences inside what is ported
+//
+// PrintWay and PrintRelation take a geometry and PrintNode does not, where
+// every print_item overload takes one. The C++ passes a node's geometry
+// because Node_Skeleton stores only the lower half of its index-encoded
+// coordinate, so print.cc has to rebuild the pair (print.cc:264-268); a
+// datatypes.NodeSkeleton carries its own Lat and Lon, and a node's geometry
+// is always Point_Geometry of exactly those two numbers.
 //
 // Handler has an Err method, which Output_Handler has no counterpart for.
 // The C++ writes to std::cout and ignores write failures; this rewrite is a
@@ -60,15 +71,17 @@ import (
 	"sort"
 
 	"overpass-go/datatypes"
+	"overpass-go/geometry"
 )
 
 // Mode is the output-content bitmask, ported value-for-value from
 // Output_Mode (frontend/output_handler.h:27-45).
 type Mode uint32
 
-// The Output_Mode bit values. Geometry, Bounds and Center are ported for
-// fidelity but are never set by anything in this rewrite — see the package
-// doc.
+// The Output_Mode bit values. Geometry, Bounds and Center are what
+// `out geom`, `out bb` and `out center` set; note that `out geom` sets
+// Geometry *and* Bounds, as print.cc:117-118 does, so a way or a relation
+// printed with it carries a <bounds> element as well as its coordinates.
 const (
 	ModeID       Mode = 0x1
 	ModeCoords   Mode = 0x2
@@ -120,9 +133,17 @@ type Handler interface {
 	DisplayRemark(text string)
 	DisplayError(text string)
 
+	// PrintWay and PrintRelation take the geometry the output mode asked
+	// for, in the argument position Output_Handler::print_item puts it in.
+	// PrintNode does not: the C++ passes one because Node_Skeleton stores
+	// only the lower half of its index-encoded coordinate and print.cc has
+	// to rebuild the pair (print.cc:264-268), while a
+	// datatypes.NodeSkeleton carries its own Lat and Lon. A node's geometry
+	// is always Point_Geometry of exactly those two numbers, so the argument
+	// could only repeat them.
 	PrintNode(skel datatypes.NodeSkeleton, tags []Tag, mode Mode)
-	PrintWay(skel datatypes.WaySkeleton, tags []Tag, mode Mode)
-	PrintRelation(skel datatypes.RelationSkeleton, tags []Tag, mode Mode)
+	PrintWay(skel datatypes.WaySkeleton, geom geometry.Geometry, tags []Tag, mode Mode)
+	PrintRelation(skel datatypes.RelationSkeleton, geom geometry.Geometry, tags []Tag, mode Mode)
 
 	// PrintDerived prints a derived structure under its own element name.
 	// print.cc routes three different things through this one call: a

@@ -9,6 +9,7 @@ import (
 	"strconv"
 
 	"overpass-go/datatypes"
+	"overpass-go/geometry"
 )
 
 // XML writes the osm3s XML format. It is the port of Output_XML; where the
@@ -90,8 +91,8 @@ func (x *XML) PrintNode(skel datatypes.NodeSkeleton, tags []Tag, mode Mode) {
 }
 
 // PrintWay ports print_way (output_xml.cc:394-415) and the way overload of
-// print_members (287-306), minus its per-nd geometry coordinates.
-func (x *XML) PrintWay(skel datatypes.WaySkeleton, tags []Tag, mode Mode) {
+// print_members (287-306), per-nd geometry coordinates included.
+func (x *XML) PrintWay(skel datatypes.WaySkeleton, geom geometry.Geometry, tags []Tag, mode Mode) {
 	x.print("  <way")
 	if mode.Has(ModeID) {
 		x.print(" id=\"" + strconv.FormatUint(uint64(skel.ID), 10) + "\"")
@@ -99,10 +100,18 @@ func (x *XML) PrintWay(skel datatypes.WaySkeleton, tags []Tag, mode Mode) {
 	x.printMeta(mode, skel.Version, skel.Timestamp, skel.User)
 
 	innerPrinted := false
+	x.printBounds(geom, mode, &innerPrinted)
 	if mode.Has(ModeNDs) && len(skel.NodeRefs) > 0 {
 		x.openInner(&innerPrinted)
-		for _, ref := range skel.NodeRefs {
-			x.print("    <nd ref=\"" + strconv.FormatUint(uint64(ref), 10) + "\"/>\n")
+		// A non-nil Positions is has_faithful_way_geometry()
+		// (output_xml.cc:300); a known Position is way_pos_is_valid(i).
+		pos := geom.Positions()
+		for i, ref := range skel.NodeRefs {
+			x.print("    <nd ref=\"" + strconv.FormatUint(uint64(ref), 10) + "\"")
+			if i < len(pos) && pos[i].Known {
+				x.print(" lat=\"" + coord(pos[i].Lat) + "\" lon=\"" + coord(pos[i].Lon) + "\"")
+			}
+			x.print("/>\n")
 		}
 	}
 	x.printTags(tags, mode, &innerPrinted)
@@ -110,9 +119,9 @@ func (x *XML) PrintWay(skel datatypes.WaySkeleton, tags []Tag, mode Mode) {
 }
 
 // PrintRelation ports print_relation (output_xml.cc:418-441) and the
-// relation overload of print_members (309-365), minus its per-member
-// geometry coordinates and the resulting nested <nd> form for way members.
-func (x *XML) PrintRelation(skel datatypes.RelationSkeleton, tags []Tag, mode Mode) {
+// relation overload of print_members (309-365), its per-member coordinates
+// and the nested <nd> form of a way member included.
+func (x *XML) PrintRelation(skel datatypes.RelationSkeleton, geom geometry.Geometry, tags []Tag, mode Mode) {
 	x.print("  <relation")
 	if mode.Has(ModeID) {
 		x.print(" id=\"" + strconv.FormatUint(uint64(skel.ID), 10) + "\"")
@@ -120,20 +129,94 @@ func (x *XML) PrintRelation(skel datatypes.RelationSkeleton, tags []Tag, mode Mo
 	x.printMeta(mode, skel.Version, skel.Timestamp, skel.User)
 
 	innerPrinted := false
+	x.printBounds(geom, mode, &innerPrinted)
 	if mode.Has(ModeMembers) && len(skel.Members) > 0 {
 		x.openInner(&innerPrinted)
-		for _, m := range skel.Members {
+		// A non-nil Components is has_faithful_relation_geometry()
+		// (output_xml.cc:329, 336).
+		comps := geom.Components()
+		for i, m := range skel.Members {
 			x.print("    <member type=\"" + memberTypeName(m.Type) +
 				"\" ref=\"" + strconv.FormatUint(uint64(m.Ref), 10) +
-				"\" role=\"" + EscapeXML(m.Role) + "\"/>\n")
+				"\" role=\"" + EscapeXML(m.Role) + "\"")
+			var c geometry.Geometry
+			if i < len(comps) {
+				c = comps[i]
+			}
+			switch m.Type {
+			case "node":
+				// relation_pos_is_valid(i) is the component's has_center().
+				if p, ok := c.Center(); comps != nil && ok {
+					x.print(" lat=\"" + coord(p.Lat) + "\" lon=\"" + coord(p.Lon) + "\"")
+				}
+				x.print("/>\n")
+			case "way":
+				x.printWayMember(c.Positions())
+			default:
+				// A relation member, and anything the C++ enum does not
+				// cover, closes at once (output_xml.cc:361-362).
+				x.print("/>\n")
+			}
 		}
 	}
 	x.printTags(tags, mode, &innerPrinted)
 	x.closeElement("relation", innerPrinted)
 }
 
+// printWayMember closes a way member of a relation, porting
+// output_xml.cc:334-360. A way whose component holds no known position at all
+// closes as a plain <member/>; one that holds any opens and writes an <nd>
+// for every position, with the coordinates it knows and bare for the rest.
+func (x *XML) printWayMember(pos []geometry.Position) {
+	known := false
+	for _, p := range pos {
+		known = known || p.Known
+	}
+	if !known {
+		x.print("/>\n")
+		return
+	}
+	x.print(">\n")
+	for _, p := range pos {
+		if p.Known {
+			x.print("      <nd lat=\"" + coord(p.Lat) + "\" lon=\"" + coord(p.Lon) + "\"/>\n")
+		} else {
+			x.print("      <nd/>\n")
+		}
+	}
+	x.print("    </member>\n")
+}
+
+// printBounds ports print_bounds (output_xml.cc:160-188), which both
+// print_way and print_relation open their inner elements with. The two
+// branches are exclusive and in this order: BOUNDS wins when there is a
+// bounding box, and CENTER is reached either when BOUNDS was not asked for or
+// when the geometry has no box.
+//
+// print_node does not call it. A node needs neither element, because its own
+// lat/lon attributes already carry both answers.
+func (x *XML) printBounds(geom geometry.Geometry, mode Mode, innerPrinted *bool) {
+	if b, ok := geom.Bbox(); mode.Has(ModeBounds) && ok {
+		x.openInner(innerPrinted)
+		x.print("    <bounds minlat=\"" + coord(b.South) +
+			"\" minlon=\"" + coord(b.West) +
+			"\" maxlat=\"" + coord(b.North) +
+			"\" maxlon=\"" + coord(b.East) + "\"/>\n")
+		return
+	}
+	if p, ok := geom.Center(); mode.Has(ModeCenter) && ok {
+		x.openInner(innerPrinted)
+		x.print("    <center lat=\"" + coord(p.Lat) + "\" lon=\"" + coord(p.Lon) + "\"/>\n")
+	}
+}
+
 // PrintDerived ports Output_XML::print_item's Derived_Skeleton overload
-// (output_xml.cc:555-576), minus its geometry branch.
+// (output_xml.cc:555-576), minus its geometry branch. That branch is
+// print_geometry (191-284), whose <group>/<linestring>/<vertex>/<point>
+// elements only a geometry evaluator can produce — Phase 16b. print.cc hands
+// this printer a Null_Geometry for an area (318-323) and for a derived
+// element that carries none (326-332), which is every derived element today,
+// so PrintDerived still takes no geometry argument.
 func (x *XML) PrintDerived(typeName string, id datatypes.ObjectID, tags []Tag, mode Mode) {
 	x.print("  <" + typeName)
 	if mode.Has(ModeID) {
