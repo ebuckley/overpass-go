@@ -2094,6 +2094,23 @@ comparison against C++ output that it ran before this phase (302 at the time
 16a was written, 307 once Phase 15 merged), and they still pass, which is the
 check that the non-geometry output is untouched.
 
+**Correction, made when 16a was reviewed: two comparisons against C++ geometry
+output are possible after all, and `engine/geometry_cpp_test.go` now makes
+them.** The C++ suite's *area* group prints geometry, and although its queries
+need the area database this rewrite does not have, its *output* does not: each
+fixture shows a way or a relation rendered with `out geom`, which depends only
+on the elements and their coordinates. A store built by hand from the
+coordinates the fixture itself prints reproduces it exactly.
+`osm-3s_testing/expected/area/area_bbox.out` (one way) and `way_101_r.out`
+(five relations, with node members, way members and the bounds that fold them)
+both reproduce byte for byte, unchanged, on the first run. A third test pins
+the shape of `<center>` from `attic_updater/diff_clone_query.out`, whose own
+data does need the attic database. What these three pin is exactly what a
+hand-written expectation cannot: the attribute order and the seven-decimal
+formatting, that `<bounds>` comes before the node references and the tags come
+after, that a way member's `<nd>` carries no `ref` attribute where a way's own
+`<nd>` does, and that a relation's bounds fold every member.
+
 The tests most likely to be wrong, in order, are the two clipping ports (the
 `i += 2` skip of `Way_Bbox_Geometry_Store` is subtle, and an end-to-end case
 here corrected a hand-written expectation before it was committed), the
