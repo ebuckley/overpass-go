@@ -2219,3 +2219,226 @@ counterpart). The other leaf filters are done.
 `gofmt` / `go build ./...` / `go vet ./...` / `go test ./...` clean. No
 comparison count changed: the corpus exercises valid input, so it neither
 caught this nor moved.
+## Phase 16b — the geometry evaluators — done (2026-08-14)
+
+The other half of Phase 16. 16a made geometry visible for OSM elements; this
+makes it. `geom`, `pt`, `lstr`, `poly`, `center`, `trace`, `hull`, `length`,
+`gcat` and the `lrs_*` family are the last evaluators of the C++'s expression
+sub-language that this rewrite's data model can reach, and `<point>`,
+`<vertex>`, `<linestring>` and `<group>` are the last elements of its XML
+output.
+
+**It has a corpus, and that is the point of the phase.** 21 of `make`'s 133
+cases and 2 of `convert`'s 15 are spellable in QL and were blocked by nothing
+but geometry. All 23 pass, byte for byte, and `engine` now runs **330**
+comparisons against C++ output: 21 whole documents and 309 payloads.
+
+### What the corpus found in 16a's work: nothing
+
+This is worth saying plainly, because 16a said its four judgment calls were
+untested and named the two clipping ports as the likeliest to be wrong. The 23
+cases exercise `geometry`'s value type, its two `calc_bounds` rules, the
+component fold, the `Linestring`/`Partial_Way` distinction and the whole of
+`geomstore.ForWay`/`ForRelation` at `DetailFull` — make_110 folds a real node,
+way and relation together, and convert_11 does each of them separately. Every
+one reproduced on the first run. Not one line of 16a's code changed in this
+phase.
+
+The four judgment calls are still not *reached* by the corpus, which is a
+different statement from "checked and right": the empty-way bbox needs a way
+with no node references, and the unknown-position fold and the two clipping
+rules need `out bb` or `out geom` with an s/w/n/e box, which no case of `make`
+or `convert` has. They stand as 16a left them.
+
+### The package division, which was forced
+
+`datatypes.Derived` carries a `geometry.Geometry`, because a derived element's
+geometry is data that `make` wrote rather than something derived from
+coordinates — `Derived_Structure::get_geometry` in the C++. That makes
+`datatypes` import `geometry`, and `geometry` held builders that read a
+`datatypes` skeleton through a `store.Transaction`.
+
+So `geometry` was divided in two. The value type and the algorithms stayed,
+and now import nothing but `geo`; the builders moved to a new top-level
+package, **`geomstore`** (`ForNode`/`ForWay`/`ForRelation`/`Polyline`,
+`Detail`, and the two clipping rules). `statements/print` and
+`statements/around` are the only callers and changed one import each. Nothing
+about the builders themselves changed.
+
+### How a geometry-valued evaluator fits an interface built for strings
+
+The C++ splits the two in its type system: `return_type()` answers `string` or
+`geometry`, `get_string_task()` and `get_geometry_task()` build different
+tasks, and a `Return_Type_Checker` refuses an evaluator of the wrong kind
+while parsing. This rewrite has never ported `Return_Type_Checker`, and until
+this phase the reason was that every evaluator was string-valued and the check
+could not fail.
+
+The choice made here is the smallest one available: **an optional second
+interface.**
+
+```go
+type GeometryEvaluator interface {
+    Evaluator
+    EvalGeometry(rman *resource.Manager, ctx *EvalContext) (geometry.Geometry, bool)
+}
+```
+
+An evaluator with a geometry valuation implements both; every other evaluator
+implements only `Evaluator`; a caller that needs geometry finds out with a type
+assertion. `set-prop` in geometry mode does that, and `gcat`, `center`,
+`hull`, `trace`, `lstr` and `poly` do it to their children. The `bool` is the
+C++'s null `Opaque_Geometry*`, which is not the same as a `Null_Geometry`: a
+null pointer means "no answer" and every caller that folds several skips it,
+where a `Null_Geometry` is an answer that happens to be empty. `gcat` over an
+empty set gives the first, and `hull` of nothing gives the second.
+
+**The cost, stated plainly: a wrong-typed expression is a run-time silence
+rather than a parse error.** `make x(::geom=t["ref"])` records no static error
+here and simply sets no geometry, where the C++ refuses the query. In the
+other direction `make x(a=gcat(geom()))` gives an empty tag, and that half
+agrees with the C++, whose null `Eval_Task` reads as `""` too. Porting the
+checker would mean giving all forty-odd evaluators a return type and threading
+a checker through every maker, which is a change to a subsystem this phase
+does not otherwise touch. The one place the C++ tests a return type outside
+the checker — `lstr`'s and `poly`'s argument list, which reports "Every
+argument of lstr(...) must be a geometry evaluator" itself — *is* ported,
+because there the type assertion says exactly what `return_type() ==
+Statement::geometry` says.
+
+The string valuations of the geometry evaluators are the C++'s own and are odd
+on purpose. `geom()` reads as the fixed text `<Opaque_Geometry>`, `pt()` as
+`<Point_Geometry>`, `lstr()` as `<Linestring_Geometry>` and `poly()` as
+`<Polygon_Geometry>`; `center`, `trace`, `hull` and `gcat` have no string task
+at all, which reads as `""`.
+
+### What was built
+
+- `geometry/algorithms.go` — `Length` (core/geometry.cc:2118-2143), `Trace`
+  (2221-2285) and `Hull` (2482-2533), with the two `collect_components`
+  helpers and `Proto_Hull`, the spherical convex-hull walk.
+- `geometry/interpolate.go` — `interpolate_segment` (759-822) and the
+  `Interpolation_Collector` behind it (658-751): the step that replaces an
+  edge by the chain of points that follows the great circle. It is not
+  cosmetic. make_129 has a vertex at longitude 180 that no input had, and
+  make_130, whose edges are all a little shorter, has none.
+- `geometry/rhr.go` — `RHR_Polygon_Geometry`'s constructor (1482-1583) and
+  everything under it: `add_segment`, `replace_segment`, `try_intersect`,
+  `split_segments`, `collect_divertions`, `assemble_linestrings`,
+  `toggle_if_inside` and `RHR_Polygon_Area_Oracle`. Cut every ring at every
+  crossing, join the pieces back into closed rings, and turn each ring the way
+  the right-hand rule wants it.
+- `geometry/fourfield.go` — `core/four_field_index.{h,cc}`, the quadtree that
+  answers "is this point inside?" for the last of those steps. Its
+  `add_segment` and `to_string` are not ported: neither has a caller outside
+  the C++'s own test for the structure.
+- `geometry/geometry.go` — `KindFreePolygon` and `KindRHRPolygon`, the
+  `has_line_geometry`/`has_multiline_geometry`/`has_components` predicate
+  group with its accessors, `Partial_Way_Geometry`'s `valid_segments`, and the
+  point-list-of-lists `calc_bounds` (371-425).
+- `evaluator/geometry.go` — `GeometryEvaluator` and the nine evaluators, plus
+  `ElementGeometry`, which is `Set_With_Context`'s prefetched geometry pointer
+  computed on demand instead.
+- `evaluator/setlist.go` — the `lrs_*` family, which is not geometry at all
+  and arrives here only because 16a's handoff listed it as the last unported
+  evaluator file.
+- `output` — `print_geometry` (output_xml.cc:191-284) and its five branches.
+  `Handler.PrintDerived` grew the geometry argument 16a deliberately left off.
+- `statements/setprop` — `ModeGeometry`'s `Apply` is no longer a no-op. Its
+  signature became the C++'s: `Set_Prop_Task::process` takes a
+  `Derived_Structure&` and a `bool& id_set`, so `Apply` takes a
+  `*datatypes.Derived` and a `*bool` rather than a tag list, an id and a flag.
+
+### One divergence retired
+
+`lat()` and `lon()` answered for a node and "NaN" for everything else, because
+there was no geometry to read for anything else. Phase 11c wrote that down as
+"not a divergence"; with a geometry subsystem it became one. They now read the
+element's geometry center as `Lat_Eval_Task` does, so a way and a relation
+answer with their bounding box's center and a derived element with its own
+geometry's. The change is small — `propertyDefs` grew a `*resource.Manager`
+argument that only these two read — and it is untested against C++ output:
+`convert`'s "lat-lon" case is one of the nine whose name QL cannot spell.
+
+### Quirks preserved, each pinned by a test
+
+- `print_geometry`'s branches are exclusive and in an order that matters. A
+  compound never reaches the `<bounds>` branch however wide it is; a partial
+  way answers true to *both* line predicates and takes the `<vertex>` branch,
+  never the `<linestring>` one; and a `Bbox_Geometry` under `GEOMETRY` prints
+  a `<point>` at its center, because the fourth branch asks only
+  `has_center()`.
+- Its indent grows two spaces per nesting level — except the `<bounds>`
+  branch, which writes a fixed four spaces whatever the nesting is. The C++
+  reuses `print_bounds`' literal there.
+- An *empty* compound is not the same as no geometry. `gcat` over a set with
+  no geometry in it, and `trace` of an element that has none, both give a
+  compound of zero components, which prints as an element with a body and
+  nothing in it. The C++'s own convert_12 shows exactly that, and it is why
+  `HasComponents` is a separate question from `len(Components())`.
+- `Partial_Way_Geometry` opens its run list with an empty run whenever it has
+  any coordinate at all, so a way whose *first* position is missing answers
+  `has_line_geometry()` false even when everything after it is one unbroken
+  line.
+- `length()` answers "0" for a node, an area and a derived element without
+  looking at any geometry, so a derived element carrying a line still has
+  length "0". Its third branch skips a pair whose two ends are not both known,
+  so a gap contributes nothing rather than a jump across it.
+- `lstr` takes each child's *center*, and `poly` each child's *line*; a child
+  that has neither is dropped silently while the task list is built, so
+  `lstr(pt(1,2), t["ref"])` is a line of one point.
+- `pt` answers with a `Null_Geometry` for a coordinate out of range or not a
+  number, rather than with an error.
+- `trim` in `set_list_operators.cc:23-38` takes `to+1` characters where it
+  means `to-from+1`. When there is no leading whitespace the two agree; when
+  there is, `std::string` clamps the count at the end and the *trailing*
+  whitespace survives. `lrs_in("b", "a; b ;c")` is therefore "0".
+- `gcat` shares `aggregators.go`'s cost difference: the fold runs again on
+  each call, because this rewrite has no task-building phase to hold it.
+
+### The one case translated and left out
+
+`convert.test.cc` case 13 converts four relations. `convert` emits one derived
+element per source element in the order the source set yields them, which in
+the C++ is the tile index: relations 2, 6, 9 and 10 come out as 9, 6, 10, 2.
+This rewrite has no tile index (Phase 1) and yields them by id, so the same
+four elements come out in the other order and carry derived ids 1 to 4 in that
+other order. **Every one of the four traces is byte for byte what the C++
+produced** — only the order and therefore the ids differ. Comparing it would
+need a reduction that drops the ids and sorts the elements, which no case of
+this corpus uses and which would stop the case checking the one thing the
+corpus is for. It is not a geometry difference.
+
+The other 109 cases of `make` and 9 of `convert` are still out for the reason
+Phase 13a gave: their type names carry hyphens, which the QL tokenizer cannot
+spell, and the type name is the element name in the expected file.
+
+### Divergences from the C++
+
+- **The return-type check**, above. It is the one real divergence of this
+  phase.
+- **`poly` is unchecked against C++ output.** Every `make` case that builds
+  one is named "make-polygon" or "polygon-intersection", which QL cannot
+  spell. `hull` reaches the same right-hand-rule construction and is checked
+  by nine corpus cases, so what is unchecked is `poly`'s own argument handling
+  and the self-intersection splitting that a convex hull ring never triggers.
+  `TestRHRPolygonSplitsASelfIntersection` is the one test of that path: a bow
+  tie splits into two closed triangles that meet at a computed crossing.
+- `Four_Field_Index::add_segment` and `to_string` are not ported (above).
+
+### Status of 16b
+
+`gofmt` / `go build ./...` / `go vet ./...` / `go test ./...` clean. `engine`
+runs 330 comparisons against C++ output, up from 307. Coverage: `geometry`
+79.2%, `geomstore` 92.3%, `output` 96.6%, `evaluator` 75.2%, `engine` 100%.
+What `geometry` leaves uncovered is mostly `try_intersect`'s collinear branch
+and `replace_segment`'s four-tile case, which need a self-intersection that
+also crosses a tile boundary.
+
+**What the closing "what it cannot" list of Phase 12 no longer contains:** the
+geometry evaluators. What it still does, unchanged: `timeline`/`compare`
+(version history), `local` (localization layer), `(area:<ref>)` (by-id area
+database), `(pivot)` as a filter, `changed`'s bare/`auto` form, the
+per-*member* evaluators (`per_member`, `per_vertex`, `pos`, `role`, `mtype`,
+`ref`), `for`'s group key as `.into.val`, `uid()`/`changeset()`, and JSON and
+CSV output.

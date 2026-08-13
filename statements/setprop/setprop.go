@@ -15,10 +15,6 @@
 //
 // Documented simplifications (deliberate, not accidental):
 //
-//   - ModeGeometry (keytype="geometry") is accepted at construction time (no
-//     static error) but Apply is a complete no-op for it: datatypes.Derived
-//     deliberately has no geometry field (see its doc comment in
-//     datatypes/set.go), so there is nothing to write geometry into.
 //   - ModeID (keytype="id")'s Apply silently does nothing when the attached
 //     evaluator's EvalString doesn't parse as an unsigned 64-bit integer.
 //     This rewrite's evaluator language has no numeric type — only strings
@@ -152,17 +148,19 @@ func (s *Statement) From() string { return s.from }
 func (s *Statement) HasValue() bool { return s.value != nil }
 
 // Apply is the processing step make/convert calls per set-prop, once per
-// derived element being built. into/idSet/id are the accumulator state for
-// the element currently under construction; declaredKeys is the set of keys
-// explicitly claimed by sibling tag-mode set-props (make/convert's
-// declared_keys computation).
+// derived element being built. result is the element under construction and
+// idSet says whether an earlier prop already fixed its id — the pair
+// Set_Prop_Task::process takes (`Derived_Structure& result, bool& id_set`).
+// declaredKeys is the set of keys explicitly claimed by sibling tag-mode
+// set-props (make/convert's declared_keys computation).
 //
 // ctx is the source element this prop is being evaluated against, and is what
 // gives a prop's evaluator access to "the current element": `convert` passes
 // one per source element, and `make`, which has no source element, passes nil.
 // currentElementSetName is the older, named-set-based spelling of the same
 // idea, kept only as ModeGeneric's fallback (see that branch).
-func (s *Statement) Apply(rman *resource.Manager, ctx *evaluator.EvalContext, currentElementSetName string, into *datatypes.TagList, idSet *bool, id *datatypes.ObjectID, declaredKeys map[string]bool) {
+func (s *Statement) Apply(rman *resource.Manager, ctx *evaluator.EvalContext, currentElementSetName string, result *datatypes.Derived, idSet *bool, declaredKeys map[string]bool) {
+	into := &result.Tags
 	switch s.mode {
 	case ModeTag:
 		if s.key == "" {
@@ -190,12 +188,23 @@ func (s *Statement) Apply(rman *resource.Manager, ctx *evaluator.EvalContext, cu
 		}
 		parsed, err := strconv.ParseUint(s.value.EvalString(rman, ctx), 10, 64)
 		if err == nil {
-			*id = datatypes.ObjectID(parsed)
+			result.ID = datatypes.ObjectID(parsed)
 			*idSet = true
 		}
 
 	case ModeGeometry:
-		// No-op; see package doc comment.
+		// Set_Prop_Geometry_Task::process (set_prop.cc:517-587): whatever
+		// the child evaluates to becomes the element's geometry, and a child
+		// with no geometry valuation at all leaves the field alone — which
+		// is the C++'s null Eval_Geometry_Task, never handed to
+		// acquire_geometry.
+		ge, ok := s.value.(evaluator.GeometryEvaluator)
+		if !ok {
+			return
+		}
+		if geom, ok := ge.EvalGeometry(rman, ctx); ok {
+			result.Geom = geom
+		}
 
 	case ModeGeneric:
 		// An explicit "from" names a different set to copy tags out of, and

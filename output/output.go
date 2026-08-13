@@ -23,12 +23,15 @@
 // GEOMETRY/BOUNDS/CENTER mode bits are what `out geom`/`bb`/`center` set, and
 // the geometry itself is a geometry.Geometry that statements/print builds.
 //
+// Phase 16b added the other half: print_geometry (output_xml.cc:191-284) and
+// its <group>, <linestring>, <vertex> and <point> elements, which the
+// Derived_Skeleton overload of print_item is the only caller of. It is not
+// print_bounds with more branches — it has its own element vocabulary, it
+// recurses through a compound's components, and it carries an indent that
+// grows one level per nesting.
+//
 // # What is deliberately absent
 //
-//   - print_geometry (output_xml.cc:191-284) and its <group>, <linestring>,
-//     <vertex> and <point> elements. It is called from one place only, the
-//     Derived_Skeleton overload of print_item, so nothing but a derived
-//     element made by a geometry evaluator can reach it — Phase 16b.
 //   - The diff/augmented-diff machinery: Feature_Action, <action>, <old>,
 //     <new>, visible="false". It needs the version history Phase 7
 //     documented as missing.
@@ -148,8 +151,9 @@ type Handler interface {
 	// PrintDerived prints a derived structure under its own element name.
 	// print.cc routes three different things through this one call: a
 	// `make`/`convert` result, an area (as type name "area"), and `out
-	// count`'s synthetic "count" element.
-	PrintDerived(typeName string, id datatypes.ObjectID, tags []Tag, mode Mode)
+	// count`'s synthetic "count" element. Only the first can carry a
+	// geometry; print.cc:318-323 hands an area a Null_Geometry outright.
+	PrintDerived(typeName string, id datatypes.ObjectID, geom geometry.Geometry, tags []Tag, mode Mode)
 
 	// Err reports the first write failure the handler met, or nil. See the
 	// package doc for why this method has no counterpart in the C++.

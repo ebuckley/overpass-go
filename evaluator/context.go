@@ -13,8 +13,15 @@ import "overpass-go/datatypes"
 // Way_Geometry_Store, and a user-id-to-name map). In this rewrite tags and
 // metadata are fields of the skeleton itself and travel with the set (see
 // datatypes.WaySkeleton's doc comment, and PLAN.md's Phase 3 note on that
-// difference), and there is no geometry subsystem at all — so the whole
-// struct collapses to "which element, under which Index".
+// difference), so the whole struct collapses to "which element, under which
+// Index".
+//
+// The geometry pointer has no field here either, but for a different reason:
+// a geometry is built on demand rather than fetched in advance, so what the
+// C++ keeps as a prefetched pointer this rewrite computes when an evaluator
+// asks. ElementGeometry (geometry.go) is that computation, and it needs the
+// store.Transaction as well as the context, which is why it is a function
+// beside EvalContext rather than a method on it.
 //
 // A nil *EvalContext means "no current element". That is the state `if` and
 // `retro` evaluate in, and it matches if.cc:67 / retro.cc:62, which call

@@ -5,8 +5,10 @@
 // value of "ref" if all elements agree on it.
 //
 // Six of the seven are here: u(), set(), min(), max(), sum() and count().
-// gcat() (Evaluator_Geom_Concat_Value, "eval-geom-concat") is not, because it
-// combines geometries and there is no geometry subsystem.
+// The seventh, gcat() (Evaluator_Geom_Concat_Value, "eval-geom-concat"),
+// is in geometry.go, because it folds geometries rather than strings and
+// therefore has a Geometry_Aggregator where these have a Value_Aggregator.
+// Phase 14 left it out for want of a geometry subsystem; Phase 16b added it.
 //
 // Shape difference, deliberate, and the same one operators.go makes: C++ gives
 // each aggregator its own class through the Evaluator_Aggregator_Syntax<

@@ -15,8 +15,15 @@
 //
 //   - `Return_Type_Checker`. Every C++ maker is handed a checker for the
 //     return type its caller needs (string / container / geometry) and
-//     rejects itself when it can't produce it. Every evaluator here is
-//     string-valued, so the check would always pass.
+//     rejects itself when it can't produce it. Until Phase 16b every
+//     evaluator here was string-valued, so the check would always have
+//     passed. It no longer would: a geometry-valued evaluator is one that
+//     implements evaluator.GeometryEvaluator, and an expression can now put
+//     the wrong kind where a caller needs the other. That is a run-time
+//     silence here rather than a parse error — see evaluator/geometry.go's
+//     doc comment, which states the cost. The one place the C++ tests a
+//     return type outside the checker, lstr's and poly's argument list, *is*
+//     ported (evaluator/ql_geometry.go).
 //   - `QL_Context`'s element-context half. The C++ has five contexts; three
 //     of them (elem_eval_possible / member_eval_possible vs. the rest) exist
 //     to reject an evaluator that reads "the current element" where there is

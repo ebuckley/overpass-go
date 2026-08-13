@@ -1,4 +1,4 @@
-// The convert corpus: 3 of the 15 cases of the C++ suite's convert.test.cc,
+// The convert corpus: 5 of the 15 cases of the C++ suite's convert.test.cc,
 // translated to QL. See unittests_test.go for how this corpus works and what
 // it compares.
 //
@@ -27,14 +27,34 @@
 // missing, but a statement tree the C++'s own query language cannot express.
 // The C++ suite reaches it because its drivers bypass the parser.
 //
-// Several of the twelve are blocked a second time over, and would be even
-// with a spellable name: cases 7, 9 and 10 count set contents with
-// Evaluator_Set_Count, the aggregator shape Phase 11f deferred; cases 11 to
-// 13 build geometry (Evaluator_Geometry, Evaluator_Trace) and print it with
-// `out geom`; case 14 makes a point geometry in its second half; and case 15
-// uses the per-member evaluators. What cases 4 to 6 do cover is the whole of
-// the tag half: the generic copy, an added tag, two deleted tags, the order
-// they come out in, and both spellings of `into`.
+// Several of the nine are blocked a second time over, and would be even with
+// a spellable name: cases 7, 9 and 10 count set contents with
+// Evaluator_Set_Count, the aggregator shape Phase 11f deferred; case 14 makes
+// a point geometry in a "lat-lon" type; and case 15 uses the per-member
+// evaluators.
+//
+// Phase 16b added cases 11 and 12, whose types are "geometry" and "trace" and
+// which were blocked only by the geometry subsystem. They pin what the make
+// corpus cannot: `convert` runs its properties once per *source* element, so
+// each of them shows geom() and trace() applied to a real node, way and
+// relation one at a time rather than folded together.
+//
+// # Case 13 is translated and left out, and the reason is not geometry
+//
+// It converts four *relations*, and `convert` emits one derived element per
+// source element in the order the source set yields them. In the C++ that
+// order is the tile index: relations 2, 6, 9 and 10 come out as 9, 6, 10, 2.
+// This rewrite has no tile index (PLAN.md, Phase 1) and yields them by id, so
+// the same four elements come out as 2, 6, 9, 10 and carry derived ids 1 to 4
+// in that other order. Every one of the four traces is byte for byte what the
+// C++ produced — only their order and therefore their ids differ. Comparing
+// it would need a reduction that drops the ids and sorts the elements, which
+// no case of this corpus uses and which would stop the case from checking the
+// one thing the corpus is for.
+//
+// What cases 4 to 6 cover is the whole of the tag half: the generic copy, an
+// added tag, two deleted tags, the order they come out in, and both spellings
+// of `into`.
 package engine_test
 
 import (
@@ -86,6 +106,22 @@ var convertCases = []unitCase{
 			`{ generic; extra_key="extra_value"; delete node_key; delete number }; print`,
 		ql: prepare(7, 14, "1000", "some_set") +
 			` .some_set convert rewrite ::=::, extra_key="extra_value", !node_key, !number; out;`,
+	}, {
+		// The geometry of each source element in turn: a node's point, a
+		// way's line, a relation's compound of one component per member, and
+		// the made element's, which is none at all — id 6 prints
+		// self-closing.
+		n:  11,
+		cc: `prepare(8, 14, 1000); convert geometry ::geom=geom(); print geometry=full`,
+		ql: prepare(8, 14, "1000", "") + ` convert geometry ::geom=geom(); out geom;`,
+	}, {
+		// trace() of one element at a time. Node 2 and node 3 each trace to
+		// themselves, way 2 to its one line, and relation 2 to its members'
+		// points; the made element traces to an empty compound, which prints
+		// as an element with a body and nothing in it.
+		n:  12,
+		cc: `prepare(2, 3, 1000); convert trace ::geom=trace(geom()); print geometry=full`,
+		ql: prepare(2, 3, "1000", "") + ` convert trace ::geom=trace(geom()); out geom;`,
 	},
 }
 

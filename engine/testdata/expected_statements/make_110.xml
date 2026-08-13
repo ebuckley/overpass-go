@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<osm>
+  <geometry id="2">
+    <group>
+      <point lat="51.0125000" lon="7.1875000"/>
+    </group>
+    <group>
+      <point lat="51.0125000" lon="7.3375000"/>
+    </group>
+    <group>
+      <vertex lat="51.0375000" lon="7.1875000"/>
+      <vertex lat="51.0375000" lon="7.2125000"/>
+    </group>
+    <group>
+      <group>
+        <point lat="51.0125000" lon="7.0125000"/>
+      </group>
+      <group>
+        <vertex lat="51.0375000" lon="7.0125000"/>
+        <vertex lat="51.0375000" lon="7.0375000"/>
+      </group>
+      <group>
+        <point lat="51.0125000" lon="7.0375000"/>
+      </group>
+      <group>
+        <vertex lat="51.0375000" lon="7.0375000"/>
+        <vertex lat="51.0375000" lon="7.0625000"/>
+      </group>
+      <group>
+        <point lat="51.0375000" lon="7.0375000"/>
+      </group>
+      <group>
+        <vertex lat="51.0125000" lon="7.0375000"/>
+        <vertex lat="51.0375000" lon="7.0375000"/>
+      </group>
+      <group>
+        <point lat="51.0375000" lon="7.0125000"/>
+      </group>
+      <group>
+        <vertex lat="51.0625000" lon="7.0875000"/>
+        <vertex lat="51.0875000" lon="7.0875000"/>
+      </group>
+      <group>
+        <point lat="51.0125000" lon="7.0125000"/>
+      </group>
+    </group>
+    <group>
+      <vertex lat="51.0040000" lon="7.0025000"/>
+      <vertex lat="51.0050000" lon="7.0025000"/>
+      <vertex lat="51.0050000" lon="7.0015000"/>
+    </group>
+  </geometry>
+</osm>

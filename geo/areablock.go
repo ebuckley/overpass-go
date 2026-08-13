@@ -67,6 +67,14 @@ func ILon(lon float64) int32 {
 	return int32(lon*10000000 - 0.5)
 }
 
+// LatOf is the inverse of ILat: ::lat(uint32 ilat)
+// (index_computations.h:1294-1297).
+func LatOf(ilat uint32) float64 { return float64(ilat)/10000000 - 91.0 }
+
+// LonOf is the inverse of ILon: ::lon(int32 ilon)
+// (index_computations.h:1325-1328).
+func LonOf(ilon int32) float64 { return float64(ilon) / 10000000 }
+
 // spread keeps the high 16 bits of v and moves them into the odd bit
 // positions of the result, the inner half of ::ll_upper
 // (index_computations.h:59-82).

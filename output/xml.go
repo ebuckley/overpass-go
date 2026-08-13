@@ -211,21 +211,82 @@ func (x *XML) printBounds(geom geometry.Geometry, mode Mode, innerPrinted *bool)
 }
 
 // PrintDerived ports Output_XML::print_item's Derived_Skeleton overload
-// (output_xml.cc:555-576), minus its geometry branch. That branch is
-// print_geometry (191-284), whose <group>/<linestring>/<vertex>/<point>
-// elements only a geometry evaluator can produce — Phase 16b. print.cc hands
-// this printer a Null_Geometry for an area (318-323) and for a derived
-// element that carries none (326-332), which is every derived element today,
-// so PrintDerived still takes no geometry argument.
-func (x *XML) PrintDerived(typeName string, id datatypes.ObjectID, tags []Tag, mode Mode) {
+// (output_xml.cc:555-576), geometry branch included. print.cc hands this
+// printer a Null_Geometry for an area (318-323) and the derived element's own
+// geometry when it has one (326-332).
+func (x *XML) PrintDerived(typeName string, id datatypes.ObjectID, geom geometry.Geometry, tags []Tag, mode Mode) {
 	x.print("  <" + typeName)
 	if mode.Has(ModeID) {
 		x.print(" id=\"" + strconv.FormatUint(uint64(id), 10) + "\"")
 	}
 
 	innerPrinted := false
+	x.printGeometry(geom, mode, &innerPrinted, "    ")
 	x.printTags(tags, mode, &innerPrinted)
 	x.closeElement(typeName, innerPrinted)
+}
+
+// printGeometry ports print_geometry (output_xml.cc:191-284): the geometry of
+// a *derived* element, which is the only element whose geometry is data
+// rather than coordinates read back out of the store.
+//
+// It is a different function from printBounds, not a variant of it. Its five
+// branches are exclusive and tried in this order — components, one line,
+// several lines, a center, a bbox, a center again — so a compound never
+// reaches the <bounds> branch however wide it is, and a partial way, which
+// answers true to both line predicates, takes the <vertex> branch and never
+// the <linestring> one.
+//
+// The indent grows by two spaces for each level of nesting, which is why a
+// group inside a group is indented further. The <bounds> branch is the one
+// exception: it writes a fixed four-space indent whatever the nesting is,
+// which is the C++'s own inconsistency (it reuses print_bounds' literal).
+func (x *XML) printGeometry(geom geometry.Geometry, mode Mode, innerPrinted *bool, indent string) {
+	switch {
+	case mode.Has(ModeGeometry) && geom.HasComponents():
+		x.openInner(innerPrinted)
+		for _, c := range geom.Components() {
+			x.print(indent + "<group>\n")
+			x.printGeometry(c, mode, innerPrinted, indent+"  ")
+			x.print(indent + "</group>\n")
+		}
+
+	case mode.Has(ModeGeometry) && geom.HasLineGeometry():
+		x.openInner(innerPrinted)
+		for _, p := range geom.LineGeometry() {
+			x.print(indent + "<vertex lat=\"" + coord(p.Lat) + "\" lon=\"" + coord(p.Lon) + "\"/>\n")
+		}
+
+	case mode.Has(ModeGeometry) && geom.HasMultilineGeometry():
+		x.openInner(innerPrinted)
+		for _, line := range geom.MultilineGeometry() {
+			x.print(indent + "<linestring>\n")
+			for _, p := range line {
+				x.print(indent + "  <vertex lat=\"" + coord(p.Lat) +
+					"\" lon=\"" + coord(p.Lon) + "\"/>\n")
+			}
+			x.print(indent + "</linestring>\n")
+		}
+
+	default:
+		if p, ok := geom.Center(); mode.Has(ModeGeometry) && ok {
+			x.openInner(innerPrinted)
+			x.print(indent + "<point lat=\"" + coord(p.Lat) + "\" lon=\"" + coord(p.Lon) + "\"/>\n")
+			return
+		}
+		if b, ok := geom.Bbox(); mode.Has(ModeBounds) && ok {
+			x.openInner(innerPrinted)
+			x.print("    <bounds minlat=\"" + coord(b.South) +
+				"\" minlon=\"" + coord(b.West) +
+				"\" maxlat=\"" + coord(b.North) +
+				"\" maxlon=\"" + coord(b.East) + "\"/>\n")
+			return
+		}
+		if p, ok := geom.Center(); mode.Has(ModeCenter) && ok {
+			x.openInner(innerPrinted)
+			x.print(indent + "<center lat=\"" + coord(p.Lat) + "\" lon=\"" + coord(p.Lon) + "\"/>\n")
+		}
+	}
 }
 
 // printTags ports print_tags (output_xml.cc:143-157).

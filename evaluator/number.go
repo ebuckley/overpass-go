@@ -292,3 +292,9 @@ func toString(v float64) string {
 // int64ToString ports to_string<int64>, which needs none of toString's
 // special cases.
 func int64ToString(v int64) string { return strconv.FormatInt(v, 10) }
+
+// fixedToString ports fixed_to_string (data/utils.h:55-61): std::fixed with
+// setprecision(precision), which is Go's 'f' format at the same precision.
+func fixedToString(v float64, precision int) string {
+	return strconv.FormatFloat(v, 'f', precision, 64)
+}

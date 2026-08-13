@@ -55,7 +55,8 @@ func (r *recorder) PrintRelation(_ datatypes.RelationSkeleton, g geometry.Geomet
 	r.relGeom, r.mode = g, m
 }
 
-func (r *recorder) PrintDerived(string, datatypes.ObjectID, []output.Tag, output.Mode) {}
+func (r *recorder) PrintDerived(string, datatypes.ObjectID, geometry.Geometry, []output.Tag, output.Mode) {
+}
 
 // recordGeometry runs a print statement with the given attributes over one
 // way and one relation, and returns what the handler was given.

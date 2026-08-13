@@ -13,8 +13,15 @@
 //   - operators.go — the twelve infix operators, the two prefix operators and
 //     the ternary operator.
 //   - aggregators.go — the evaluators that read a whole named set instead of
-//     the current element: min, max, sum, set, u and count.
-//   - ql.go — the QL makers that build all of the above from parsed text.
+//     the current element: min, max, sum, set, u, count and (in geometry.go)
+//     gcat.
+//   - setlist.go — the lrs_* family, which reads a tag value as a
+//     semicolon-separated set.
+//   - geometry.go — the evaluators whose value is a geometry rather than a
+//     string: geom, pt, lstr, poly, center, trace, hull and gcat, plus
+//     length, which reads a geometry and answers with a number.
+//   - ql.go and ql_geometry.go — the QL makers that build all of the above
+//     from parsed text.
 //
 // The structural simplification that runs through all of it: the C++ splits
 // evaluation into Prepare_Task_Context (fetch a whole set's tags/metadata/
@@ -24,13 +31,17 @@
 // call. See PLAN.md's Phase 4b section for how this started and its Phase 11
 // section for what changed.
 //
-// Still NOT implemented, each because it needs something this rewrite does not
-// have: every geometry evaluator (geom/center/hull/length/lrs_*/pt/lstr/poly/
-// per_vertex, and gcat, the one aggregator that combines geometries rather
-// than strings — there is no geometry field on a derived element and no
-// geometry subsystem at all). The per-member evaluators (per_member/
-// per_vertex/pos/role/mtype/ref) need the member-position context that
-// EvalContext deliberately omits.
+// Still NOT implemented: the per-member evaluators (per_member, per_vertex,
+// pos, role, mtype, ref), which need the member-position context that
+// EvalContext deliberately omits. Everything else of the C++'s expression
+// sub-language that this rewrite's data model can reach is here — Phase 16b
+// added the geometry evaluators and the lrs_* family, which were the last of
+// the list.
+//
+// A geometry-valued evaluator implements GeometryEvaluator as well as
+// Evaluator. That is this rewrite's stand-in for the C++'s two return types
+// and its Return_Type_Checker; read geometry.go's doc comment for the choice
+// and for what it costs.
 //
 // This package must not import overpass-go/statements/... — the statements
 // import this package, not the reverse.
