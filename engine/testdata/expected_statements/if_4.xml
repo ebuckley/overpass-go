@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<osm>
+  <way id="3">
+    <nd ref="43"/>
+    <nd ref="44"/>
+    <tag k="way_key" v="way_few"/>
+  </way>
+</osm>

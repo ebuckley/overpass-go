@@ -1151,6 +1151,7 @@ a bare `"2020"` is a valid date), and its invalid answer is `"NaD"` — which, l
   evaluate an inner evaluator over every element of a *named set* and combine the results, so they
   need per-set iteration inside an evaluator plus the `.`-rooted QL dispatch that spells
   `.setname.count(…)` — which ql/value.go still does not port. `gcat` additionally needs geometry.
+  *(Phase 14 landed all of these but `gcat`, which still needs geometry.)*
 - **The geometry evaluators** (`geom`, `center`, `hull`, `length`, the `lrs_*` family, `pt`/`lstr`/
   `poly`, `per_vertex`; geometry_endomorphisms.h, explicit_geometry.h, item_geometry.h) — blocked
   on the same missing geometry subsystem this rewrite has documented since Phase 5.
@@ -1414,7 +1415,7 @@ see spec §3.3 item 1. Static-error/attribute-validation tests and quirk-pinning
 parity against the existing C++ `expected/` fixtures (spec §3.3 item 4) is the integration-level
 backstop once a phase's statements are wired to real data access.
 
-## Phase 13 — The C++ per-statement test corpus — 13a, 13b done (2026-08-13)
+## Phase 13 — The C++ per-statement test corpus — 13a-13c done (2026-08-13)
 
 `engine/unittests_test.go` (the harness) and one file for each driver
 translated so far. No engine code changed: this phase is verification only.
@@ -1669,4 +1670,92 @@ untranslated for want of effort.
 
 `gofmt` / `go build ./...` / `go vet ./...` / `go test ./...` clean. `engine`
 now runs 293 comparisons against C++ output: 21 whole documents and 272
+payloads.
+
+## Phase 14 — The aggregators — done (2026-08-13)
+
+`evaluator/aggregators.go` ports aggregators.h/.cc, and `ql/value.go` grew the
+"." branch of `create_evaluator` that the aggregators need. Six of the seven
+are here: `u()`, `set()`, `min()`, `max()`, `sum()` and `count()`. This is the
+last part of the C++ expression sub-language that does not need geometry, and
+Phase 11f deferred it for one concrete reason — an aggregator reads a *named
+set* rather than the current element, which needs both per-set iteration inside
+an evaluator and a QL dispatch form no other evaluator uses.
+
+### What an aggregator is
+
+`Evaluator_Aggregator` runs its one child evaluator once per element of its
+input set and folds the results into a single string. `min(id())` is the
+smallest id in the default set; `foo.u(t["ref"])` is the one value of "ref" in
+set `foo`, or "< multiple values found >" if the elements disagree. `count()`
+is the odd one out in the C++ too (`Evaluator_Set_Count` is not an
+`Evaluator_Aggregator`): it has no child evaluator, only a bare type word, and
+counts elements rather than folding values.
+
+### The one behavior difference, which is a cost difference
+
+The C++ computes the aggregate once. `get_string_task` walks the set, folds it
+and returns a `Const_Eval_Task` holding the answer, which the enclosing
+expression then reads once per element. This rewrite has no task-building
+phase — `EvalString` is the whole contract, by the Phase 4b decision recorded
+in the `evaluator` package doc — so the set is walked again on every call. The
+answer is identical, because evaluating an expression never writes a set. The
+cost is not: an aggregator inside a filter is O(filtered elements x aggregated
+elements) rather than the sum of the two. Nothing in the corpus notices, since
+every case aggregates over a set of one, and the fix if something ever does is
+a per-run cache keyed by the statement, not a change of shape.
+
+### The three quirks worth knowing
+
+**max's statement name is "eval-umax", not "eval-max"** (aggregators.h:290).
+Preserved, like every other C++ name.
+
+**min and max degrade their type gracefully, and the three folds run in
+parallel.** While the fold is still on the int64 rung, each value updates the
+integer, the double *and* the string result. So the first value that is not an
+integer demotes the fold to double and there is already a complete double fold
+waiting; the first that is not a number at all demotes it to string, with a
+complete string fold waiting. That is why `min("10", "a")` is `"10"` — a
+lexicographic minimum, not a numeric one — and why the ladder only ever climbs.
+The comparison is written as `std::min`'s own `v < running` and `std::max`'s own
+`running < v`, not as one negated test, because the two differ exactly where
+neither holds: `"NaN"` does parse as a double, loses both comparisons, and
+therefore leaves the running result standing rather than replacing it.
+
+**sum starts on the int64 rung rather than on "no type yet", and has no string
+rung at all.** The sum of an empty set is therefore `"0"` where the minimum of
+one is `""`, and one non-numeric value makes the whole sum `"NaN"`.
+
+### The QL side
+
+`try_parse_input_set` (aggregators.cc:151-189) and the "." branch of
+`Statement::Factory::create_evaluator` (statement.cc:241-262). The
+`setname.func(...)` form parses as a "." node whose left child is the set name
+and whose right child is the "(" node — a shape `ql/tree.go` has built since
+Phase 10b, and `Token_Node_Ptr`'s Assert* helpers have always assumed, but
+which nothing dispatched on until now. `count`'s type word is read straight off
+the tree rather than parsed as an evaluator, which is what the C++ does too.
+
+`gcat()` is not ported: it folds geometries, not strings, and needs the
+geometry subsystem. It is the only member of aggregators.h left out.
+
+### What the corpus gained
+
+Nine cases, and one whole driver. `engine/unittests_if_test.go` is new — all 6
+cases of if.test.cc, which Phase 13a could not start because every one of them
+builds an `Evaluator_Min_Value` — and `query` 157-159 (the `u()` filter) close
+the last gap in that driver, so query is now 178 of 178. `make` and `convert`
+gain nothing: their aggregator cases are named "min-value", "union-value",
+"count-from-default" and friends, and a hyphen still cannot be written in a
+type name (13b).
+
+### What is left of the C++ suite
+
+`polygon_query` 5 (the geometry disagreement), `convert` 12 and `make` 130 (the
+type-name rule). The aggregator gap is closed.
+
+### Status
+
+`gofmt` / `go build ./...` / `go vet ./...` / `go test ./...` clean. `engine`
+now runs 302 comparisons against C++ output: 21 whole documents and 281
 payloads.

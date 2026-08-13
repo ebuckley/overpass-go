@@ -18,12 +18,12 @@
 // present" rather than "the value is empty", which is the same distinction
 // `["k"]` and `["k"="v"]` make in QL.
 //
-// # The three cases that are not here
+// # All 178 cases are here
 //
-// perform_filter_from_previous_element (157, 158, 159) compares a tag of the
-// element against Evaluator_Union_Value over a tag of a set built earlier —
-// the `u()` aggregator that Phase 11f deferred. Every other case of the 178
-// is translated and compared.
+// Phase 13c left three of them out: perform_filter_from_previous_element
+// (157, 158, 159) compares a tag of the element against Evaluator_Union_Value
+// over a tag of a set built earlier, and the `u()` aggregator did not exist
+// until Phase 14. It does now, so the corpus is complete.
 package engine_test
 
 import (
@@ -267,10 +267,6 @@ var queryMultiBboxCases = []unitCase{
 }
 
 // --- the filter helpers ---------------------------------------------------
-//
-// perform_filter_from_previous_element (cases 157-159) is not here: its
-// filter compares against Evaluator_Union_Value, the `u()` aggregator that
-// Phase 11f deferred.
 
 var queryFilterCases = []unitCase{
 	{n: 151, cc: `perform_filter_with_bbox(node, filter node_key_5==node_value_5, s12.5 n35 w-15 e45)`,
@@ -295,6 +291,22 @@ var queryFilterCases = []unitCase{
 			tagEquals("node_key_15", "node_value_15") + `; out;`},
 }
 
+// perform_filter_from_previous_element (query.test.cc:725-813) builds the one
+// filter that reads a set instead of the element: an id-query puts one element
+// in "_", and the query then keeps every element whose key1 tag equals the
+// key2 tag of *that* element. `u()` is what reduces the set to one value.
+var queryPreviousElementCases = []unitCase{
+	{n: 157, cc: `id-query node 14; query node { has-kv node_key_11 + filter u(t[node_key_7]) == t[node_key_11] }`,
+		ql: `node(14); node` + kv("node_key_11", "") +
+			`(if: u(t["node_key_7"]) == t["node_key_11"]); out;`},
+	{n: 158, cc: `id-query way 14; query way { has-kv way_key_11 + filter u(t[way_key_7]) == t[way_key_11] }`,
+		ql: `way(14); way` + kv("way_key_11", "") +
+			`(if: u(t["way_key_7"]) == t["way_key_11"]); out;`},
+	{n: 159, cc: `id-query relation 14; query relation { has-kv relation_key_11 + filter u(t[relation_key_7]) == t[relation_key_11] }`,
+		ql: `rel(14); rel` + kv("relation_key_11", "") +
+			`(if: u(t["relation_key_7"]) == t["relation_key_11"]); out;`},
+}
+
 func TestQueryUnitCases(t *testing.T) {
 	var cases []unitCase
 	cases = append(cases, queryTagCases...)
@@ -302,6 +314,7 @@ func TestQueryUnitCases(t *testing.T) {
 	cases = append(cases, queryRegexCases...)
 	cases = append(cases, queryMultiBboxCases...)
 	cases = append(cases, queryFilterCases...)
+	cases = append(cases, queryPreviousElementCases...)
 	cases = append(cases, queryRecurseCases...)
 	cases = append(cases, queryRoleRecurseCases...)
 	cases = append(cases, queryIDCases...)

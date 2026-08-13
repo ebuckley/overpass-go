@@ -12,6 +12,8 @@
 //     built on, ported from data/utils.h.
 //   - operators.go — the twelve infix operators, the two prefix operators and
 //     the ternary operator.
+//   - aggregators.go — the evaluators that read a whole named set instead of
+//     the current element: min, max, sum, set, u and count.
 //   - ql.go — the QL makers that build all of the above from parsed text.
 //
 // The structural simplification that runs through all of it: the C++ splits
@@ -23,12 +25,12 @@
 // section for what changed.
 //
 // Still NOT implemented, each because it needs something this rewrite does not
-// have: the aggregators (count/min/max/sum/set/u/gcat), the unary functions
-// (abs/number/is_number/date/suffix/trace) and string endomorphisms, and every
-// geometry evaluator (geom/center/hull/length/lrs_*/pt/lstr/poly/per_vertex —
-// there is no geometry field on a derived element and no geometry subsystem at
-// all). The per-member evaluators (per_member/per_vertex/pos/role/mtype/ref)
-// need the member-position context that EvalContext deliberately omits.
+// have: every geometry evaluator (geom/center/hull/length/lrs_*/pt/lstr/poly/
+// per_vertex, and gcat, the one aggregator that combines geometries rather
+// than strings — there is no geometry field on a derived element and no
+// geometry subsystem at all). The per-member evaluators (per_member/
+// per_vertex/pos/role/mtype/ref) need the member-position context that
+// EvalContext deliberately omits.
 //
 // This package must not import overpass-go/statements/... — the statements
 // import this package, not the reverse.

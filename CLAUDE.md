@@ -78,7 +78,9 @@ Data moves in one direction through these layers:
   `number.go` (the string/number/boolean coercion rules everything else is
   built on), `operators.go` (the infix, prefix, and ternary operators),
   `properties.go` (`id()`, `type()`, the `count_*` family, and friends),
-  `endomorphisms.go` (`number()`, `abs()`, `date()`, and friends), `ql.go`
+  `endomorphisms.go` (`number()`, `abs()`, `date()`, and friends),
+  `aggregators.go` (`min()`, `max()`, `sum()`, `set()`, `u()`, `count()` — the
+  evaluators that read a named set instead of the current element), `ql.go`
   (the QL makers). Read its package doc comment for what is deliberately
   absent.
 - `statements/*` — one package for each statement. Each package registers
@@ -188,11 +190,11 @@ failed. In `engine` the whole pipeline *is* the subject, so the rule does not
 apply.
 
 **When you change what a statement produces**, run `go test ./engine/`. Those
-293 cases are the only check that a change still agrees with the real Overpass
+302 cases are the only check that a change still agrees with the real Overpass
 API, and every one of them compares against output the C++ itself produced,
 not against anything this repository generated. They come from two corpora:
 21 whole-document cases against the C++ suite's checked-in fixtures
-(`golden_test.go`), and 272 payload cases against the expected files of the
+(`golden_test.go`), and 281 payload cases against the expected files of the
 C++'s own per-statement unit tests (`unittests_test.go` and its per-driver
 files). Each file's doc comment says where its fixtures came from and how to
 regenerate them.
