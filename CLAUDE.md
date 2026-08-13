@@ -165,11 +165,13 @@ surprises:
   subsystem.
 - Areas are the contents of a usual named set. There is no area database with
   an index by id, so `type="area"` in `id-query` and `query` gives no results.
-- Membership of a way in `polygon-query` is "any member node is inside", not a
-  true geometry intersection, and it does not filter relations at all.
-  `bbox-query` and `around` were the same until their corpora caught it
-  (Phases 13b and 13c); both now use the C++'s own segment-intersection test
-  for ways and its own member test for relations.
+- The three spatial filters — `around`, `bbox-query` and `polygon-query` —
+  all began as "a way is inside when any member node is inside, and a relation
+  is never filtered". Each corpus caught it in turn (Phases 13b, 13c and 15),
+  and all three now use the C++'s own segment tests for ways and its own
+  member test for relations. `polygon-query` goes further: since Phase 15 it
+  carries the whole quadtile machinery of the C++ (`geo/areablock.go`),
+  because a border point and a date-line edge have no right answer without it.
 
 **Test style.** Each package tests itself with a fixed attribute map, an
 in-memory `resource.Manager`, and assertions on the contents of the `Set` —
@@ -190,11 +192,11 @@ failed. In `engine` the whole pipeline *is* the subject, so the rule does not
 apply.
 
 **When you change what a statement produces**, run `go test ./engine/`. Those
-302 cases are the only check that a change still agrees with the real Overpass
+307 cases are the only check that a change still agrees with the real Overpass
 API, and every one of them compares against output the C++ itself produced,
 not against anything this repository generated. They come from two corpora:
 21 whole-document cases against the C++ suite's checked-in fixtures
-(`golden_test.go`), and 281 payload cases against the expected files of the
+(`golden_test.go`), and 286 payload cases against the expected files of the
 C++'s own per-statement unit tests (`unittests_test.go` and its per-driver
 files). Each file's doc comment says where its fixtures came from and how to
 regenerate them.

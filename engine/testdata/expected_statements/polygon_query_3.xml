@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<osm>
+  <node id="5010" lat="32.7500000" lon="-105.7500000">
+    <tag k="node_key_15" v="node_value_15"/>
+    <tag k="node_key_5" v="node_value_5"/>
+  </node>
+  <node id="5050" lat="33.2500000" lon="-105.7500000">
+    <tag k="node_key_5" v="node_value_5"/>
+  </node>
+  <node id="5090" lat="33.7500000" lon="-105.7500000">
+    <tag k="node_key_5" v="node_value_5"/>
+  </node>
+  <node id="5130" lat="34.2500000" lon="-105.7500000">
+    <tag k="node_key_15" v="node_value_15"/>
+    <tag k="node_key_5" v="node_value_5"/>
+  </node>
+  <node id="5170" lat="34.7500000" lon="-105.7500000">
+    <tag k="node_key_11" v="node_value_471"/>
+    <tag k="node_key_5" v="node_value_5"/>
+  </node>
+  <node id="5210" lat="35.2500000" lon="-105.7500000">
+    <tag k="node_key_5" v="node_value_5"/>
+  </node>
+  <node id="5250" lat="35.7500000" lon="-105.7500000">
+    <tag k="node_key_15" v="node_value_15"/>
+    <tag k="node_key_5" v="node_value_5"/>
+    <tag k="node_key_7" v="node_value_0"/>
+  </node>
+</osm>

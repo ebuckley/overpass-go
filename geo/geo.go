@@ -1,12 +1,17 @@
 // Package geo implements the geometry math shared by the geo-filtering
-// statements (bbox-query, polygon-query, around): great-circle distance,
-// cartesian conversion, bbox matching with antimeridian handling, and
-// ray-casting point-in-polygon. Formulas and constants are taken verbatim
-// from src/overpass_api/core/geometry.cc and statements/{bbox_query,
-// coord_query}.h so distances/areas match the C++ engine's numbers exactly,
-// even though the tile-indexed acceleration structures those files also
-// contain (Aligned_Segment, Area_Block) are not reproduced here — see
-// PLAN.md for that documented simplification.
+// statements (bbox-query, polygon-query, around, area-query, coord-query):
+// great-circle distance, cartesian conversion, bbox matching with
+// antimeridian handling, and ray-casting point-in-polygon. Formulas and
+// constants are taken verbatim from src/overpass_api/core/geometry.cc and
+// statements/{bbox_query,coord_query}.h so distances/areas match the C++
+// engine's numbers exactly.
+//
+// This file holds the math that works on plain lat/lon degrees. areablock.go
+// holds the second half, the quadtile machinery (Aligned_Segment, Area_Block,
+// check_area_block and friends) that polygon-query needs: Phase 2 read it as
+// nothing but an acceleration structure and left it out, and Phase 15 found
+// that the answer depends on it. Read that file's doc comment for what it
+// decides and for the two integer quirks it keeps.
 package geo
 
 import "math"
@@ -198,14 +203,16 @@ func BboxIntersectsSegment(from, to Point, south, north, west, east float64) boo
 }
 
 // PointInPolygon reports whether point is inside the closed polygon defined
-// by edges (the edge from the last point back to the first is implicit, as
-// in polygon_query.cc). This is a standard even-odd ray-casting test; it is
-// mathematically the same crossing-count algorithm as
-// Coord_Query_Statement::check_area_block (which casts along lines of
-// constant longitude and toggles on latitude-crossings — the axes are
-// swapped relative to the textbook x/y presentation below, which is
-// immaterial to the result), just without that function's tile-indexed
-// segment storage.
+// by edges (the edge from the last point back to the first is implicit). This
+// is a standard even-odd ray-casting test.
+//
+// It is the approximate stand-in for check_area_block that PointInRings, and
+// through it statements/areaquery and statements/coordquery, still use: the
+// same crossing-count idea, but on raw degrees, with no tile walk, no
+// north-closing of a tile row, and no border case. polygon-query used it too
+// until Phase 15 and does not any more — a point exactly on the border is
+// outside here and inside there, which is precisely what its corpus caught.
+// See areablock.go for the real thing.
 func PointInPolygon(point Point, edges []Point) bool {
 	inside := false
 	n := len(edges)

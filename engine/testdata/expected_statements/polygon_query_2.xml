@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<osm>
+  <node id="3200" lat="78.8750000" lon="103.5000000">
+    <tag k="node_key_5" v="node_value_5"/>
+  </node>
+  <node id="6361" lat="49.7500000" lon="-119.2500000"/>
+</osm>

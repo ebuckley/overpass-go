@@ -1,0 +1,73 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<osm>
+  <node id="5008" lat="32.7500000" lon="-108.7500000"/>
+  <node id="5009" lat="32.7500000" lon="-107.2500000"/>
+  <node id="5010" lat="32.7500000" lon="-105.7500000">
+    <tag k="node_key_15" v="node_value_15"/>
+    <tag k="node_key_5" v="node_value_5"/>
+  </node>
+  <node id="5047" lat="33.2500000" lon="-110.2500000">
+    <tag k="node_key_7" v="node_value_1"/>
+  </node>
+  <node id="5048" lat="33.2500000" lon="-108.7500000"/>
+  <node id="5049" lat="33.2500000" lon="-107.2500000">
+    <tag k="node_key_11" v="node_value_460"/>
+  </node>
+  <node id="5050" lat="33.2500000" lon="-105.7500000">
+    <tag k="node_key_5" v="node_value_5"/>
+  </node>
+  <node id="5051" lat="33.2500000" lon="-104.2500000"/>
+  <node id="5086" lat="33.7500000" lon="-111.7500000"/>
+  <node id="5087" lat="33.7500000" lon="-110.2500000"/>
+  <node id="5088" lat="33.7500000" lon="-108.7500000"/>
+  <node id="5089" lat="33.7500000" lon="-107.2500000">
+    <tag k="node_key_7" v="node_value_1"/>
+  </node>
+  <node id="5090" lat="33.7500000" lon="-105.7500000">
+    <tag k="node_key_5" v="node_value_5"/>
+  </node>
+  <node id="5091" lat="33.7500000" lon="-104.2500000"/>
+  <node id="5092" lat="33.7500000" lon="-102.7500000"/>
+  <node id="5126" lat="34.2500000" lon="-111.7500000">
+    <tag k="node_key_11" v="node_value_467"/>
+  </node>
+  <node id="5127" lat="34.2500000" lon="-110.2500000"/>
+  <node id="5128" lat="34.2500000" lon="-108.7500000"/>
+  <node id="5129" lat="34.2500000" lon="-107.2500000"/>
+  <node id="5130" lat="34.2500000" lon="-105.7500000">
+    <tag k="node_key_15" v="node_value_15"/>
+    <tag k="node_key_5" v="node_value_5"/>
+  </node>
+  <node id="5131" lat="34.2500000" lon="-104.2500000">
+    <tag k="node_key_7" v="node_value_1"/>
+  </node>
+  <node id="5132" lat="34.2500000" lon="-102.7500000"/>
+  <node id="5166" lat="34.7500000" lon="-111.7500000">
+    <tag k="node_key_7" v="node_value_0"/>
+  </node>
+  <node id="5167" lat="34.7500000" lon="-110.2500000"/>
+  <node id="5168" lat="34.7500000" lon="-108.7500000"/>
+  <node id="5169" lat="34.7500000" lon="-107.2500000"/>
+  <node id="5170" lat="34.7500000" lon="-105.7500000">
+    <tag k="node_key_11" v="node_value_471"/>
+    <tag k="node_key_5" v="node_value_5"/>
+  </node>
+  <node id="5171" lat="34.7500000" lon="-104.2500000"/>
+  <node id="5172" lat="34.7500000" lon="-102.7500000"/>
+  <node id="5207" lat="35.2500000" lon="-110.2500000"/>
+  <node id="5208" lat="35.2500000" lon="-108.7500000">
+    <tag k="node_key_7" v="node_value_0"/>
+  </node>
+  <node id="5209" lat="35.2500000" lon="-107.2500000"/>
+  <node id="5210" lat="35.2500000" lon="-105.7500000">
+    <tag k="node_key_5" v="node_value_5"/>
+  </node>
+  <node id="5211" lat="35.2500000" lon="-104.2500000"/>
+  <node id="5248" lat="35.7500000" lon="-108.7500000"/>
+  <node id="5249" lat="35.7500000" lon="-107.2500000"/>
+  <node id="5250" lat="35.7500000" lon="-105.7500000">
+    <tag k="node_key_15" v="node_value_15"/>
+    <tag k="node_key_5" v="node_value_5"/>
+    <tag k="node_key_7" v="node_value_0"/>
+  </node>
+</osm>

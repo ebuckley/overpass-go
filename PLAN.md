@@ -58,15 +58,20 @@ surface immediately once `query` (Phase 3) lands.
 - No real tile-index (`Uint32_Index`/`Uint31_Index`) computation yet. Statements deposit
   results under `datatypes.UnindexedBucket` rather than a real spatial bucket key.
 - `polygon-query`'s point-in-polygon is a direct ray-cast over the raw edge list
-  (mathematically equivalent to `check_area_block`), not the tile-indexed
-  `Aligned_Segment`/`Area_Block` machinery, which exists purely for performance at
-  production data scale.
+  (believed mathematically equivalent to `check_area_block`), not the tile-indexed
+  `Aligned_Segment`/`Area_Block` machinery, which was read as existing purely for
+  performance at production data scale.
+  **Phase 15 overturned this.** The tile walk is not an optimization: it is where a
+  border point and a date-line edge get their answer. `geo/areablock.go` now holds the
+  whole of it and `polygon-query` uses nothing else. `geo.PointInPolygon` stays, for
+  `area-query` and `coord-query`, and is still the approximation described above.
 - Way membership in `bbox-query`/`polygon-query`/`around` is approximated as "any member
   node matches" rather than true segment/geometry intersection (`Bbox_Double::intersects`,
   `intersects_inner`). Relations aren't geometry-filtered at all yet (no member resolution).
-  **Phase 13b lifted both for `around`**, whose corpus has a case the approximation cannot
-  pass: it now uses the C++'s own segment-intersection and relation-member tests. The two
-  others are unchanged.
+  **Phases 13b, 13c and 15 lifted both, for `around`, `bbox-query` and `polygon-query` in
+  that order**: each statement's own corpus has a case the approximation cannot pass, and
+  each now uses the C++'s own segment test and its own relation-member test. Nothing is
+  left of this simplification in the three spatial filters.
   `id-query`'s `type="area"` is accepted but yields no results — no area-DB backend exists
   (tracked for Phase 6).
 - `around`'s cheap prefilter uses a direct expanded-bbox test per center/segment instead of
@@ -306,7 +311,9 @@ convention (only way/relation pivots produce offset ids — pivot ids `≤ 2.4e9
 skipped by both `makearea` and `pivot`, a deliberately shared, matching gap), no `ref`
 (explicit single-area-id) attribute on `area-query` (needs a by-id index), no true
 segment/polygon intersection for way membership (same "any member node inside" approximation
-Phase 2's bbox-query/around/polygon-query already established).
+Phase 2's bbox-query/around/polygon-query already established — those three have since
+dropped it, in Phases 13b, 13c and 15; `area-query` and `coord-query` still hold it,
+because no corpus of theirs has yet asked otherwise).
 
 Independent review (subagent, no shared context with the implementer) hand-traced the
 ring-chaining algorithm against a scrambled-input-order case (found correct) and the id-offset
@@ -1477,6 +1484,7 @@ an edge or a corner), and a polygon that crosses the date line covers a
 different area (case 2 wants 2 nodes and gets 157). Neither is a translation
 artifact. Fixing them is geometry work, not corpus work, so the cases are
 named in `unittests_geo_test.go`'s doc comment and left out until then.
+(Phase 15 did that geometry work; all five pass now.)
 
 **`if` cannot be translated at all.** All six of its cases build
 `Evaluator_Min_Value`, and the aggregators are the part of the evaluator
@@ -1535,7 +1543,9 @@ cartesian `intersect` (around.cc:646-661) and `segmentInside` ports the
 segment overload of `is_inside` (around.cc:906-933), so around now uses the
 C++'s own test. `bbox-query` and `polygon-query` still use the approximation;
 their own corpora have no way or relation case, and the simplification stays
-recorded for them.
+recorded for them. (Wrong about the corpora, as it turned out: `query`'s cases
+took it off `bbox-query` in 13c, and `polygon_query` 4 and 5 took it off the
+last one in Phase 15.)
 
 ### What the convert corpus cost, and why it is 3 cases and not 15
 
@@ -1622,7 +1632,7 @@ between two nodes) and 30, 31 and 153 (which returned every relation the tag
 filter allowed, 6626 lines against 3213). `geo.BboxIntersectsSegment` ports
 Bbox_Double::intersects (core/geometry.cc:60-114) and the way and relation
 tests port Bbox_Filter (data/bbox_filter.cc:106-198). Only `polygon-query`
-still holds the approximation.
+still holds the approximation, and Phase 15 took it off that one too.
 
 **`recurse` had no query-constraint filter.** A query with two criteria
 intersects them: the ones that did not supply the candidates cut them down.
@@ -1752,10 +1762,135 @@ type name (13b).
 ### What is left of the C++ suite
 
 `polygon_query` 5 (the geometry disagreement), `convert` 12 and `make` 130 (the
-type-name rule). The aggregator gap is closed.
+type-name rule). The aggregator gap is closed. (Phase 15 closed the geometry
+one as well, so only the type-name rule is left.)
 
 ### Status
 
 `gofmt` / `go build ./...` / `go vet ./...` / `go test ./...` clean. `engine`
 now runs 302 comparisons against C++ output: 21 whole documents and 281
+payloads.
+
+## Phase 15 — polygon-query — done (2026-08-13)
+
+`geo/areablock.go` (new) and a rewritten `statements/polygonquery`, plus the
+5 cases of polygon_query.test.cc in `engine/unittests_geo_test.go`. 5 new
+cases, 307 comparisons in `engine` altogether. This is the last of the three
+spatial filters to shed the Phase 2 approximations, and the only one whose
+corpus proved that a piece Phase 2 called "purely a performance structure" is
+in fact the thing that decides the answer.
+
+### What was wrong
+
+Phase 13a translated all five cases and left them out because two of them
+failed. Phase 2's `polygon-query` was 137 lines against `polygon_query.cc`'s
+565, and it replaced the whole tile walk with `geo.PointInPolygon`, an
+even-odd ray cast over the raw edge list.
+
+**A node exactly on the border was outside.** Case 1 wants 37 nodes and got
+31; the six missing ones all sat on an edge or a corner. There is no epsilon
+that fixes this: the C++ answer comes from `check_area_block`, which reports
+a distinct HIT state for a point on the chain, and from the `add_border` flag
+its callers pass.
+
+**A polygon that crosses the date line covered a different area.** Case 2
+wants 2 nodes and got 157. The edge from 49.75N 119.25W to 78.875N 103.5E is
+cut at +-180 degrees by `Area::calc_aligned_segments`, not drawn the long way
+round, and the ray cast knew nothing about that.
+
+**Way membership was still "any member node is inside", and relations were
+not filtered at all.** Known since Phase 2 and never measured. Cases 4 and 5
+measure it: 492 and 3215 lines of expected output, of ways and relations that
+the wedge polygon cuts between their nodes.
+
+### What was ported
+
+All of it, bit for bit, because the arithmetic is the specification:
+
+- the quadtile index computations (index_computations.h:59-107, 1218-1330):
+  `ILat`, `ILon`, `LLUpper`, `LLLower`, `ILatOf`, `ILonOf`;
+- `Area::calc_aligned_segments` and its two helpers (type_area.h:34-215),
+  which cut each polygon edge at every tile border and handle the date line;
+- `add_segment_blocks` (polygon_query.cc:161-221), which closes each tile row
+  to the north so that a tile the border never touches still knows whether it
+  is inside;
+- `Coord_Query_Statement::check_area_block` (coord_query.cc:87-181), the point
+  test, with its HIT and its two toggle bits;
+- `add_way_to_area_blocks` (collect_members.cc:796-836), which cuts a way into
+  the same tiles;
+- `intersects_inner` and `has_inner_points` (area_query.cc:649-819), the
+  way-segment against area-segment tests;
+- `collect_nodes` with its `add_border` flag (polygon_query.cc:342-407) and
+  `collect_ways` with its `ways_inside` map (polygon_query.cc:410-541);
+- the constraint's relation half (polygon_query.cc:104-127) over
+  `filter_relations_expensive` (collect_members.h:692-730).
+
+The C++ does filter relations here, and the answer to "check for yourself" is
+that it filters them differently from `bbox-query`: it does not test a member
+against the polygon directly, it filters the member nodes and the member ways
+with **add_border off** and keeps the relation when one of them survives. A
+member relation is not looked at, as everywhere else.
+
+### The three quirks kept on purpose
+
+**`calc_aligned_segments` overflows an int32 on every date-line edge.** It
+adds 3,600,000,000 to a negative longitude, giving a `uint64` above 2^31, and
+hands it to an `int32` parameter. The value wraps and the split point of the
+edge moves, so the polygon covers an area no correct formula would give. Case
+2's two expected nodes are that area, not the correct one. `wrapToInt32` makes
+the wrap explicit rather than accidental.
+
+**`ordered_intersects_inner` subtracts one unsigned latitude from another
+before it makes a double of the difference**, so a negative difference wraps
+to a value near 2^32. Kept.
+
+**A way point exactly on the polygon border does not put the way in.** The
+node loop of `collect_ways` tests `state & (TOGGLE_EAST | TOGGLE_WEST)`,
+which a HIT never sets, and `add_border` does not reach that loop at all —
+unlike the node loop of `collect_nodes`, where it decides everything.
+
+Two more things that look like quirks are not, and are written down in
+`geo/areablock.go` so that nobody re-derives them: `ILonOf` called with only
+the low 8 bits of an index returns a longitude carrying a 0x80000000 bias,
+which is why `intersects_inner` compares `uint32` longitudes and why
+`has_inner_points` adds the bias back after halving; and `AddSegmentBlocks`
+inserts into the map it is walking, which is safe in the C++ because a more
+northern tile always has a bigger index. The Go port keeps a sorted key slice
+and advances the cursor when a key lands behind it, which is what the
+`std::map` iterator does.
+
+### What the corpus cost
+
+Almost nothing, and one detail that is not cosmetic. The five cases are two
+polygons and three statements, translated the same way `bbox_query`'s eight
+were: the driver's own arithmetic, repeated with `pattern_size = 40` and
+formatted with `%.7f`. The detail is the trailing space. The C++ driver ends
+its bounds string with one, and its own constructor then reports "an even
+number of float values must be provided" — an `istringstream` loop that always
+tries one pair too many. The C++ test driver never asks `has_static_error`, so
+it runs anyway; `engine.RunQL` executes nothing after a static error, which is
+the contract in CLAUDE.md. The translated bounds have no trailing space and
+describe the same polygon. This is the same shape of contract difference that
+13a found with id 0, and again in this rewrite's favor.
+
+### What is left
+
+`polygon-query` still has no tile index to read ranges from, so `calc_ranges`,
+`filter_ways_by_ranges` and `filter_relations_by_ranges` are absent: they are
+prefilters, and the exact test that follows them gives the same answer without
+them. Areas are absent because the C++ marks its own area filtering "TODO" in
+both halves of the constraint. Attic data is absent as everywhere.
+
+`geo.PointInPolygon` stays where it is. `area-query` and `coord-query` still
+use it through `PointInRings`, and they still hold the Phase 2 approximation
+it embodies — no tile walk, no north-closing, no border case. Their corpora
+have not asked otherwise. `geo.go`'s doc comment says so at the function.
+
+Of the C++ suite, only the type-name rule is left: `convert` 12 and `make`
+130, blocked because a hyphen cannot be written in a QL element type.
+
+### Status
+
+`gofmt` / `go build ./...` / `go vet ./...` / `go test ./...` clean. `engine`
+now runs 307 comparisons against C++ output: 21 whole documents and 286
 payloads.
