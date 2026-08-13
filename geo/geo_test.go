@@ -121,3 +121,50 @@ func TestSegmentsIntersectCollinear(t *testing.T) {
 		t.Fatal("expected collinear arcs to report no intersection")
 	}
 }
+
+func TestBboxIntersectsSegmentCrossingCorner(t *testing.T) {
+	// A diagonal that passes through the box without an endpoint inside it.
+	from, to := Point{Lat: -5, Lon: -5}, Point{Lat: 15, Lon: 15}
+	if !BboxIntersectsSegment(from, to, 0, 10, 0, 10) {
+		t.Fatal("expected a diagonal through the box to intersect")
+	}
+}
+
+func TestBboxIntersectsSegmentPassingBy(t *testing.T) {
+	from, to := Point{Lat: -5, Lon: 50}, Point{Lat: 15, Lon: 50}
+	if BboxIntersectsSegment(from, to, 0, 10, 0, 10) {
+		t.Fatal("expected a segment east of the box not to intersect")
+	}
+}
+
+func TestBboxIntersectsSegmentBothEndpointsBelow(t *testing.T) {
+	from, to := Point{Lat: -5, Lon: 0}, Point{Lat: -1, Lon: 10}
+	if BboxIntersectsSegment(from, to, 0, 10, 0, 10) {
+		t.Fatal("expected a segment wholly south of the box not to intersect")
+	}
+}
+
+// An antimeridian-crossing box (east < west) takes the "or" branch.
+func TestBboxIntersectsSegmentAntimeridianBox(t *testing.T) {
+	from, to := Point{Lat: 5, Lon: 179}, Point{Lat: 5, Lon: 179.5}
+	if !BboxIntersectsSegment(from, to, 0, 10, 170, -170) {
+		t.Fatal("expected a segment inside an antimeridian box to intersect")
+	}
+	away, awayTo := Point{Lat: 5, Lon: 0}, Point{Lat: 5, Lon: 10}
+	if BboxIntersectsSegment(away, awayTo, 0, 10, 170, -170) {
+		t.Fatal("expected a segment far from an antimeridian box not to intersect")
+	}
+}
+
+// A segment that crosses the antimeridian has one longitude pushed past 180,
+// which is the case the three-way comparisons at the end of the port exist
+// for.
+func TestBboxIntersectsSegmentCrossingTheAntimeridian(t *testing.T) {
+	from, to := Point{Lat: 5, Lon: 179}, Point{Lat: 5, Lon: -179}
+	if !BboxIntersectsSegment(from, to, 0, 10, 170, -170) {
+		t.Fatal("expected a segment across the antimeridian to meet a box that spans it")
+	}
+	if BboxIntersectsSegment(from, to, 0, 10, 0, 10) {
+		t.Fatal("expected a segment across the antimeridian not to meet a box near zero")
+	}
+}

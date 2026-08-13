@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<osm>
+  <way id="2">
+    <nd ref="42"/>
+    <nd ref="43"/>
+    <tag k="way_key" v="way_few"/>
+    <tag k="way_key_2/4" v="way_value_0"/>
+  </way>
+  <relation id="1">
+    <member type="node" ref="1" role="one"/>
+    <member type="node" ref="42" role="two"/>
+    <tag k="relation_key" v="relation_few"/>
+    <tag k="relation_key_2/4" v="relation_value_1"/>
+  </relation>
+</osm>

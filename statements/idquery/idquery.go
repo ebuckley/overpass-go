@@ -7,7 +7,6 @@
 package idquery
 
 import (
-	"fmt"
 	"slices"
 	"strconv"
 	"strings"
@@ -46,8 +45,15 @@ func New(lineNumber int, attributes map[string]string, gs *statement.GlobalSetti
 
 	switch s.typ {
 	case "node", "way", "relation", "area":
+	case "":
+		// No type of its own, which id_query.cc:64-65 spells `type = 0`.
+		// The criterion maker produces this for the four combined element
+		// types (nwr/nw/wr/nr): there the enclosing query says what to
+		// fetch, and the id-query only contributes its ids. Execute
+		// produces nothing for it, as the C++'s own execute() does.
 	default:
-		gs.Errors.AddStaticError(fmt.Sprintf("id-query: type must be one of node/way/relation/area, got %q.", s.typ))
+		gs.Errors.AddStaticError(`For the attribute "type" of the element "id-query"` +
+			` the only allowed values are "node", "way", "relation", or "area".`)
 	}
 
 	ref, _ := strconv.ParseInt(full["ref"], 10, 64)

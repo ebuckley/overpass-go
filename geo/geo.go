@@ -138,6 +138,65 @@ func BboxMatches(lat, lon, south, north, west, east float64) bool {
 			(east < west && (lon >= west-eps || lon <= east+eps)))
 }
 
+// BboxIntersectsSegment reports whether the segment from -> to meets the bbox
+// [south,north] x [west,east], porting Bbox_Double::intersects
+// (core/geometry.cc:60-114). The method is to clip the segment to the
+// latitude band first: an endpoint outside the band is moved along the
+// segment to the band's edge, and if both endpoints are on the same side of
+// the band there is nothing to test. What is left is a pure longitude
+// overlap, computed on longitudes that the antimeridian handling may have
+// pushed above 180 degrees, which is why each comparison has three cases.
+//
+// Unlike BboxMatches this has no epsilon, as in the C++.
+func BboxIntersectsSegment(from, to Point, south, north, west, east float64) bool {
+	fromLon, toLon := from.Lon, to.Lon
+	if from.Lon < 0 && to.Lon-from.Lon > 180 {
+		fromLon += 360
+	}
+	if to.Lon < 0 && from.Lon-to.Lon > 180 {
+		toLon += 360
+	}
+
+	deltaFrom := 0.0
+	if from.Lat < south {
+		if to.Lat < south {
+			return false
+		}
+		deltaFrom = (toLon - fromLon) * (south - from.Lat) / (to.Lat - from.Lat)
+	} else if from.Lat > north {
+		if to.Lat > north {
+			return false
+		}
+		deltaFrom = (toLon - fromLon) * (north - from.Lat) / (to.Lat - from.Lat)
+	}
+
+	if to.Lat < south {
+		toLon += (fromLon - toLon) * (south - to.Lat) / (from.Lat - to.Lat)
+	} else if to.Lat > north {
+		toLon += (fromLon - toLon) * (north - to.Lat) / (from.Lat - to.Lat)
+	}
+	fromLon += deltaFrom
+
+	minLon, maxLon := math.Min(fromLon, toLon), math.Max(fromLon, toLon)
+	if west <= east {
+		switch {
+		case maxLon < 180:
+			return minLon <= east && maxLon >= west
+		case minLon > 180:
+			return minLon-360 <= east && maxLon-360 >= west
+		}
+		return minLon <= east && maxLon-360 >= west
+	}
+
+	switch {
+	case maxLon < 180:
+		return minLon <= east || maxLon >= west
+	case minLon > 180:
+		return minLon-360 <= east || maxLon-360 >= west
+	}
+	return true
+}
+
 // PointInPolygon reports whether point is inside the closed polygon defined
 // by edges (the edge from the last point back to the first is implicit, as
 // in polygon_query.cc). This is a standard even-odd ray-casting test; it is

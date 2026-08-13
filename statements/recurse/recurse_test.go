@@ -627,3 +627,81 @@ func TestMissingFromSetYieldsEmptyResult(t *testing.T) {
 		t.Fatalf("expected empty result when `from` set doesn't exist, got %+v", got)
 	}
 }
+
+// --- the query constraint's filter ---------------------------------------
+
+// A recursion used as a second criterion inside a query has to cut the
+// candidates down to what it would itself have produced
+// (Recurse_Constraint::filter, recurse.cc:686-820). Without it a query with
+// two recursions returns the first one's result rather than the intersection,
+// which is what the query corpus's double-recurse cases caught.
+func TestConstraintFilterCheapKeepsOnlyWhatTheRecursionProduces(t *testing.T) {
+	tx := baseFixture()
+	gs := newGS()
+	rman := newRman(gs, tx)
+
+	// The input is way 10, whose nodes are 1, 2 and 3.
+	input := datatypes.NewSet()
+	input.Ways[datatypes.UnindexedBucket] = []datatypes.WaySkeleton{{ID: 10, NodeRefs: []datatypes.ObjectID{1, 2, 3}}}
+	putSet(rman, "_", input)
+
+	s := New(1, map[string]string{"type": "way-node"}, gs)
+	set := datatypes.NewSet()
+	set.Nodes[datatypes.UnindexedBucket] = []datatypes.NodeSkeleton{{ID: 1}, {ID: 4}}
+	// A way in the candidates goes: way-node produces nodes and nothing else.
+	set.Ways[datatypes.UnindexedBucket] = []datatypes.WaySkeleton{{ID: 11}}
+
+	s.QueryConstraint().FilterCheap(rman, set)
+
+	if got := nodeIDsOf(set); len(got) != 1 || got[0] != 1 {
+		t.Fatalf("expected only node 1 to survive, got %v", got)
+	}
+	if got := wayIDsOf(set); len(got) != 0 {
+		t.Fatalf("expected no ways to survive a way-node recursion, got %v", got)
+	}
+}
+
+// "down" and "down-rel" filter nothing at all (recurse.cc:695-696).
+func TestConstraintFilterCheapLeavesDownAlone(t *testing.T) {
+	tx := baseFixture()
+	gs := newGS()
+	rman := newRman(gs, tx)
+	putSet(rman, "_", datatypes.NewSet())
+
+	s := New(1, map[string]string{"type": "down"}, gs)
+	set := datatypes.NewSet()
+	set.Nodes[datatypes.UnindexedBucket] = []datatypes.NodeSkeleton{{ID: 1}, {ID: 4}}
+
+	s.QueryConstraint().FilterCheap(rman, set)
+
+	if got := nodeIDsOf(set); len(got) != 2 {
+		t.Fatalf("expected down to filter nothing, got %v", got)
+	}
+}
+
+// "up" and "up-rel" filter the ways but leave the relations alone
+// (recurse.cc:816-817).
+func TestConstraintFilterCheapLeavesRelationsAloneForUp(t *testing.T) {
+	tx := baseFixture()
+	gs := newGS()
+	rman := newRman(gs, tx)
+
+	input := datatypes.NewSet()
+	input.Nodes[datatypes.UnindexedBucket] = []datatypes.NodeSkeleton{{ID: 4}}
+	putSet(rman, "_", input)
+
+	s := New(1, map[string]string{"type": "up"}, gs)
+	set := datatypes.NewSet()
+	// Way 11 uses node 4; way 10 does not.
+	set.Ways[datatypes.UnindexedBucket] = []datatypes.WaySkeleton{{ID: 10}, {ID: 11}}
+	set.Relations[datatypes.UnindexedBucket] = []datatypes.RelationSkeleton{{ID: 999}}
+
+	s.QueryConstraint().FilterCheap(rman, set)
+
+	if got := wayIDsOf(set); len(got) != 1 || got[0] != 11 {
+		t.Fatalf("expected only way 11 to survive, got %v", got)
+	}
+	if got := len(set.Relations[datatypes.UnindexedBucket]); got != 1 {
+		t.Fatalf("expected up to leave the relations alone, got %d", got)
+	}
+}

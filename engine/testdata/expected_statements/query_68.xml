@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<osm>
+  <relation id="3">
+    <member type="node" ref="1" role="one"/>
+    <member type="node" ref="1600" role="zero"/>
+    <tag k="relation_key" v="relation_few"/>
+  </relation>
+  <relation id="4">
+    <member type="node" ref="1" role="one"/>
+    <member type="node" ref="40" role="zero"/>
+    <member type="node" ref="1600" role="zero"/>
+    <member type="node" ref="1560" role="zero"/>
+    <tag k="relation_key" v="relation_few"/>
+    <tag k="relation_key_2/4" v="relation_value_0"/>
+  </relation>
+</osm>

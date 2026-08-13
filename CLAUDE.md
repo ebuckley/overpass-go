@@ -163,11 +163,11 @@ surprises:
   subsystem.
 - Areas are the contents of a usual named set. There is no area database with
   an index by id, so `type="area"` in `id-query` and `query` gives no results.
-- Membership of a way in `bbox-query` and `polygon-query` is "any member node
-  is inside", not a true geometry intersection, and neither one filters
-  relations at all. `around` is the exception: since Phase 13b it uses the
-  C++'s own segment-intersection test for ways and its own member test for
-  relations, because its corpus has a case that the approximation cannot pass.
+- Membership of a way in `polygon-query` is "any member node is inside", not a
+  true geometry intersection, and it does not filter relations at all.
+  `bbox-query` and `around` were the same until their corpora caught it
+  (Phases 13b and 13c); both now use the C++'s own segment-intersection test
+  for ways and its own member test for relations.
 
 **Test style.** Each package tests itself with a fixed attribute map, an
 in-memory `resource.Manager`, and assertions on the contents of the `Set` —
@@ -188,11 +188,11 @@ failed. In `engine` the whole pipeline *is* the subject, so the rule does not
 apply.
 
 **When you change what a statement produces**, run `go test ./engine/`. Those
-115 cases are the only check that a change still agrees with the real Overpass
+293 cases are the only check that a change still agrees with the real Overpass
 API, and every one of them compares against output the C++ itself produced,
 not against anything this repository generated. They come from two corpora:
 21 whole-document cases against the C++ suite's checked-in fixtures
-(`golden_test.go`), and 94 payload cases against the expected files of the
+(`golden_test.go`), and 272 payload cases against the expected files of the
 C++'s own per-statement unit tests (`unittests_test.go` and its per-driver
 files). Each file's doc comment says where its fixtures came from and how to
 regenerate them.

@@ -1572,13 +1572,101 @@ output handler in stored order (`output.OrderedTags`) instead of sorting them,
 and a generic copy starts from `NewTagList`, which sorts the source map — the
 order the database yields an ordinary element's tags in.
 
-### What is left
+### What is left after 13b
 
 `query` 178 and `make` 133, neither started. `polygon_query` 5 and `if` 6 are
 blocked as 13a describes, and 12 of `convert`'s 15 by the name rule above.
 
+### Status of 13b
+
+`gofmt` / `go build ./...` / `go vet ./...` / `go test ./...` clean. `engine`
+runs 115 comparisons against C++ output: 21 whole documents and 94
+payloads.
+
+## Phase 13c — query and make — done (2026-08-13)
+
+`engine/unittests_query_test.go` (175 of query.test.cc's 178 cases) and
+`engine/unittests_make_test.go` (3 of make.test.cc's 133). 178 new cases, 293
+comparisons in `engine` altogether. `query` is the driver that exercises the
+statement this whole rewrite is named after, and it is the corpus that was
+worth the most: it found four defects, listed below, and every one of them is
+fixed here.
+
+### Why `make` is 3 cases and `query` is 175
+
+`make` fails the same way `convert` did in 13b, and worse. Its type name is
+its element name in the output, and the driver names each case after what it
+tests: "with-tags", "test-and", "test-less-equal", "min-value",
+"count-from-default", "make-polygon". A hyphen ends an identifier in the QL
+tokenizer, so none of those statements can be written. Exactly 24 of the 133
+have a spellable name, and 21 of those are the geometry cases ("hull",
+"trace", "center", "geometry"), which need the geometry subsystem. Three are
+left, and they are here.
+
+The loss is smaller than 130 cases sounds. The bulk of that corpus is the
+operator table, one Evaluator_Fixed pair per case, which `ql/operators_test.go`
+and the evaluator package's own tests already pin against the same C++ sources.
+
+`query` has no such problem: it names its element types `node`, `way`,
+`relation` and the four combined ones, so every case can be written. The three
+that are not translated (157-159) compare a tag against Evaluator_Union_Value,
+the `u()` aggregator Phase 11f deferred.
+
+### The four defects the query corpus found
+
+**`bbox-query` used the "any member node is inside" approximation for ways,
+and did not filter relations at all.** The same pair of defects 13b fixed in
+`around`, now demanded by cases 28 and 152 (the diagonal ways that cross a box
+between two nodes) and 30, 31 and 153 (which returned every relation the tag
+filter allowed, 6626 lines against 3213). `geo.BboxIntersectsSegment` ports
+Bbox_Double::intersects (core/geometry.cc:60-114) and the way and relation
+tests port Bbox_Filter (data/bbox_filter.cc:106-198). Only `polygon-query`
+still holds the approximation.
+
+**`recurse` had no query-constraint filter.** A query with two criteria
+intersects them: the ones that did not supply the candidates cut them down.
+`recurse` supplied only the collection half, so `node(w)(w.elem2)` returned
+the first recursion's result rather than the intersection — case 55 wants 1
+node and got 38. `FilterCheap` ports Recurse_Constraint::filter
+(recurse.cc:686-820), including its two exceptions: "down"/"down-rel" filter
+nothing, and "up"/"up-rel" filter the ways but leave the relations alone.
+
+**`around` read only nodes out of its input set.** calc_lat_lons
+(around.cc:826-869) reads the set's nodes *and* its ways, as polylines, and
+the node and way members of its relations. Cases 41-44 give it an input set of
+ways or relations and got nothing back. The fix replaced `centers()` with
+`geometry()`, which returns points and segments together, so the whole
+statement now works off one `source` value rather than a point list plus the
+statement's own fixed segments.
+
+**`id-query` rejected an empty type.** id_query.cc:64-65 accepts it (`type =
+0`), and the criterion maker produces exactly that for the four combined
+element types, where the enclosing query says what to fetch and the id-query
+only contributes its ids. Cases 171-174 (`nwr(id:10)`) stopped at the static
+error. The unknown-type message was also this rewrite's own wording rather
+than the C++'s, and is now verbatim.
+
+### What the translation cost
+
+Four shapes on top of 13a's four. An id-query with lower/upper again has no QL
+form, so ids are enumerated (`node(id:1596,1597,1598,1599)`). Each helper runs
+its query a second way and prints a diagnostic only when the two disagree —
+that is the C++ engine checking itself, not a second result, and the expected
+file holds the first print alone. The radii of the `around` cases are the
+C++'s own six-significant-digit strings ("32826.9", "164135", "393923"),
+because a radius is a threshold and the sixth digit can move an element across
+it. And the recurse cases pick both the input id and the query's element type
+from the recurse type, so all 56 are written out with the id the arithmetic
+gives for pattern_size = 40.
+
+### What is left
+
+`polygon_query` 5, `if` 6, `convert` 12, `make` 130 and `query` 3, each
+blocked for a reason recorded above. No driver of the C++ suite is now
+untranslated for want of effort.
+
 ### Status
 
 `gofmt` / `go build ./...` / `go vet ./...` / `go test ./...` clean. `engine`
-now runs 115 comparisons against C++ output: 21 whole documents and 94
+now runs 293 comparisons against C++ output: 21 whole documents and 272
 payloads.

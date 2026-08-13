@@ -40,9 +40,8 @@ type Statement struct {
 	from, into string
 	radius     float64
 	// points/segments are the fixed source geometry when lat/lon or
-	// polyline was given directly. When empty, the source is `from`'s own
-	// node coordinates instead (resolved fresh on every Execute via
-	// centers()).
+	// polyline was given directly. When empty, the source is the `from` set's
+	// own geometry instead, resolved fresh on every use by geometry().
 	points   []geo.Point
 	segments []geo.Segment
 }
@@ -89,7 +88,7 @@ func New(lineNumber int, attributes map[string]string, gs *statement.GlobalSetti
 		s.points = []geo.Point{{Lat: lat, Lon: lon}}
 	}
 	// Neither polyline nor lat/lon given: s.points stays empty, meaning
-	// "use `from`'s own node coordinates as the source" (see centers()).
+	// "use the `from` set's own geometry as the source" (see geometry()).
 
 	return s
 }
@@ -118,31 +117,102 @@ func parsePolyline(raw string, gs *statement.GlobalSettings) []geo.Point {
 func (s *Statement) Name() string       { return "around" }
 func (s *Statement) ResultName() string { return s.into }
 
-// centers returns the fixed source points if any were given, else the
-// coordinates of every node currently in the `from` set.
-func (s *Statement) centers(rman *resource.Manager) []geo.Point {
+// source is the geometry the radius is measured from: points to be within
+// radius of, and segments to be within radius of. It is around.cc's
+// simple_lat_lons and simple_segments (its third member, radius_lat_lons, is
+// the tile-bucketed prefilter this rewrite replaces with an expanded-bbox
+// test).
+type source struct {
+	points   []geo.Point
+	segments []geo.Segment
+}
+
+// empty reports whether there is no source geometry at all, in which case
+// nothing is within any distance of it.
+func (s source) empty() bool { return len(s.points) == 0 && len(s.segments) == 0 }
+
+// addPolyline is around.cc's add_way (around.cc:730-761): a line contributes
+// every vertex as a point and every consecutive pair as a segment.
+func (s *source) addPolyline(points []geo.Point) {
+	s.points = append(s.points, points...)
+	for i := 0; i+1 < len(points); i++ {
+		s.segments = append(s.segments, geo.Segment{First: points[i], Second: points[i+1]})
+	}
+}
+
+// geometry returns the fixed source if lat/lon or polyline was given, and
+// otherwise reads it out of the `from` set, porting calc_lat_lons
+// (around.cc:826-869): the set's own nodes and ways, plus the node and way
+// members of its relations. A relation member of a relation is not followed,
+// as in the C++.
+func (s *Statement) geometry(rman *resource.Manager) source {
 	if len(s.points) > 0 {
-		return s.points
+		return source{points: s.points, segments: s.segments}
 	}
 	from := rman.GetSet(s.from)
 	if from == nil {
-		return nil
+		return source{}
 	}
-	var pts []geo.Point
+	txn := rman.Transaction()
+
+	var src source
 	for _, nodes := range from.Nodes {
 		for _, n := range nodes {
-			pts = append(pts, geo.Point{Lat: n.Lat, Lon: n.Lon})
+			src.points = append(src.points, geo.Point{Lat: n.Lat, Lon: n.Lon})
 		}
 	}
-	return pts
+	for _, ways := range from.Ways {
+		for _, w := range ways {
+			src.addPolyline(wayGeometry(w, txn))
+		}
+	}
+	for _, rels := range from.Relations {
+		for _, r := range rels {
+			for _, m := range r.Members {
+				switch m.Type {
+				case "node":
+					if txn == nil {
+						continue
+					}
+					if n, ok := txn.NodeByID(m.Ref); ok {
+						src.points = append(src.points, geo.Point{Lat: n.Lat, Lon: n.Lon})
+					}
+				case "way":
+					if txn == nil {
+						continue
+					}
+					if w, ok := txn.WayByID(m.Ref); ok {
+						src.addPolyline(wayGeometry(w, txn))
+					}
+				}
+			}
+		}
+	}
+	return src
+}
+
+// wayGeometry is the Way_Geometry_Store lookup: a way's member coordinates in
+// order. A member the store does not hold is skipped, which joins its two
+// neighbours into one segment; the C++ cannot reach that case.
+func wayGeometry(w datatypes.WaySkeleton, txn store.Transaction) []geo.Point {
+	if txn == nil {
+		return nil
+	}
+	points := make([]geo.Point, 0, len(w.NodeRefs))
+	for _, ref := range w.NodeRefs {
+		if n, ok := txn.NodeByID(ref); ok {
+			points = append(points, geo.Point{Lat: n.Lat, Lon: n.Lon})
+		}
+	}
+	return points
 }
 
 // isInside is around.cc's is_inside: true if point is within s.radius
 // (great-circle) of any center point, exactly coincident with one (the
 // radius==0 case), or within s.radius of any source segment's great circle
 // and within the Pythagorean bound of both its endpoints.
-func (s *Statement) isInside(p geo.Point, centers []geo.Point) bool {
-	for _, c := range centers {
+func (s *Statement) isInside(p geo.Point, src source) bool {
+	for _, c := range src.points {
 		if s.radius > 0 && geo.GreatCircleDist(c, p) <= s.radius {
 			return true
 		}
@@ -150,7 +220,7 @@ func (s *Statement) isInside(p geo.Point, centers []geo.Point) bool {
 			return true
 		}
 	}
-	for _, seg := range s.segments {
+	for _, seg := range src.segments {
 		if geo.GreatCircleLineDist(seg, p) > s.radius {
 			continue
 		}
@@ -190,13 +260,13 @@ func expandedBBoxContains(p geo.Point, south, north, west, east, radius float64)
 // inExpandedBBox is the cheap prefilter: true if p falls within the
 // radius-expanded bbox of any center point, or of any segment's bounding
 // box (covering points near the segment's middle, not just its endpoints).
-func (s *Statement) inExpandedBBox(p geo.Point, centers []geo.Point) bool {
-	for _, c := range centers {
+func (s *Statement) inExpandedBBox(p geo.Point, src source) bool {
+	for _, c := range src.points {
 		if expandedBBoxContains(p, c.Lat, c.Lat, c.Lon, c.Lon, s.radius) {
 			return true
 		}
 	}
-	for _, seg := range s.segments {
+	for _, seg := range src.segments {
 		south, north := math.Min(seg.First.Lat, seg.Second.Lat), math.Max(seg.First.Lat, seg.Second.Lat)
 		west, east := math.Min(seg.First.Lon, seg.Second.Lon), math.Max(seg.First.Lon, seg.Second.Lon)
 		if expandedBBoxContains(p, south, north, west, east, s.radius) {
@@ -211,8 +281,8 @@ func (s *Statement) inExpandedBBox(p geo.Point, centers []geo.Point) bool {
 // within the Pythagorean bound of both its endpoints (the same shape as
 // isInside, with the roles of point and segment exchanged), or if any source
 // segment crosses seg.
-func (s *Statement) segmentInside(seg geo.Segment, centers []geo.Point) bool {
-	for _, c := range centers {
+func (s *Statement) segmentInside(seg geo.Segment, src source) bool {
+	for _, c := range src.points {
 		if geo.GreatCircleLineDist(seg, c) > s.radius {
 			continue
 		}
@@ -221,8 +291,8 @@ func (s *Statement) segmentInside(seg geo.Segment, centers []geo.Point) bool {
 			return true
 		}
 	}
-	for _, src := range s.segments {
-		if geo.SegmentsIntersect(src, seg) {
+	for _, other := range src.segments {
+		if geo.SegmentsIntersect(other, seg) {
 			return true
 		}
 	}
@@ -234,22 +304,15 @@ func (s *Statement) segmentInside(seg geo.Segment, centers []geo.Point) bool {
 // nodes. A member the store does not hold is skipped, which joins its two
 // neighbours into one segment; the C++ cannot reach that case, because its
 // way geometry store always resolves every member.
-func (s *Statement) wayInside(w datatypes.WaySkeleton, txn store.Transaction, centers []geo.Point) bool {
-	points := make([]geo.Point, 0, len(w.NodeRefs))
-	for _, ref := range w.NodeRefs {
-		n, ok := txn.NodeByID(ref)
-		if !ok {
-			continue
-		}
-		points = append(points, geo.Point{Lat: n.Lat, Lon: n.Lon})
-	}
+func (s *Statement) wayInside(w datatypes.WaySkeleton, txn store.Transaction, src source) bool {
+	points := wayGeometry(w, txn)
 	for _, p := range points {
-		if s.inExpandedBBox(p, centers) && s.isInside(p, centers) {
+		if s.inExpandedBBox(p, src) && s.isInside(p, src) {
 			return true
 		}
 	}
 	for i := 0; i+1 < len(points); i++ {
-		if s.segmentInside(geo.Segment{First: points[i], Second: points[i+1]}, centers) {
+		if s.segmentInside(geo.Segment{First: points[i], Second: points[i+1]}, src) {
 			return true
 		}
 	}
@@ -259,7 +322,7 @@ func (s *Statement) wayInside(w datatypes.WaySkeleton, txn store.Transaction, ce
 // relationInside is around.cc's filter_relations_expensive (around.cc:265-311):
 // a relation counts when one of its member nodes is inside or one of its
 // member ways is. A member relation is not looked at, as in the C++.
-func (s *Statement) relationInside(r datatypes.RelationSkeleton, txn store.Transaction, centers []geo.Point) bool {
+func (s *Statement) relationInside(r datatypes.RelationSkeleton, txn store.Transaction, src source) bool {
 	for _, m := range r.Members {
 		switch m.Type {
 		case "node":
@@ -268,12 +331,12 @@ func (s *Statement) relationInside(r datatypes.RelationSkeleton, txn store.Trans
 				continue
 			}
 			p := geo.Point{Lat: n.Lat, Lon: n.Lon}
-			if s.inExpandedBBox(p, centers) && s.isInside(p, centers) {
+			if s.inExpandedBBox(p, src) && s.isInside(p, src) {
 				return true
 			}
 		case "way":
 			w, ok := txn.WayByID(m.Ref)
-			if ok && s.wayInside(w, txn, centers) {
+			if ok && s.wayInside(w, txn, src) {
 				return true
 			}
 		}
@@ -292,11 +355,11 @@ func (s *Statement) relationInside(r datatypes.RelationSkeleton, txn store.Trans
 // deferred to a caller).
 func (s *Statement) Execute(rman *resource.Manager) {
 	into := datatypes.NewSet()
-	centers := s.centers(rman)
-	if txn := rman.Transaction(); txn != nil && len(centers) > 0 {
+	src := s.geometry(rman)
+	if txn := rman.Transaction(); txn != nil && !src.empty() {
 		for _, n := range txn.AllNodes() {
 			p := geo.Point{Lat: n.Lat, Lon: n.Lon}
-			if s.inExpandedBBox(p, centers) && s.isInside(p, centers) {
+			if s.inExpandedBBox(p, src) && s.isInside(p, src) {
 				into.Nodes[datatypes.UnindexedBucket] = append(into.Nodes[datatypes.UnindexedBucket], n)
 			}
 		}
@@ -325,28 +388,28 @@ func (c *constraint) DeliversData(rman *resource.Manager) statement.QueryFilterS
 }
 
 func (c *constraint) FilterCheap(rman *resource.Manager, set *datatypes.Set) {
-	centers := c.stmt.centers(rman)
+	src := c.stmt.geometry(rman)
 	keep := func(n datatypes.NodeSkeleton) bool {
-		return c.stmt.inExpandedBBox(geo.Point{Lat: n.Lat, Lon: n.Lon}, centers)
+		return c.stmt.inExpandedBBox(geo.Point{Lat: n.Lat, Lon: n.Lon}, src)
 	}
 	set.Nodes = datatypes.FilterMap(set.Nodes, keep)
 	set.AtticNodes = datatypes.FilterMap(set.AtticNodes, keep)
 }
 
 func (c *constraint) FilterExpensive(stmt statement.Statement, rman *resource.Manager, set *datatypes.Set) {
-	centers := c.stmt.centers(rman)
+	src := c.stmt.geometry(rman)
 	keepNode := func(n datatypes.NodeSkeleton) bool {
-		return c.stmt.isInside(geo.Point{Lat: n.Lat, Lon: n.Lon}, centers)
+		return c.stmt.isInside(geo.Point{Lat: n.Lat, Lon: n.Lon}, src)
 	}
 	set.Nodes = datatypes.FilterMap(set.Nodes, keepNode)
 	set.AtticNodes = datatypes.FilterMap(set.AtticNodes, keepNode)
 
 	if txn := rman.Transaction(); txn != nil {
-		keepWay := func(w datatypes.WaySkeleton) bool { return c.stmt.wayInside(w, txn, centers) }
+		keepWay := func(w datatypes.WaySkeleton) bool { return c.stmt.wayInside(w, txn, src) }
 		set.Ways = datatypes.FilterMap(set.Ways, keepWay)
 		set.AtticWays = datatypes.FilterMap(set.AtticWays, keepWay)
 
-		keepRel := func(r datatypes.RelationSkeleton) bool { return c.stmt.relationInside(r, txn, centers) }
+		keepRel := func(r datatypes.RelationSkeleton) bool { return c.stmt.relationInside(r, txn, src) }
 		set.Relations = datatypes.FilterMap(set.Relations, keepRel)
 		set.AtticRelations = datatypes.FilterMap(set.AtticRelations, keepRel)
 	}
