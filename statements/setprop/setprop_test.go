@@ -155,14 +155,14 @@ func TestApplyModeTagSetsValue(t *testing.T) {
 	s.AddStatement(newLiteral(t, gs, "cafe"), "")
 
 	rman := resource.NewManager(resource.Limits{}, gs.Errors, nil)
-	into := map[string]string{}
+	var into datatypes.TagList
 	var id datatypes.ObjectID
 	idSet := false
 
-	s.Apply(rman, nil, "", into, &idSet, &id, nil)
+	s.Apply(rman, nil, "", &into, &idSet, &id, nil)
 
-	if into["amenity"] != "cafe" {
-		t.Fatalf("expected into[\"amenity\"] == \"cafe\", got %q", into["amenity"])
+	if tagOf(into, "amenity") != "cafe" {
+		t.Fatalf("expected into[\"amenity\"] == \"cafe\", got %q", tagOf(into, "amenity"))
 	}
 	if idSet {
 		t.Fatalf("ModeTag must not touch idSet")
@@ -178,16 +178,16 @@ func TestApplyModeTagDeletesKeyWhenNoValue(t *testing.T) {
 	}
 
 	rman := resource.NewManager(resource.Limits{}, gs.Errors, nil)
-	into := map[string]string{"amenity": "cafe", "name": "Joe's"}
+	into := datatypes.TagList{{K: "amenity", V: "cafe"}, {K: "name", V: "Joe's"}}
 	var id datatypes.ObjectID
 	idSet := false
 
-	s.Apply(rman, nil, "", into, &idSet, &id, nil)
+	s.Apply(rman, nil, "", &into, &idSet, &id, nil)
 
-	if _, ok := into["amenity"]; ok {
+	if _, ok := into.Get("amenity"); ok {
 		t.Fatalf("expected \"amenity\" to be deleted, got %v", into)
 	}
-	if into["name"] != "Joe's" {
+	if tagOf(into, "name") != "Joe's" {
 		t.Fatalf("expected unrelated key to survive, got %v", into)
 	}
 }
@@ -198,11 +198,11 @@ func TestApplyModeIDValidNumericString(t *testing.T) {
 	s.AddStatement(newLiteral(t, gs, "42"), "")
 
 	rman := resource.NewManager(resource.Limits{}, gs.Errors, nil)
-	into := map[string]string{}
+	var into datatypes.TagList
 	var id datatypes.ObjectID
 	idSet := false
 
-	s.Apply(rman, nil, "", into, &idSet, &id, nil)
+	s.Apply(rman, nil, "", &into, &idSet, &id, nil)
 
 	if !idSet {
 		t.Fatalf("expected idSet == true")
@@ -218,11 +218,11 @@ func TestApplyModeIDInvalidNumericStringLeavesIDUntouched(t *testing.T) {
 	s.AddStatement(newLiteral(t, gs, "not-a-number"), "")
 
 	rman := resource.NewManager(resource.Limits{}, gs.Errors, nil)
-	into := map[string]string{}
+	var into datatypes.TagList
 	var id datatypes.ObjectID = 99
 	idSet := false
 
-	s.Apply(rman, nil, "", into, &idSet, &id, nil)
+	s.Apply(rman, nil, "", &into, &idSet, &id, nil)
 
 	if idSet {
 		t.Fatalf("expected idSet to remain false on unparseable id")
@@ -246,12 +246,12 @@ func TestApplyModeIDFirstWinsAgainstASecondEvaluator(t *testing.T) {
 	second.AddStatement(newLiteral(t, gs, "2"), "")
 
 	rman := resource.NewManager(resource.Limits{}, gs.Errors, nil)
-	into := map[string]string{}
+	var into datatypes.TagList
 	var id datatypes.ObjectID
 	idSet := false
 
-	first.Apply(rman, nil, "", into, &idSet, &id, nil)
-	second.Apply(rman, nil, "", into, &idSet, &id, nil)
+	first.Apply(rman, nil, "", &into, &idSet, &id, nil)
+	second.Apply(rman, nil, "", &into, &idSet, &id, nil)
 
 	if id != 1 {
 		t.Fatalf("expected the first evaluator's id (1) to win, got %d", id)
@@ -291,13 +291,13 @@ func TestApplyModeTagSkipsEmptyKey(t *testing.T) {
 	s.AddStatement(newLiteral(t, newGS(), "value"), "")
 
 	rman := resource.NewManager(resource.Limits{}, gs.Errors, nil)
-	into := map[string]string{}
+	var into datatypes.TagList
 	var id datatypes.ObjectID
 	idSet := false
 
-	s.Apply(rman, nil, "", into, &idSet, &id, nil)
+	s.Apply(rman, nil, "", &into, &idSet, &id, nil)
 
-	if _, ok := into[""]; ok {
+	if _, ok := into.Get(""); ok {
 		t.Fatalf("expected no empty-string key to leak into the result, got %+v", into)
 	}
 	if len(into) != 0 {
@@ -311,13 +311,13 @@ func TestApplyModeGeometryIsNoop(t *testing.T) {
 	s.AddStatement(newLiteral(t, gs, "whatever"), "")
 
 	rman := resource.NewManager(resource.Limits{}, gs.Errors, nil)
-	into := map[string]string{"existing": "value"}
+	into := datatypes.TagList{{K: "existing", V: "value"}}
 	var id datatypes.ObjectID = 7
 	idSet := true
 
-	s.Apply(rman, nil, "", into, &idSet, &id, nil)
+	s.Apply(rman, nil, "", &into, &idSet, &id, nil)
 
-	if len(into) != 1 || into["existing"] != "value" {
+	if len(into) != 1 || tagOf(into, "existing") != "value" {
 		t.Fatalf("expected into untouched, got %v", into)
 	}
 	if !idSet || id != 7 {
@@ -336,17 +336,17 @@ func TestApplyModeGenericCopiesFromExplicitFromSet(t *testing.T) {
 	}
 	rman.SwapSet("other", src)
 
-	into := map[string]string{}
+	var into datatypes.TagList
 	var id datatypes.ObjectID
 	idSet := false
 	declared := map[string]bool{"name": true}
 
-	s.Apply(rman, nil, "irrelevant-current", into, &idSet, &id, declared)
+	s.Apply(rman, nil, "irrelevant-current", &into, &idSet, &id, declared)
 
-	if into["amenity"] != "cafe" {
+	if tagOf(into, "amenity") != "cafe" {
 		t.Fatalf("expected amenity copied, got %v", into)
 	}
-	if _, ok := into["name"]; ok {
+	if _, ok := into.Get("name"); ok {
 		t.Fatalf("expected declared key \"name\" excluded, got %v", into)
 	}
 }
@@ -365,17 +365,17 @@ func TestApplyModeGenericCopiesFromCurrentElementSetNameWhenFromEmpty(t *testing
 	}
 	rman.SwapSet("current", src)
 
-	into := map[string]string{}
+	var into datatypes.TagList
 	var id datatypes.ObjectID
 	idSet := false
 	declared := map[string]bool{"surface": true}
 
-	s.Apply(rman, nil, "current", into, &idSet, &id, declared)
+	s.Apply(rman, nil, "current", &into, &idSet, &id, declared)
 
-	if into["highway"] != "residential" {
+	if tagOf(into, "highway") != "residential" {
 		t.Fatalf("expected highway copied, got %v", into)
 	}
-	if _, ok := into["surface"]; ok {
+	if _, ok := into.Get("surface"); ok {
 		t.Fatalf("expected declared key \"surface\" excluded, got %v", into)
 	}
 }
@@ -387,4 +387,11 @@ func containsString(haystack []string, needle string) bool {
 		}
 	}
 	return false
+}
+
+// tagOf is the value under k, or "" -- the reading half of what a
+// map[string]string gave these tests before Derived tags became ordered.
+func tagOf(l datatypes.TagList, k string) string {
+	v, _ := l.Get(k)
+	return v
 }

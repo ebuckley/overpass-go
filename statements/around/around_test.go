@@ -156,3 +156,85 @@ func TestQueryConstraintFilterExpensiveKeepsWaysWithNodeInside(t *testing.T) {
 		t.Fatalf("expected only way 100 to survive, got %+v", set.Ways[datatypes.UnindexedBucket])
 	}
 }
+
+// Execute produces nodes only (around.cc:969-983 reads Node_Skeleton alone).
+// A way whose node is inside is reachable through the query constraint, not
+// through around on its own.
+func TestExecuteProducesNodesOnly(t *testing.T) {
+	tx := store.NewMemTransaction()
+	tx.PutNode(datatypes.NodeSkeleton{ID: 1, Lat: 0.001, Lon: 0})
+	tx.PutWay(datatypes.WaySkeleton{ID: 100, NodeRefs: []datatypes.ObjectID{1}})
+
+	gs := newGS()
+	s := New(1, map[string]string{"radius": "1000", "lat": "0", "lon": "0"}, gs)
+	rman := resource.NewManager(resource.Limits{}, gs.Errors, tx)
+	s.Execute(rman)
+
+	got := rman.GetSet("_")
+	if len(got.Nodes[datatypes.UnindexedBucket]) != 1 {
+		t.Fatalf("expected node 1, got %+v", got.Nodes[datatypes.UnindexedBucket])
+	}
+	if len(got.Ways[datatypes.UnindexedBucket]) != 0 {
+		t.Fatalf("expected no ways, got %+v", got.Ways[datatypes.UnindexedBucket])
+	}
+}
+
+// A way counts when a segment of it crosses the source polyline, even though
+// neither of its nodes is anywhere near it. This is around.cc:935-966, and
+// the corpus case around_19 is exactly this shape.
+func TestFilterExpensiveKeepsWayCrossedBetweenItsNodes(t *testing.T) {
+	tx := store.NewMemTransaction()
+	// A west-east way one degree long, with nothing at its middle.
+	tx.PutNode(datatypes.NodeSkeleton{ID: 1, Lat: 0, Lon: -0.5})
+	tx.PutNode(datatypes.NodeSkeleton{ID: 2, Lat: 0, Lon: 0.5})
+
+	gs := newGS()
+	// A north-south polyline through (0,0), radius 0: it touches no node.
+	s := New(1, map[string]string{"radius": "0", "polyline": "-0.5,0,0.5,0"}, gs)
+	if gs.Errors.HasStaticError() {
+		t.Fatalf("unexpected static errors: %v", gs.Errors.StaticErrors())
+	}
+	rman := resource.NewManager(resource.Limits{}, gs.Errors, tx)
+
+	set := datatypes.NewSet()
+	set.Ways[datatypes.UnindexedBucket] = []datatypes.WaySkeleton{
+		{ID: 100, NodeRefs: []datatypes.ObjectID{1, 2}},
+	}
+	s.QueryConstraint().FilterExpensive(s, rman, set)
+
+	if len(set.Ways[datatypes.UnindexedBucket]) != 1 {
+		t.Fatalf("expected the crossed way to survive, got %+v", set.Ways[datatypes.UnindexedBucket])
+	}
+}
+
+// A relation counts when a member node is inside or a member way is; a
+// relation with neither does not (around.cc:265-311).
+func TestFilterExpensiveFiltersRelationsByMembers(t *testing.T) {
+	tx := store.NewMemTransaction()
+	tx.PutNode(datatypes.NodeSkeleton{ID: 1, Lat: 0.001, Lon: 0}) // inside
+	tx.PutNode(datatypes.NodeSkeleton{ID: 2, Lat: 10, Lon: 0})    // outside
+	tx.PutWay(datatypes.WaySkeleton{ID: 100, NodeRefs: []datatypes.ObjectID{1}})
+	tx.PutWay(datatypes.WaySkeleton{ID: 200, NodeRefs: []datatypes.ObjectID{2}})
+
+	gs := newGS()
+	s := New(1, map[string]string{"radius": "1000", "lat": "0", "lon": "0"}, gs)
+	rman := resource.NewManager(resource.Limits{}, gs.Errors, tx)
+
+	set := datatypes.NewSet()
+	set.Relations[datatypes.UnindexedBucket] = []datatypes.RelationSkeleton{
+		{ID: 1, Members: []datatypes.RelationMember{{Type: "node", Ref: 1}}},
+		{ID: 2, Members: []datatypes.RelationMember{{Type: "way", Ref: 100}}},
+		{ID: 3, Members: []datatypes.RelationMember{{Type: "node", Ref: 2}, {Type: "way", Ref: 200}}},
+		// A member relation is never looked at, as in the C++.
+		{ID: 4, Members: []datatypes.RelationMember{{Type: "relation", Ref: 1}}},
+	}
+	s.QueryConstraint().FilterExpensive(s, rman, set)
+
+	var ids []datatypes.ObjectID
+	for _, r := range set.Relations[datatypes.UnindexedBucket] {
+		ids = append(ids, r.ID)
+	}
+	if len(ids) != 2 || ids[0] != 1 || ids[1] != 2 {
+		t.Fatalf("expected relations 1 and 2 to survive, got %v", ids)
+	}
+}

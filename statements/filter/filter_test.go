@@ -83,7 +83,7 @@ func TestFilterAppliesToEveryElementType(t *testing.T) {
 	set.Relations[datatypes.UnindexedBucket] = []datatypes.RelationSkeleton{{ID: 5, Tags: keep}, {ID: 6, Tags: drop}}
 	set.Areas[datatypes.UnindexedBucket] = []datatypes.Area{{ID: 7, Tags: keep}, {ID: 8, Tags: drop}}
 	set.Deriveds[datatypes.UnindexedBucket] = []datatypes.Derived{
-		{Type: "x", ID: 9, Tags: keep}, {Type: "x", ID: 10, Tags: drop}}
+		{Type: "x", ID: 9, Tags: datatypes.NewTagList(keep)}, {Type: "x", ID: 10, Tags: datatypes.NewTagList(drop)}}
 	// The attic containers are always empty in this rewrite (no history), but
 	// the C++ filter walks them, so this one does too.
 	set.AtticNodes[datatypes.UnindexedBucket] = []datatypes.NodeSkeleton{{ID: 11, Tags: keep}, {ID: 12, Tags: drop}}

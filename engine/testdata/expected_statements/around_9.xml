@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<osm>
+  <node id="3201" lat="47.9025000" lon="-0.1950000">
+    <tag k="node_key_11" v="node_value_292"/>
+  </node>
+  <node id="3202" lat="47.9025000" lon="-0.1850000"/>
+  <node id="3203" lat="47.9025000" lon="-0.1750000"/>
+  <node id="3241" lat="47.9075000" lon="-0.1950000">
+    <tag k="node_key_7" v="node_value_1"/>
+  </node>
+  <node id="3242" lat="47.9075000" lon="-0.1850000"/>
+  <node id="3243" lat="47.9075000" lon="-0.1750000"/>
+  <node id="3281" lat="47.9125000" lon="-0.1950000"/>
+  <node id="3282" lat="47.9125000" lon="-0.1850000"/>
+  <node id="3283" lat="47.9125000" lon="-0.1750000">
+    <tag k="node_key_7" v="node_value_1"/>
+  </node>
+  <node id="3321" lat="47.9175000" lon="-0.1950000"/>
+  <node id="3322" lat="47.9175000" lon="-0.1850000">
+    <tag k="node_key_11" v="node_value_303"/>
+  </node>
+</osm>

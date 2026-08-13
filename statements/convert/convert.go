@@ -163,13 +163,13 @@ func convertContainer[T any](rman *resource.Manager, s *Statement, source map[da
 		for i := range elems {
 			ctx := contextOf(idx, &elems[i])
 
-			tags := map[string]string{}
+			var tags datatypes.TagList
 			var id datatypes.ObjectID
 			idSet := false
 			for _, ev := range s.evaluators {
 				// s.from is passed for ModeGeneric's named-set fallback only;
 				// ctx supersedes it, and is never nil here.
-				ev.Apply(rman, ctx, s.from, tags, &idSet, &id, declaredKeys)
+				ev.Apply(rman, ctx, s.from, &tags, &idSet, &id, declaredKeys)
 			}
 			if !idSet {
 				id = rman.DispenseDerivedID()

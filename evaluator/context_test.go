@@ -90,7 +90,7 @@ func TestEvalContextAreaAndDerivedCarryNoMetadata(t *testing.T) {
 
 	// A derived element reports the type name `make`/`convert` wrote, not a
 	// fixed "derived" — matching Derived_Structure carrying its own type.
-	d := datatypes.Derived{Type: "stat", ID: 1, Tags: map[string]string{"count": "5"}}
+	d := datatypes.Derived{Type: "stat", ID: 1, Tags: datatypes.TagList{{K: "count", V: "5"}}}
 	dc := DerivedContext(datatypes.UnindexedBucket, &d)
 	if got := dc.TypeName(); got != "stat" {
 		t.Errorf("derived TypeName() = %q; want %q", got, "stat")

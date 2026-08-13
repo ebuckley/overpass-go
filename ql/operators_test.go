@@ -41,7 +41,8 @@ func evalViaMake(t *testing.T, expr string) (string, *statement.GlobalSettings) 
 	if out == nil || len(out.Deriveds[datatypes.UnindexedBucket]) != 1 {
 		t.Fatalf("expected one derived element from %q, got %v", expr, out)
 	}
-	return out.Deriveds[datatypes.UnindexedBucket][0].Tags["v"], gs
+	v, _ := out.Deriveds[datatypes.UnindexedBucket][0].Tags.Get("v")
+	return v, gs
 }
 
 func TestEveryOperatorTokenReachesItsMaker(t *testing.T) {
@@ -167,10 +168,10 @@ func TestNotResolvesByContextNotStructure(t *testing.T) {
 		t.Fatalf("expected one derived element, got %v", out)
 	}
 	tags := out.Deriveds[datatypes.UnindexedBucket][0].Tags
-	if _, present := tags["name"]; present {
+	if _, present := tags.Get("name"); present {
 		t.Errorf("!name should have deleted the key, got tags %v", tags)
 	}
-	if tags["amenity"] != "cafe" {
+	if v, _ := tags.Get("amenity"); v != "cafe" {
 		t.Errorf("expected the untouched tag to survive, got tags %v", tags)
 	}
 }
@@ -238,7 +239,7 @@ func TestTagComparisonIsNumericWhenBothSidesAreNumbers(t *testing.T) {
 		t.Fatalf("expected one derived element, got %v", out)
 	}
 	// "10" > "9" is false as text and true as a number.
-	if got := out.Deriveds[datatypes.UnindexedBucket][0].Tags["big"]; got != "1" {
+	if got, _ := out.Deriveds[datatypes.UnindexedBucket][0].Tags.Get("big"); got != "1" {
 		t.Errorf(`t["lanes"](=10) > "9" = %q; want "1" (numeric comparison)`, got)
 	}
 }

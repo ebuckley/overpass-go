@@ -162,7 +162,7 @@ func (s *Statement) HasValue() bool { return s.value != nil }
 // one per source element, and `make`, which has no source element, passes nil.
 // currentElementSetName is the older, named-set-based spelling of the same
 // idea, kept only as ModeGeneric's fallback (see that branch).
-func (s *Statement) Apply(rman *resource.Manager, ctx *evaluator.EvalContext, currentElementSetName string, into map[string]string, idSet *bool, id *datatypes.ObjectID, declaredKeys map[string]bool) {
+func (s *Statement) Apply(rman *resource.Manager, ctx *evaluator.EvalContext, currentElementSetName string, into *datatypes.TagList, idSet *bool, id *datatypes.ObjectID, declaredKeys map[string]bool) {
 	switch s.mode {
 	case ModeTag:
 		if s.key == "" {
@@ -173,9 +173,9 @@ func (s *Statement) Apply(rman *resource.Manager, ctx *evaluator.EvalContext, cu
 			return
 		}
 		if s.value != nil {
-			into[s.key] = s.value.EvalString(rman, ctx)
+			into.Set(s.key, s.value.EvalString(rman, ctx))
 		} else {
-			delete(into, s.key)
+			into.Delete(s.key)
 		}
 
 	case ModeID:
@@ -203,19 +203,19 @@ func (s *Statement) Apply(rman *resource.Manager, ctx *evaluator.EvalContext, cu
 		// is for. With no "from", the tags come from the current element —
 		// preferring ctx, and falling back to the named-set stand-in for a
 		// caller that has no context to give (see the package doc comment).
-		var tags map[string]string
+		var tags datatypes.TagList
 		switch {
 		case s.from != "":
-			tags = firstElementTags(rman, s.from)
+			tags = datatypes.NewTagList(firstElementTags(rman, s.from))
 		case ctx != nil:
-			tags = ctx.Tags()
+			tags = ctx.TagList()
 		default:
-			tags = firstElementTags(rman, currentElementSetName)
+			tags = datatypes.NewTagList(firstElementTags(rman, currentElementSetName))
 		}
 
-		for k, v := range tags {
-			if !declaredKeys[k] {
-				into[k] = v
+		for _, t := range tags {
+			if !declaredKeys[t.K] {
+				into.Set(t.K, t.V)
 			}
 		}
 	}

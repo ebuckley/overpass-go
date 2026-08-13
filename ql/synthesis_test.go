@@ -27,7 +27,7 @@ func derivedTags(t *testing.T, rman *resource.Manager, name string) map[string]s
 	if len(deriveds) != 1 {
 		t.Fatalf("expected exactly one derived element under %q, got %+v", name, deriveds)
 	}
-	return deriveds[0].Tags
+	return deriveds[0].Tags.Map()
 }
 
 // --- make -----------------------------------------------------------------

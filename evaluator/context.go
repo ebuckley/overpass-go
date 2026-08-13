@@ -110,9 +110,19 @@ func (c *EvalContext) Tags() map[string]string {
 	case c.Area != nil:
 		return c.Area.Tags
 	case c.Derived != nil:
-		return c.Derived.Tags
+		return c.Derived.Tags.Map()
 	}
 	return nil
+}
+
+// TagList is Tags in the order the output shows them: the written order for a
+// derived element, whose tags have no other order, and sorted by key for
+// every other element, which is the order the database yields them in.
+func (c *EvalContext) TagList() datatypes.TagList {
+	if c != nil && c.Derived != nil {
+		return c.Derived.Tags
+	}
+	return datatypes.NewTagList(c.Tags())
 }
 
 // ID is the current element's id, and ok is false when there is no current

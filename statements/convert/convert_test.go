@@ -125,7 +125,7 @@ func TestConvertingThreeNodesProducesThreeDerivedElements(t *testing.T) {
 		t.Fatalf("expected exactly 3 derived elements (one per source element), got %d", len(got))
 	}
 	for _, d := range got {
-		if d.Type != "sample" || d.Tags["kind"] != "converted" {
+		if d.Type != "sample" || d.Tags.Map()["kind"] != "converted" {
 			t.Fatalf("unexpected derived element: %+v", d)
 		}
 	}
@@ -152,7 +152,7 @@ func TestTagValuePropReadsEachSourceElementsOwnTagDistinctly(t *testing.T) {
 	}
 	names := map[string]bool{}
 	for _, d := range got {
-		names[d.Tags["name"]] = true
+		names[d.Tags.Map()["name"]] = true
 	}
 	want := map[string]bool{"one": true, "two": true, "three": true}
 	if len(names) != 3 {
@@ -187,7 +187,7 @@ func TestGenericPropWithNoExplicitFromCopiesEachSourceElementsOwnTags(t *testing
 		t.Fatalf("expected 3 derived elements, got %d", len(got))
 	}
 	for _, d := range got {
-		if d.Tags["name"] != "fixed" {
+		if d.Tags.Map()["name"] != "fixed" {
 			t.Fatalf("expected declared key \"name\" to stay fixed by the tag-mode prop, got %+v", d)
 		}
 	}
@@ -301,5 +301,46 @@ func TestGeometryUniquenessErrorMessageSaysMakeNotConvert(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("expected exact (deliberately-buggy) error message %q, got %v", want, gs.Errors.StaticErrors())
+	}
+}
+
+// The tags of a derived element come out in the order the props wrote them:
+// the generic copy first, in the source's own (key-sorted) order, then the
+// explicit props, and a deletion leaves the rest where it was. This is what
+// Derived_Structure's vector of pairs gives the C++ (datatypes.h:274), and
+// the engine package's convert_6 case compares it against that engine's own
+// output.
+func TestDerivedTagsKeepTheOrderThePropsWroteThem(t *testing.T) {
+	gs := newGS()
+	s := New(1, map[string]string{"type": "sample", "from": "src", "into": "dst"}, gs).(*Statement)
+	s.AddStatement(newGenericSetProp(t, gs, ""), "")
+	s.AddStatement(newTagSetPropFromChild(t, gs, "extra", newLiteral(t, gs, "value")), "")
+	// A tag-mode prop with no evaluator child is the delete form.
+	s.AddStatement(setprop.New(1, map[string]string{"keytype": "tag", "k": "b"}, gs).(*setprop.Statement), "")
+	if gs.Errors.HasStaticError() {
+		t.Fatalf("unexpected static errors: %v", gs.Errors.StaticErrors())
+	}
+
+	src := datatypes.NewSet()
+	src.Nodes[datatypes.UnindexedBucket] = []datatypes.NodeSkeleton{
+		{ID: 1, Tags: map[string]string{"c": "3", "a": "1", "b": "2"}},
+	}
+	rman := resource.NewManager(resource.Limits{}, gs.Errors, nil)
+	rman.SwapSet("src", src)
+
+	s.Execute(rman)
+
+	got := derivedElements(rman.GetSet("dst"))
+	if len(got) != 1 {
+		t.Fatalf("expected one derived element, got %d", len(got))
+	}
+	want := datatypes.TagList{{K: "a", V: "1"}, {K: "c", V: "3"}, {K: "extra", V: "value"}}
+	if len(got[0].Tags) != len(want) {
+		t.Fatalf("tags = %+v; want %+v", got[0].Tags, want)
+	}
+	for i := range want {
+		if got[0].Tags[i] != want[i] {
+			t.Fatalf("tags = %+v; want %+v", got[0].Tags, want)
+		}
 	}
 }

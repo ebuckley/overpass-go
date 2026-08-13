@@ -92,3 +92,32 @@ func TestBoundsOfEmpty(t *testing.T) {
 		t.Fatalf("expected ok=false for an empty point list")
 	}
 }
+
+func TestSegmentsIntersectCrossing(t *testing.T) {
+	ns := Segment{First: Point{Lat: -1, Lon: 0}, Second: Point{Lat: 1, Lon: 0}}
+	we := Segment{First: Point{Lat: 0, Lon: -1}, Second: Point{Lat: 0, Lon: 1}}
+	if !SegmentsIntersect(ns, we) {
+		t.Fatal("expected two arcs crossing at (0,0) to intersect")
+	}
+}
+
+func TestSegmentsIntersectDisjoint(t *testing.T) {
+	ns := Segment{First: Point{Lat: -1, Lon: 0}, Second: Point{Lat: 1, Lon: 0}}
+	// Parallel to the first and 2 degrees east: the great circles meet at the
+	// poles, far outside both arcs.
+	east := Segment{First: Point{Lat: -1, Lon: 2}, Second: Point{Lat: 1, Lon: 2}}
+	if SegmentsIntersect(ns, east) {
+		t.Fatal("expected two arcs that do not cross to report no intersection")
+	}
+}
+
+// Two arcs on one great circle give a zero cross product, hence a NaN after
+// the rescale, and the comparisons report "no intersection" -- the C++ does
+// the same, and this pins it.
+func TestSegmentsIntersectCollinear(t *testing.T) {
+	a := Segment{First: Point{Lat: 0, Lon: 0}, Second: Point{Lat: 0, Lon: 2}}
+	b := Segment{First: Point{Lat: 0, Lon: 1}, Second: Point{Lat: 0, Lon: 3}}
+	if SegmentsIntersect(a, b) {
+		t.Fatal("expected collinear arcs to report no intersection")
+	}
+}

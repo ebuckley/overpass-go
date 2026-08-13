@@ -111,7 +111,7 @@ func (s *Statement) Execute(rman *resource.Manager) {
 		}
 	}
 
-	tags := map[string]string{}
+	var tags datatypes.TagList
 	var id datatypes.ObjectID
 	idSet := false
 	for _, ev := range s.evaluators {
@@ -119,7 +119,7 @@ func (s *Statement) Execute(rman *resource.Manager) {
 		// evaluate with no current element (make.cc builds its
 		// Prepare_Task_Context from an empty Set_With_Context for the same
 		// reason).
-		ev.Apply(rman, nil, "", tags, &idSet, &id, declaredKeys)
+		ev.Apply(rman, nil, "", &tags, &idSet, &id, declaredKeys)
 	}
 
 	if !idSet {

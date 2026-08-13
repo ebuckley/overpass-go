@@ -98,6 +98,35 @@ func GreatCircleLineDist(seg Segment, point Point) float64 {
 	return math.Asin(ratio) * arcToMeter
 }
 
+// SegmentsIntersect reports whether two great-circle arcs cross, matching
+// around.cc's intersect (around.cc:646-661). The test works on the sphere,
+// not on a projection: the two arcs lie on two great circles, whose planes
+// meet in one line, and that line pierces the sphere at the intersection
+// point and its antipode. `cross(normA, normB)`, rescaled to unit length, is
+// one of the two. An arc contains a unit point p when
+// |(a1+a2)·p| >= (a1+a2)·a1, i.e. when p is no further from the arc's
+// midpoint direction than its own endpoints are; the absolute value covers
+// the antipodal candidate, so only one of the two points has to be built.
+// Both arcs must contain it.
+//
+// Two arcs on the same great circle give a zero cross product and a NaN
+// after the rescale, which fails both comparisons and reports "no
+// intersection" — the C++ behaves the same way, for the same reason.
+func SegmentsIntersect(a, b Segment) bool {
+	a1, a2 := Cartesian(a.First), Cartesian(a.Second)
+	b1, b2 := Cartesian(b.First), Cartesian(b.Second)
+
+	point := cross(cross(a1, a2), cross(b1, b2))
+	scale := 1.0 / norm(point)
+	point = Vec3{X: point.X * scale, Y: point.Y * scale, Z: point.Z * scale}
+
+	aSum := Vec3{X: a1.X + a2.X, Y: a1.Y + a2.Y, Z: a1.Z + a2.Z}
+	bSum := Vec3{X: b1.X + b2.X, Y: b1.Y + b2.Y, Z: b1.Z + b2.Z}
+
+	return math.Abs(dot(aSum, point)) >= dot(aSum, a1) &&
+		math.Abs(dot(bSum, point)) >= dot(bSum, b1)
+}
+
 // BboxMatches reports whether (lat,lon) falls within the bbox
 // [south,north] x [west,east], with a 1e-8 degree tolerance and support for
 // an antimeridian-crossing bbox (east < west), matching

@@ -64,6 +64,9 @@ surface immediately once `query` (Phase 3) lands.
 - Way membership in `bbox-query`/`polygon-query`/`around` is approximated as "any member
   node matches" rather than true segment/geometry intersection (`Bbox_Double::intersects`,
   `intersects_inner`). Relations aren't geometry-filtered at all yet (no member resolution).
+  **Phase 13b lifted both for `around`**, whose corpus has a case the approximation cannot
+  pass: it now uses the C++'s own segment-intersection and relation-member tests. The two
+  others are unchanged.
   `id-query`'s `type="area"` is accepted but yields no results — no area-DB backend exists
   (tracked for Phase 6).
 - `around`'s cheap prefilter uses a direct expanded-bbox test per center/segment instead of
@@ -1411,7 +1414,7 @@ see spec §3.3 item 1. Static-error/attribute-validation tests and quirk-pinning
 parity against the existing C++ `expected/` fixtures (spec §3.3 item 4) is the integration-level
 backstop once a phase's statements are wired to real data access.
 
-## Phase 13 — The C++ per-statement test corpus — 13a done (2026-08-12)
+## Phase 13 — The C++ per-statement test corpus — 13a, 13b done (2026-08-13)
 
 `engine/unittests_test.go` (the harness) and one file for each driver
 translated so far. No engine code changed: this phase is verification only.
@@ -1487,15 +1490,95 @@ an empty result. `engine.RunQL` executes nothing after a static error, which
 is the contract in CLAUDE.md. Those four cases use an absent id (999999)
 instead, and what they test is unchanged.
 
-### What is left, with counts
+### What is left after 13a, with counts
 
 `query` 178, `make` 133, `around` 19, `convert` 15 — translatable as far as is
 known, and not started. `polygon_query` 5 and `if` 6 are blocked, above. The
 `map_ql` suites are a dump of the parsed statement tree rather than results,
 and belong to the parser.
 
+### Status of 13a
+
+`gofmt` / `go build ./...` / `go vet ./...` / `go test ./...` clean. `engine`
+runs 93 comparisons against C++ output: 21 whole documents and 72 payloads.
+
+## Phase 13b — around and convert — done (2026-08-13)
+
+`engine/unittests_around_test.go` (19 cases, all of around.test.cc) and
+`engine/unittests_convert_test.go` (3 of convert.test.cc's 15). 22 new cases,
+115 comparisons in `engine` altogether. Unlike 13a this phase did change
+engine code: the around corpus found three defects, and each is fixed here
+rather than written down as a difference, because each is a plain misport
+rather than a missing subsystem.
+
+### The three defects the around corpus found
+
+**Standalone `around` produced ways as well as nodes.** around.cc:969-983
+reads `Node_Skeleton` alone; a way is reachable only through the query
+constraint. `Execute` dropped its way loop (`statements/around/around.go`).
+Cases 1-16 all failed on this before the fix, since each is a bare
+`Around_Statement` over a node.
+
+**`around` did not filter relations at all.** The constraint filtered nodes
+and ways and left the relations of the input untouched, so case 18
+(`rel(around:...)`) returned every relation the id filter allowed, 9881 lines
+against the C++'s 3270. `relationInside` ports
+filter_relations_expensive (around.cc:265-311): a member node inside, or a
+member way inside. A member relation is not looked at, as in the C++.
+
+**Way membership was the documented "any member node is inside"
+approximation, and that is not enough for `around`.** Case 19 has a radius of
+0 and a polyline that crosses a way *between* its two nodes, so no member node
+is within any distance of it. `geo.SegmentsIntersect` ports the C++'s
+cartesian `intersect` (around.cc:646-661) and `segmentInside` ports the
+segment overload of `is_inside` (around.cc:906-933), so around now uses the
+C++'s own test. `bbox-query` and `polygon-query` still use the approximation;
+their own corpora have no way or relation case, and the simplification stays
+recorded for them.
+
+### What the convert corpus cost, and why it is 3 cases and not 15
+
+Twelve of the fifteen cases have a type name that Overpass QL cannot spell.
+The driver passes `type` as a C++ string, so it uses "just-copy",
+"count-from-default", "is-tag", "lat-lon", "per-member"; the QL tokenizer
+builds an identifier out of a letter or underscore followed by letters,
+digits and underscores (map_ql_input.cc:391-396), and quoting does not help
+because get_identifier_token refuses a token that does not begin with a
+letter or an underscore. The element name is what the expected file holds, so
+it cannot be renamed either.
+
+This is a fifth kind of gap for this corpus, beside 13a's four translation
+shapes: a statement tree the C++'s own query language cannot express. The C++
+suite reaches it only because its drivers bypass the parser. Several of the
+twelve are blocked a second time over by Evaluator_Set_Count (the aggregator
+shape 11f deferred), by the geometry evaluators, or by the per-member
+evaluators — but the name alone is enough to stop them.
+
+### Derived tags became an ordered list
+
+`datatypes.Derived.Tags` was a `map[string]string` and is now
+`datatypes.TagList`, a slice of pairs with `Get`/`Set`/`Delete`/`Map`. The C++
+stores them the same way and for the same reason (`Derived_Structure::tags` is
+a `std::vector< std::pair< std::string, std::string > >`, datatypes.h:274): a
+derived element's tags have no natural order, so the order the query wrote
+them in is the only one there is, and it is the order the output shows. Every
+other element's tags come out of the database sorted by key and stay a map.
+
+convert case 6 is what forced it — a generic copy, then `extra_key`, then two
+deletions, and the C++ prints `way_key, way_key_7, extra_key`, where sorting
+would print `extra_key` first. `set-prop`'s `Apply` takes a `*TagList`,
+`make`/`convert` accumulate one, `print` hands a derived element's tags to the
+output handler in stored order (`output.OrderedTags`) instead of sorting them,
+and a generic copy starts from `NewTagList`, which sorts the source map — the
+order the database yields an ordinary element's tags in.
+
+### What is left
+
+`query` 178 and `make` 133, neither started. `polygon_query` 5 and `if` 6 are
+blocked as 13a describes, and 12 of `convert`'s 15 by the name rule above.
+
 ### Status
 
 `gofmt` / `go build ./...` / `go vet ./...` / `go test ./...` clean. `engine`
-now runs 93 comparisons against C++ output: 21 whole documents and 72
+now runs 115 comparisons against C++ output: 21 whole documents and 94
 payloads.

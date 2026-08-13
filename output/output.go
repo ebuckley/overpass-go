@@ -92,8 +92,9 @@ func (m Mode) Has(want Mode) bool { return m&want != 0 }
 // Tag is one key/value pair in the order the caller wants it printed. The
 // C++ hands print_item a std::vector< std::pair< string, string > > for the
 // same reason: ordering is the caller's business, not the format's. Real
-// elements arrive sorted by key (Tag_Store's order); `out count`'s synthetic
-// element arrives in make_count_tags' fixed order.
+// elements arrive sorted by key (Tag_Store's order); a derived element
+// arrives in the order the query wrote its tags (datatypes.TagList); `out
+// count`'s synthetic element arrives in make_count_tags' fixed order.
 type Tag struct {
 	K, V string
 }
@@ -132,6 +133,20 @@ type Handler interface {
 	// Err reports the first write failure the handler met, or nil. See the
 	// package doc for why this method has no counterpart in the C++.
 	Err() error
+}
+
+// OrderedTags returns a derived element's tags as they are stored, which is
+// the order the query wrote them in. See datatypes.TagList for why a derived
+// element keeps an order of its own and every other element does not.
+func OrderedTags(l datatypes.TagList) []Tag {
+	if len(l) == 0 {
+		return nil
+	}
+	tags := make([]Tag, 0, len(l))
+	for _, t := range l {
+		tags = append(tags, Tag{K: t.K, V: t.V})
+	}
+	return tags
 }
 
 // SortedTags returns m's pairs ordered by key — the order the C++ Tag_Store

@@ -304,7 +304,7 @@ func (s *Statement) printSet(rman *resource.Manager, set *datatypes.Set) {
 		if s.overLimit(&count) {
 			return
 		}
-		h.PrintDerived(d.Type, d.ID, output.SortedTags(d.Tags), mode)
+		h.PrintDerived(d.Type, d.ID, output.OrderedTags(d.Tags), mode)
 	}
 }
 

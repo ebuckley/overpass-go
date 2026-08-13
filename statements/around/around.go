@@ -6,10 +6,15 @@
 // (radius_lat_lons bucketed by Uint32_Index) is replaced with a direct
 // expanded-bbox test per center point — same purpose (cheaply exclude
 // far-away candidates before the expensive great-circle check), no real
-// tile index to bucket into yet. Way/relation membership is approximated as
-// "any member node is inside" rather than porting the true
-// segment-vs-source geometry test, consistent with the same simplification
-// in bboxquery/polygonquery.
+// tile index to bucket into yet. Way and relation membership is the C++
+// engine's own test, not the "any member node is inside" approximation that
+// bboxquery and polygonquery still use: a way counts when a member node is
+// inside or when one of its segments comes within the radius of the source
+// geometry (around.cc:935-966), and a relation counts when a member node is
+// inside or a member way is (around.cc:265-311). The approximation was here
+// until the around corpus caught it — its case 19 has a radius of 0 and a
+// polyline that crosses a way between the way's two nodes, so no member node
+// is within any distance of it.
 package around
 
 import (
@@ -201,25 +206,90 @@ func (s *Statement) inExpandedBBox(p geo.Point, centers []geo.Point) bool {
 	return false
 }
 
-func (s *Statement) wayInside(w datatypes.WaySkeleton, txn store.Transaction, centers []geo.Point) bool {
-	for _, ref := range w.NodeRefs {
-		n, ok := txn.NodeByID(ref)
-		if !ok {
+// segmentInside is around.cc's second is_inside overload (around.cc:906-933):
+// true if any source point lies within s.radius of seg's great circle and
+// within the Pythagorean bound of both its endpoints (the same shape as
+// isInside, with the roles of point and segment exchanged), or if any source
+// segment crosses seg.
+func (s *Statement) segmentInside(seg geo.Segment, centers []geo.Point) bool {
+	for _, c := range centers {
+		if geo.GreatCircleLineDist(seg, c) > s.radius {
 			continue
 		}
-		p := geo.Point{Lat: n.Lat, Lon: n.Lon}
-		if s.inExpandedBBox(p, centers) && s.isInside(p, centers) {
+		limit := math.Sqrt(math.Pow(geo.GreatCircleDist(seg.First, seg.Second), 2) + s.radius*s.radius)
+		if geo.GreatCircleDist(c, seg.First) <= limit && geo.GreatCircleDist(c, seg.Second) <= limit {
+			return true
+		}
+	}
+	for _, src := range s.segments {
+		if geo.SegmentsIntersect(src, seg) {
 			return true
 		}
 	}
 	return false
 }
 
-// Execute fetches every node/way from the current Transaction and keeps
-// those within radius of the source geometry. Unlike bbox-query/
-// polygon-query, the expensive (true-distance) filter runs directly inside
-// Execute, matching the C++ engine's around.cc (which calls the constraint's
-// expensive filter from within its own execute(), not deferred to a caller).
+// wayInside is around.cc's third is_inside overload (around.cc:935-966): the
+// member nodes first, then every segment between two consecutive member
+// nodes. A member the store does not hold is skipped, which joins its two
+// neighbours into one segment; the C++ cannot reach that case, because its
+// way geometry store always resolves every member.
+func (s *Statement) wayInside(w datatypes.WaySkeleton, txn store.Transaction, centers []geo.Point) bool {
+	points := make([]geo.Point, 0, len(w.NodeRefs))
+	for _, ref := range w.NodeRefs {
+		n, ok := txn.NodeByID(ref)
+		if !ok {
+			continue
+		}
+		points = append(points, geo.Point{Lat: n.Lat, Lon: n.Lon})
+	}
+	for _, p := range points {
+		if s.inExpandedBBox(p, centers) && s.isInside(p, centers) {
+			return true
+		}
+	}
+	for i := 0; i+1 < len(points); i++ {
+		if s.segmentInside(geo.Segment{First: points[i], Second: points[i+1]}, centers) {
+			return true
+		}
+	}
+	return false
+}
+
+// relationInside is around.cc's filter_relations_expensive (around.cc:265-311):
+// a relation counts when one of its member nodes is inside or one of its
+// member ways is. A member relation is not looked at, as in the C++.
+func (s *Statement) relationInside(r datatypes.RelationSkeleton, txn store.Transaction, centers []geo.Point) bool {
+	for _, m := range r.Members {
+		switch m.Type {
+		case "node":
+			n, ok := txn.NodeByID(m.Ref)
+			if !ok {
+				continue
+			}
+			p := geo.Point{Lat: n.Lat, Lon: n.Lon}
+			if s.inExpandedBBox(p, centers) && s.isInside(p, centers) {
+				return true
+			}
+		case "way":
+			w, ok := txn.WayByID(m.Ref)
+			if ok && s.wayInside(w, txn, centers) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// Execute fetches every node from the current Transaction and keeps those
+// within radius of the source geometry. It produces nodes only, like
+// around.cc:969-983, which reads Node_Skeleton alone
+// (`get_elements_from_db< Uint32_Index, Node_Skeleton >`) and never touches
+// ways: a way is reachable only through the query constraint below. Unlike
+// bbox-query/polygon-query, the expensive (true-distance) filter runs
+// directly inside Execute, matching the C++ engine's around.cc (which calls
+// the constraint's expensive filter from within its own execute(), not
+// deferred to a caller).
 func (s *Statement) Execute(rman *resource.Manager) {
 	into := datatypes.NewSet()
 	centers := s.centers(rman)
@@ -230,14 +300,9 @@ func (s *Statement) Execute(rman *resource.Manager) {
 				into.Nodes[datatypes.UnindexedBucket] = append(into.Nodes[datatypes.UnindexedBucket], n)
 			}
 		}
-		for _, w := range txn.AllWays() {
-			if s.wayInside(w, txn, centers) {
-				into.Ways[datatypes.UnindexedBucket] = append(into.Ways[datatypes.UnindexedBucket], w)
-			}
-		}
 	}
 	rman.SwapSet(s.into, into)
-	rman.HealthCheck(0, uint64(len(into.Nodes[datatypes.UnindexedBucket])+len(into.Ways[datatypes.UnindexedBucket])))
+	rman.HealthCheck(0, uint64(len(into.Nodes[datatypes.UnindexedBucket])))
 }
 
 // QueryConstraint exposes around as a filter usable inside `query`.
@@ -280,5 +345,9 @@ func (c *constraint) FilterExpensive(stmt statement.Statement, rman *resource.Ma
 		keepWay := func(w datatypes.WaySkeleton) bool { return c.stmt.wayInside(w, txn, centers) }
 		set.Ways = datatypes.FilterMap(set.Ways, keepWay)
 		set.AtticWays = datatypes.FilterMap(set.AtticWays, keepWay)
+
+		keepRel := func(r datatypes.RelationSkeleton) bool { return c.stmt.relationInside(r, txn, centers) }
+		set.Relations = datatypes.FilterMap(set.Relations, keepRel)
+		set.AtticRelations = datatypes.FilterMap(set.AtticRelations, keepRel)
 	}
 }
