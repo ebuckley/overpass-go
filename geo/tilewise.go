@@ -186,21 +186,22 @@ func (t *TileIndex) Propagate() {
 			block := t.blocks[idx][ref]
 			if easternSWIsInside(block, south, west) {
 				target := LLUpper(south, west+0x10000)
-				order = t.markInside(order, i, target, ref)
+				order = t.markInside(order, target, ref)
 			}
 			if west < -1800000000 && northernSWIsInside(block) {
 				target := LLUpper(south+0x10000, west)
-				order = t.markInside(order, i, target, ref)
+				order = t.markInside(order, target, ref)
 			}
 		}
 	}
 }
 
 // markInside sets sw_is_inside on one block of a tile ahead of the walk,
-// inserting that tile into the walk order when it is new. The target of a
-// propagation is always east or north of the current tile, so its index is
-// always bigger and its place in the order is always after i.
-func (t *TileIndex) markInside(order []uint32, i int, target uint32, ref int) []uint32 {
+// inserting that tile into the walk order when it is new. Appending is enough:
+// the target of a propagation is always east or north of the tile the walk is
+// on, so its index is always the bigger one and its place in the order is
+// always later than the current position.
+func (t *TileIndex) markInside(order []uint32, target uint32, ref int) []uint32 {
 	_, known := t.blocks[target]
 	t.blockFor(target, ref).SWIsInside = true
 	if known {
