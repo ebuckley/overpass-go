@@ -233,6 +233,14 @@ func geomProp(children ...string) string {
 	return el("set-prop", `keytype="geometry"`, children...)
 }
 
+// genericProp is Set_Prop_Statement with keytype="generic" and an optional
+// source set. The distinction between no "from" attribute and from="_" is
+// real and both drivers use it: with none the keys are the current element's,
+// and with one they are the whole named set's (set_prop.cc:288-311).
+func genericProp(from string, children ...string) string {
+	return el("set-prop", attrList(`keytype="generic"`, fromAttr(from, true)), children...)
+}
+
 // mk is Make_Statement with a type and nothing else.
 func mk(typ string, children ...string) string {
 	return el("make", attr("type", typ), children...)

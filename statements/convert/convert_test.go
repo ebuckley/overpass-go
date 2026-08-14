@@ -54,6 +54,11 @@ func newModeSetPropFromChild(t *testing.T, gs *statement.GlobalSettings, keytype
 	return sp
 }
 
+// newGenericSetProp is the `::=::` of the C++ drivers: a generic set-prop
+// whose value evaluator is Evaluator_Generic, which reads the current
+// element's own value for each key it is given. That pair is the plain tag
+// copy, and every generic set-prop of the C++ convert driver is written this
+// way (convert.test.cc:83-99 and its siblings).
 func newGenericSetProp(t *testing.T, gs *statement.GlobalSettings, from string) *setprop.Statement {
 	t.Helper()
 	attrs := map[string]string{"keytype": "generic"}
@@ -61,6 +66,7 @@ func newGenericSetProp(t *testing.T, gs *statement.GlobalSettings, from string) 
 		attrs["from"] = from
 	}
 	sp := setprop.New(1, attrs, gs).(*setprop.Statement)
+	sp.AddStatement(evaluator.NewGeneric(1, nil, gs), "")
 	if gs.Errors.HasStaticError() {
 		t.Fatalf("unexpected static errors constructing generic set-prop: %v", gs.Errors.StaticErrors())
 	}

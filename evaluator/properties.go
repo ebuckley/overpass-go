@@ -155,7 +155,7 @@ func evalUser(ctx *EvalContext) string { return ctx.User() }
 // verbatim. Note that "NaW" is a non-empty non-numeric string and therefore
 // *truthy*, so `(if: is_closed())` keeps every node and relation it sees.
 func evalIsClosed(ctx *EvalContext) string {
-	if ctx == nil {
+	if !ctx.HasElement() {
 		return ""
 	}
 	if ctx.Way == nil {
@@ -177,7 +177,7 @@ func evalLat(rman *resource.Manager, ctx *EvalContext) string { return evalCente
 func evalLon(rman *resource.Manager, ctx *EvalContext) string { return evalCenter(rman, ctx, false) }
 
 func evalCenter(rman *resource.Manager, ctx *EvalContext, wantLat bool) string {
-	if ctx == nil {
+	if !ctx.HasElement() {
 		return ""
 	}
 	p, ok := ElementGeometry(ctx, rman.Transaction()).Center()
@@ -223,7 +223,7 @@ func (s *IsTag) Execute(rman *resource.Manager) {}
 // reached with a null tag list and returns "0" — but the no-element overload
 // (tag_value.h:321) returns "". Both are falsy.
 func (s *IsTag) EvalString(rman *resource.Manager, ctx *EvalContext) string {
-	if ctx == nil {
+	if !ctx.HasElement() {
 		return ""
 	}
 	_, present := ctx.Tags()[s.k]
@@ -315,7 +315,7 @@ func (s *PropCount) Execute(rman *resource.Manager) {}
 // references, which have neither a role nor a type, so every by_role and
 // members_type-restricted count over a way is 0.
 func (s *PropCount) EvalString(rman *resource.Manager, ctx *EvalContext) string {
-	if ctx == nil {
+	if !ctx.HasElement() {
 		return ""
 	}
 

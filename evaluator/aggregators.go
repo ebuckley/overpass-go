@@ -116,9 +116,14 @@ func (a *Aggregator) AddStatement(child statement.Statement, text string) {
 }
 
 // EvalString ports Evaluator_Aggregator::get_string_task (aggregators.cc:
-// 78-105) together with the Const_Eval_Task it returns. ctx is ignored on
-// purpose: an aggregator replaces the current element with each element of its
-// own input set in turn.
+// 78-105) together with the Const_Eval_Task it returns. ctx's *element* is
+// ignored on purpose: an aggregator replaces the current element with each
+// element of its own input set in turn.
+//
+// ctx's Key is not ignored, and must not be: the C++ passes the key both to
+// the child's get_string_task and to every eval_elems call, so a `set(::)`
+// under a generic set-prop reads each element's value for the iterated key.
+// That is the whole of make's generic-key mode (PLAN.md Phase 18).
 //
 // A missing child and a missing input set both give "" — there the C++ returns
 // a null task, and a null task reads as "" in every parent that holds one.
@@ -131,8 +136,13 @@ func (a *Aggregator) EvalString(rman *resource.Manager, ctx *EvalContext) string
 		return ""
 	}
 
+	var key *string
+	if ctx != nil {
+		key = ctx.Key
+	}
+
 	agg := a.newCombiner()
-	eval := func(elemCtx *EvalContext) { agg.update(a.rhs.EvalString(rman, elemCtx)) }
+	eval := func(elemCtx *EvalContext) { agg.update(a.rhs.EvalString(rman, elemCtx.WithKey(key))) }
 
 	// The container order is the C++'s own, and the attic containers are in it
 	// even though this rewrite's store never fills them (PLAN.md phase 7).

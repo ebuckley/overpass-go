@@ -127,6 +127,21 @@ func (o *PairOperator) EvalString(rman *resource.Manager, ctx *EvalContext) stri
 	return o.process(lhs, rhs)
 }
 
+// EvalMember is the same combination made at one member position, and is
+// Binary_Eval_Task's four eval(pos, data, key) overloads (binary_operators.h:
+// 119-122). See permember.go's doc comment for which evaluators pass a member
+// position down and what it costs to forget one.
+func (o *PairOperator) EvalMember(rman *resource.Manager, ctx *EvalContext, pos int) string {
+	var lhs, rhs string
+	if o.lhs != nil {
+		lhs = EvalAt(rman, ctx, pos, o.lhs)
+	}
+	if o.rhs != nil {
+		rhs = EvalAt(rman, ctx, pos, o.rhs)
+	}
+	return o.process(lhs, rhs)
+}
+
 // boolResult is the C++ operators' "1"/"0" convention. Note that it is *not*
 // the same as the empty-string-for-false convention: every comparison here
 // yields the string "0" when false, which is itself falsy under
@@ -346,6 +361,22 @@ func (o *PrefixOperator) EvalString(rman *resource.Manager, ctx *EvalContext) st
 	return o.process("", rhs)
 }
 
+// EvalMember is the same at one member position, and is Unary_Eval_Task's four
+// eval(pos, data, key) overloads (unary_functions.h:64-67,
+// unary_functions.cc:106-127). It covers more than the two prefix operators:
+// the string endomorphisms of endomorphisms.go and the two one-argument
+// members of the lrs_* family in setlist.go are all PrefixOperator, and the
+// C++ classes they port (Evaluator_String_Endom_Syntax,
+// Evaluator_Unary_Set_List_Operator_Syntax) all derive from
+// Evaluator_Unary_Function and inherit exactly this.
+func (o *PrefixOperator) EvalMember(rman *resource.Manager, ctx *EvalContext, pos int) string {
+	var rhs string
+	if o.rhs != nil {
+		rhs = EvalAt(rman, ctx, pos, o.rhs)
+	}
+	return o.process("", rhs)
+}
+
 // processNot ports Evaluator_Not::process (unary_operators.cc:52-55).
 func processNot(rhs string) string {
 	return boolResult(!StringRepresentsBooleanTrue(rhs))
@@ -431,6 +462,26 @@ func (t *Ternary) EvalString(rman *resource.Manager, ctx *EvalContext) string {
 		return ""
 	}
 	return t.rhs.EvalString(rman, ctx)
+}
+
+// EvalMember is the same choice made at one member position, and is
+// Ternary_Eval_Task's four eval(pos, data, key) overloads (ternary_operator.h:
+// 75-78). The condition is evaluated at the position too, which those
+// overloads do (ternary_operator.cc:170-215).
+func (t *Ternary) EvalMember(rman *resource.Manager, ctx *EvalContext, pos int) string {
+	if t.condition == nil {
+		return "0"
+	}
+	if StringRepresentsBooleanTrue(EvalAt(rman, ctx, pos, t.condition)) {
+		if t.lhs == nil {
+			return ""
+		}
+		return EvalAt(rman, ctx, pos, t.lhs)
+	}
+	if t.rhs == nil {
+		return ""
+	}
+	return EvalAt(rman, ctx, pos, t.rhs)
 }
 
 // EvalGeometry ports Ternary_Eval_Geometry_Task::eval (ternary_operator.cc:

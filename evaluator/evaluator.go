@@ -20,8 +20,10 @@
 //   - geometry.go — the evaluators whose value is a geometry rather than a
 //     string: geom, pt, lstr, poly, center, trace, hull and gcat, plus
 //     length, which reads a geometry and answers with a number.
-//   - ql.go and ql_geometry.go — the QL makers that build all of the above
-//     from parsed text.
+//   - permember.go — the seven evaluators that read one member of a way or a
+//     relation: per_member, per_vertex, pos, mtype, ref, role and angle.
+//   - ql.go, ql_geometry.go and ql_permember.go — the QL makers that build all
+//     of the above from parsed text.
 //
 // The structural simplification that runs through all of it: the C++ splits
 // evaluation into Prepare_Task_Context (fetch a whole set's tags/metadata/
@@ -31,17 +33,20 @@
 // call. See PLAN.md's Phase 4b section for how this started and its Phase 11
 // section for what changed.
 //
-// Still NOT implemented: the per-member evaluators (per_member, per_vertex,
-// pos, role, mtype, ref), which need the member-position context that
-// EvalContext deliberately omits. Everything else of the C++'s expression
-// sub-language that this rewrite's data model can reach is here — Phase 16b
-// added the geometry evaluators and the lrs_* family, which were the last of
-// the list.
+// Every evaluator of the C++'s expression sub-language that this rewrite's
+// data model can reach is now here. Phase 16b added the geometry evaluators
+// and the lrs_* family; Phase 18 added the per-member family and eval-generic,
+// which were the last two.
 //
-// A geometry-valued evaluator implements GeometryEvaluator as well as
-// Evaluator. That is this rewrite's stand-in for the C++'s two return types
-// and its Return_Type_Checker; read geometry.go's doc comment for the choice
-// and for what it costs.
+// Two capabilities live in optional interfaces beside Evaluator rather than in
+// Evaluator itself, and both are ports of a C++ shape rather than inventions.
+// A geometry-valued evaluator implements GeometryEvaluator (geometry.go),
+// which stands in for the C++'s second return type and its Return_Type_Checker.
+// An evaluator that reads the position of the member it is being evaluated on
+// implements MemberEvaluator (permember.go), which stands in for the four
+// eval(pos, data, key) overloads — and, importantly, for their default of
+// dropping the position. Read each file's doc comment for the choice and for
+// what it costs.
 //
 // This package must not import overpass-go/statements/... — the statements
 // import this package, not the reverse.
@@ -59,6 +64,7 @@ func init() {
 	statement.Register("eval-literal", NewLiteral)
 	statement.Register("eval-fixed", NewFixed)
 	statement.Register("tag-value", NewTagValue)
+	statement.Register(genericName, NewGeneric)
 }
 
 // Evaluator is the subset of the C++ expression sub-language this rewrite
@@ -203,7 +209,7 @@ func (t *TagValue) Execute(rman *resource.Manager) {}
 // relations, and the first container that *has the key* wins — not simply the
 // first element found. That is the Phase 4b behavior, kept as-is.
 func (t *TagValue) EvalString(rman *resource.Manager, ctx *EvalContext) string {
-	if ctx != nil {
+	if ctx.HasElement() {
 		return ctx.Tags()[t.k]
 	}
 
@@ -248,4 +254,51 @@ func firstElementTags[T any](m map[datatypes.Index][]T, tagsOf func(T) map[strin
 		}
 	}
 	return nil, false
+}
+
+// ---------------------------------------------------------------------
+// Generic
+// ---------------------------------------------------------------------
+
+// genericName is the C++ statement name of the generic-key evaluator.
+const genericName = "eval-generic"
+
+// Generic ports Evaluator_Generic (tag_value.h:403-440, tag_value.cc:426-450),
+// spelled "::" in Overpass QL. It is the one evaluator that reads the
+// EvalContext's Key: it answers with the current element's value for the tag
+// key a generic set-prop is at that moment iterating.
+//
+// It is only meaningful inside a generic set-prop, which is the only thing
+// that puts a key in scope. Outside one, and for a context that has a key but
+// no element — which is what `make`'s generic set-prop evaluates in — it
+// answers "". Both are Generic_Eval_Task's own answers, the second being its
+// eval(key) overload, which ignores the key because it has no tags to look it
+// up in.
+type Generic struct {
+	statement.Base
+}
+
+// NewGeneric constructs an eval-generic evaluator. It takes no attributes.
+func NewGeneric(lineNumber int, attributes map[string]string, gs *statement.GlobalSettings) statement.Statement {
+	statement.EvalAttributesArray(genericName, map[string]string{}, attributes, gs.Errors)
+
+	g := &Generic{}
+	g.Init(lineNumber, gs.Errors, g)
+	return g
+}
+
+func (g *Generic) Name() string                   { return genericName }
+func (g *Generic) ResultName() string             { return "" }
+func (g *Generic) Execute(rman *resource.Manager) {}
+
+// EvalString ports Generic_Eval_Task (tag_value.h:403-423): find_value of the
+// iterated key in the current element's tags. A nil key gives "", which is the
+// C++'s own `key ? find_value(data.tags, *key) : ""`; a key the element does
+// not carry gives "" as well, since find_value does not tell an absent tag
+// from an empty one.
+func (g *Generic) EvalString(rman *resource.Manager, ctx *EvalContext) string {
+	if ctx == nil || ctx.Key == nil {
+		return ""
+	}
+	return ctx.Tags()[*ctx.Key]
 }

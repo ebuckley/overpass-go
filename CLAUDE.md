@@ -98,11 +98,14 @@ same chain with the other parser at the front.
   evaluators that read a named set instead of the current element),
   `setlist.go` (the `lrs_*` family), `geometry.go` (the evaluators whose value
   is a *geometry*: `geom()`, `pt()`, `lstr()`, `poly()`, `center()`,
-  `trace()`, `hull()` and `gcat()`, plus `length()`), `ql.go` and
-  `ql_geometry.go` (the QL makers). A geometry-valued evaluator implements
-  `GeometryEvaluator` beside `Evaluator`; read `geometry.go`'s doc comment for
-  that choice and its cost. Read the package doc comment for what is
-  deliberately absent.
+  `trace()`, `hull()` and `gcat()`, plus `length()`), `permember.go` (the
+  seven evaluators that read one *member*: `per_member()`, `per_vertex()`,
+  `pos()`, `mtype()`, `ref()`, `role()` and `angle()`), `ql.go`,
+  `ql_geometry.go` and `ql_permember.go` (the QL makers). Two capabilities sit
+  in optional interfaces beside `Evaluator`: `GeometryEvaluator` for an
+  evaluator whose value is a geometry, and `MemberEvaluator` for one that
+  reads the position of the member it is on. Read each file's doc comment for
+  the choice and its cost.
 - `statements/*` — one package for each statement. Each package registers
   itself in `init()`.
 - `ql` — the QL text front-end: `lexer.go` (tokens), `tree.go` (the
@@ -225,12 +228,12 @@ failed. In `engine` the whole pipeline *is* the subject, so the rule does not
 apply.
 
 **When you change what a statement produces**, run `go test ./engine/`. Those
-463 cases are the only check that a change still agrees with the real Overpass
+468 cases are the only check that a change still agrees with the real Overpass
 API, and every one of them compares against output the C++ itself produced,
 not against anything this repository generated. They come from two corpora:
 21 whole-document cases against the C++ suite's checked-in fixtures, run twice
 each — once as a QL translation and once as the fixture's own XML, verbatim
-(`golden_test.go`) — and 421 payload cases against the expected files of the
+(`golden_test.go`) — and 426 payload cases against the expected files of the
 C++'s own per-statement unit tests (`unittests_test.go` and its per-driver
 files). Each file's doc comment says where its fixtures came from and how to
 regenerate them.

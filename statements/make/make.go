@@ -95,14 +95,16 @@ func (s *Statement) AddStatement(child statement.Statement, text string) {
 	s.evaluators = append(s.evaluators, sp)
 }
 
-// Execute mirrors make.cc:90-128, adapted to this rewrite's simplified
-// setprop.Apply design: build one derived element from every set-prop child
-// (in the order they were added — later tag-mode props overwrite earlier
-// ones on the same key, though AddStatement's duplicate-key check makes that
-// rare in valid queries), then publish it as the sole element of a fresh
-// result set. currentElementSetName is passed as "" to every Apply call,
-// since make has no source element — a generic-mode prop with no explicit
-// `from` on a make is therefore a no-op, per setprop's documented design.
+// Execute mirrors make.cc:90-128: build one derived element from every
+// set-prop child (in the order they were added — later tag-mode props
+// overwrite earlier ones on the same key, though AddStatement's duplicate-key
+// check makes that rare in valid queries), then publish it as the sole element
+// of a fresh result set.
+//
+// A generic-mode prop with no explicit `from` writes nothing here, because a
+// make has no source element to take keys from. That is the C++'s answer too:
+// its Set_Prop_Generic_Task is built from the named set alone, and set-prop's
+// own maker refuses `::=` outside convert for exactly this reason.
 func (s *Statement) Execute(rman *resource.Manager) {
 	declaredKeys := map[string]bool{}
 	for _, ev := range s.evaluators {
@@ -118,7 +120,7 @@ func (s *Statement) Execute(rman *resource.Manager) {
 		// evaluate with no current element (make.cc builds its
 		// Prepare_Task_Context from an empty Set_With_Context for the same
 		// reason).
-		ev.Apply(rman, nil, "", &result, &idSet, declaredKeys)
+		ev.Apply(rman, nil, &result, &idSet, declaredKeys)
 	}
 
 	if !idSet {

@@ -106,7 +106,7 @@ func convertStmt(typ, from, into string, children ...string) string {
 // and nothing else, which copies every tag of every source element.
 func justCopyTest(typ, from string, ref1, ref2 int, derivedNum string) string {
 	return prepareXML(from, ref1, ref2, derivedNum) +
-		convertStmt(typ, from, "", `<set-prop keytype="generic"/>`) + out
+		convertStmt(typ, from, "", genericProp("", ev("eval-generic"))) + out
 }
 
 // convertCountTest is count_test (convert.test.cc:149-256): twelve counts of
@@ -169,6 +169,29 @@ func latLonTest(typ string) string {
 	return prepareXML("_", 7, 14, "1000") + latLon() +
 		mk("derivee", geomProp(ev("eval-point", fixed("-15.0"), fixed("5.55")))) +
 		latLon()
+}
+
+// perMemberTest is per_member_test (convert.test.cc:337-407): four tags, each
+// one per_member or per_vertex aggregation over the source element's members.
+//
+// The three concatenations are left-nested "+" chains in the driver, which is
+// what the parentheses below spell out: `pos() + ":" + ref()` is
+// `(pos() + ":") + ref()`, and the "full" one nests four deep.
+func perMemberTest(typ string) string {
+	plus := func(children ...string) string { return ev("eval-plus", children...) }
+	perMember := func(child string) string { return ev("eval-per-member", child) }
+
+	posRef := plus(plus(ev("eval-pos"), fixed(":")), ev("eval-ref"))
+
+	return prepareXML("_", 10, 10, "1000") +
+		convertStmt(typ, "", "",
+			prop("ref", perMember(ev("eval-ref"))),
+			prop("refpos", perMember(posRef)),
+			prop("full", perMember(plus(
+				plus(plus(plus(ev("eval-membertype"), fixed(",")), ev("eval-ref")), fixed(",")),
+				ev("eval-role")))),
+			prop("vertexrefpos", ev("eval-per-vertex", posRef)),
+		) + out
 }
 
 var convertCases = []unitCase{
@@ -249,6 +272,17 @@ var convertCases = []unitCase{
 		n:   14,
 		cc:  `lat_lon_test(type=lat-lon)`,
 		xml: latLonTest("lat-lon"),
+	}, {
+		// The per-member evaluators over one node, one way, one relation and
+		// one made element. The node and the made element have no members and
+		// answer "" four times; the way answers once per node reference, with
+		// mtype() "node" and role() "" for each; and relation 10, whose
+		// members carry roles, is the one that exercises all three at once.
+		// Every vertexrefpos is "" — per_vertex needs more than two node
+		// references and way 10 has exactly two.
+		n:   15,
+		cc:  `per_member_test(type=per-member)`,
+		xml: perMemberTest("per-member"),
 	},
 }
 

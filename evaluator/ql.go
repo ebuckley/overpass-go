@@ -21,6 +21,7 @@ import (
 func init() {
 	ql.RegisterEvaluator("", fixedMaker{})
 	ql.RegisterEvaluator("[", valueMaker{})
+	ql.RegisterEvaluator("::", genericMaker{})
 
 	// One Operator_Eval_Maker< Evaluator_ > per operator, keyed by its token.
 	// "-" gets two makers, since binary minus and unary negate share the
@@ -87,6 +88,25 @@ func (fixedMaker) CreateEvaluator(node ql.NodePtr, ctx ql.EvalContext, gs *state
 	return statement.Create("eval-literal", node.Get().Line, map[string]string{
 		"value": ql.DecodeJSON(token),
 	}, gs)
+}
+
+// genericMaker is Evaluator_Generic::Evaluator_Maker (tag_value.h:414-419,
+// tag_value.cc:432-440): the bare "::" that reads the value of the tag key a
+// generic set-prop is iterating.
+//
+// It is registered on the "::" token, which set-prop also reads — but only on
+// the *left* of the equal sign, where set-prop's own maker takes the node
+// apart itself and never dispatches it here. This maker therefore only ever
+// sees a right-hand "::", and declines a node with children exactly as the
+// C++ does, which leaves `x::y` to the "" catch-all and to createEvaluator's
+// trailing diagnostics.
+type genericMaker struct{}
+
+func (genericMaker) CreateEvaluator(node ql.NodePtr, ctx ql.EvalContext, gs *statement.GlobalSettings) statement.Statement {
+	if node.Get().Lhs != 0 || node.Get().Rhs != 0 {
+		return nil
+	}
+	return statement.Create(genericName, node.Get().Line, nil, gs)
 }
 
 // valueMaker is Evaluator_Value::Evaluator_Maker: the `t["key"]` tag lookup,

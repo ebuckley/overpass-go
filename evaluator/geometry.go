@@ -105,7 +105,7 @@ type GeometryEvaluator interface {
 // element carries its own.
 func ElementGeometry(ctx *EvalContext, txn store.Transaction) geometry.Geometry {
 	switch {
-	case ctx == nil:
+	case !ctx.HasElement():
 		return geometry.Null()
 	case ctx.Node != nil:
 		return geomstore.ForNode(*ctx.Node)
@@ -151,7 +151,7 @@ func (g *ItemGeometry) EvalString(rman *resource.Manager, ctx *EvalContext) stri
 // current element it has no answer at all, which is that task's `eval()`
 // overload returning a null pointer.
 func (g *ItemGeometry) EvalGeometry(rman *resource.Manager, ctx *EvalContext) (geometry.Geometry, bool) {
-	if ctx == nil {
+	if !ctx.HasElement() {
 		return geometry.Null(), false
 	}
 	return ElementGeometry(ctx, rman.Transaction()), true

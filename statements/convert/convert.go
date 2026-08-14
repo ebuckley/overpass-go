@@ -166,9 +166,7 @@ func convertContainer[T any](rman *resource.Manager, s *Statement, source map[da
 			result := datatypes.Derived{Type: s.typ}
 			idSet := false
 			for _, ev := range s.evaluators {
-				// s.from is passed for ModeGeneric's named-set fallback only;
-				// ctx supersedes it, and is never nil here.
-				ev.Apply(rman, ctx, s.from, &result, &idSet, declaredKeys)
+				ev.Apply(rman, ctx, &result, &idSet, declaredKeys)
 			}
 			if !idSet {
 				result.ID = rman.DispenseDerivedID()

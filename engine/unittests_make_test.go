@@ -320,6 +320,25 @@ func valueIDTypeTest(typ, from string, ref int) string {
 	) + out
 }
 
+// genericKeyTest is generic_key_test (make.test.cc:402-431): one generic
+// set-prop over a named set, which writes one tag per key of that whole set.
+//
+// setValueConst swaps the value evaluator for a constant, and excludeAKey adds
+// a sibling set-prop that claims "way_key" and gives it no value — the delete
+// form, whose only effect here is to keep that key out of the generic list.
+func genericKeyTest(typ, from string, ref1, ref2 int, setValueConst, excludeAKey bool) string {
+	value := fixed("...")
+	if !setValueConst {
+		value = el("eval-set", fromAttr(from, true), ev("eval-generic"))
+	}
+
+	props := []string{genericProp(from, value)}
+	if excludeAKey {
+		props = append(props, prop("way_key"))
+	}
+	return prepareValue(from, ref1, ref2) + mk(typ, props...) + out
+}
+
 // keyIDTest is key_id_test (make.test.cc:962-988): the id of the made element
 // comes from a set-prop in id mode, either from a literal or from the largest
 // id in a set.
@@ -916,6 +935,33 @@ var makeCases = []unitCase{
 		n:   86,
 		cc:  `triple_test(type=test-ternary, ternary, "", "A", "B")`,
 		xml: tripleTest("test-ternary", "ternary", "", "A", "B"),
+	}, {
+		// One tag per key of the whole source set, whose value is the
+		// set-wide value of that key. The four elements are node 7, way 7,
+		// relation 7 and node 14; node_key_7 is the only key two of them
+		// carry, and it is the only value with a ";" in it.
+		n:   87,
+		cc:  `generic_key_test(type=generic-key, from=_, 7, 14, const=false, exclude=false)`,
+		xml: genericKeyTest("generic-key", "_", 7, 14, false, false),
+	}, {
+		// The same over a named set, which the aggregator and the set-prop
+		// both point at.
+		n:   88,
+		cc:  `generic_key_test(type=generic-key, from=foo, 7, 14, const=false, exclude=false)`,
+		xml: genericKeyTest("generic-key", "foo", 7, 14, false, false),
+	}, {
+		// A sibling set-prop claims "way_key", so the generic one skips it —
+		// and since that sibling has no evaluator of its own (it is the
+		// delete form), the key is missing from the result entirely.
+		n:   89,
+		cc:  `generic_key_test(type=generic-key, from=_, 7, 14, const=false, exclude=true)`,
+		xml: genericKeyTest("generic-key", "_", 7, 14, false, true),
+	}, {
+		// The value evaluator is a constant, which shows that the key set and
+		// the value are computed independently: every key gets "...".
+		n:   90,
+		cc:  `generic_key_test(type=generic-key, from=_, 7, 14, const=true, exclude=false)`,
+		xml: genericKeyTest("generic-key", "_", 7, 14, true, false),
 	}, {
 		n:   91,
 		cc:  `make_point_test(type=make-point, ref=7, lat=51.25, lon=7.15)`,

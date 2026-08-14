@@ -16,6 +16,12 @@
 //	::geom=<expr>  the geometry          (keytype="geometry")
 //	::=<expr>      copy remaining tags   (keytype="generic", convert only)
 //	::x=<expr>     copy from set x       (keytype="generic", from="x")
+//
+// The right-hand side of the last two is usually a bare "::" again, which is
+// the C++'s Evaluator_Generic — "the value of the key being iterated". Until
+// Phase 18 this file consumed that token itself, because there was no such
+// evaluator to build; now there is (evaluator.Generic, registered on the same
+// token), and every value goes through the ordinary evaluator dispatch.
 package setprop
 
 import (
@@ -97,16 +103,6 @@ func (evaluatorMaker) CreateEvaluator(node ql.NodePtr, ctx ql.EvalContext, gs *s
 		return nil
 	}
 
-	// `::=::` (and `::x=::`): the right-hand "::" is the C++'s Evaluator_Generic
-	// ("the element's whole tag set", tag_value.h:419). This rewrite has no
-	// such evaluator -- generic mode reads its source set directly inside
-	// set-prop's own Apply (see the package doc) -- so the token is accepted
-	// and consumed here rather than sent to a maker that would reject it.
-	// Every other value goes through the normal evaluator dispatch below.
-	if attrs["keytype"] == "generic" && isBareGenericToken(node.Rhs()) {
-		return stmt
-	}
-
 	// The value expression is parsed in a plain evaluator context: the C++
 	// distinguishes evaluator_expected (make) from elem_eval_possible
 	// (convert) here, but that distinction only drives the element-context
@@ -118,10 +114,4 @@ func (evaluatorMaker) CreateEvaluator(node ql.NodePtr, ctx ql.EvalContext, gs *s
 	}
 
 	return stmt
-}
-
-// isBareGenericToken reports whether node is a childless "::" -- the
-// right-hand side of a generic tag copy.
-func isBareGenericToken(node ql.NodePtr) bool {
-	return node.Get().Token == "::" && node.Get().Lhs == 0 && node.Get().Rhs == 0
 }

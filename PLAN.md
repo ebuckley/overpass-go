@@ -2628,3 +2628,103 @@ filter, `changed`'s bare/`auto` form, the per-*member* evaluators
 as `.into.val`, `uid()`/`changeset()`, and JSON and CSV output. To it this
 phase adds one more: **`set-prop keytype="generic"` does not aggregate**, which
 is the whole of what the four `generic-key` cases want.
+
+## Phase 18 — the last two evaluator gaps — done (2026-08-14)
+
+`evaluator/permember.go`, `evaluator/ql_permember.go`, `eval-generic` in
+`evaluator/evaluator.go`, and a rewritten generic mode in
+`statements/setprop`. 5 new cases (`make` 87-90, `convert` 15), 468
+comparisons in `engine` altogether.
+
+These two were the only cases left in the whole C++ suite that this rewrite
+could not answer because it lacked a *capability*, rather than because of a
+spelling the QL tokenizer refuses or a documented simplification. Both are now
+ported.
+
+### Gap 1: eval-generic, and what a generic set-prop really is
+
+`keytype="generic"` was a from-scratch design here, written in Phase 10e-1 when
+there was no evaluator to speak of: it copied one element's tags directly
+inside `set-prop`'s own `Apply`. That gives the right answer for `convert`,
+where the value of a key *is* the source element's own tag, and the wrong one
+for `make`, which has no source element and takes its keys from a whole set.
+
+The C++ shape is two tasks, and the port is now both. With a `from`, it is
+`Set_Prop_Generic_Task` (set_prop.cc:283-311, 428-449): the keys are every key
+of any element of that named set, less the ones a sibling tag-mode set-prop
+claimed. Without one it is the generic branch of `Set_Prop_Plain_Task::process`
+(set_prop.cc:341-361): the keys are the current element's own. In both, the
+*value* of each key is the attached evaluator, evaluated once with that key in
+scope — and `Evaluator_Generic` (`::`, tag_value.h:406-440) is the evaluator
+that reads it back.
+
+The key travels as a new `Key` field on `EvalContext` rather than as a second
+parameter of `EvalString`, because in the C++ it reaches every leaf of the
+expression: `eval(data, key)` carries it through every operator to whatever
+reads it. A field reproduces that; a parameter would have to be threaded by
+hand through every operator, which is the same work with more places to forget
+it.
+
+This retires a documented divergence rather than adding one: `make` 87-90
+("generic-key") now pass, and `convert`'s generic cases still do.
+
+### Gap 2: the per-member evaluators
+
+per_member.h/.cc's seven: `per_member` and `per_vertex`, which run their one
+child once per member (per vertex) and join the answers with ";", and `pos`,
+`mtype`, `ref`, `role` and `angle`, which each say something about the member
+the enclosing aggregator is on.
+
+The design question was where the member position lives, and the C++ answers
+it in a way worth copying exactly. The position is a third parameter of
+`Eval_Task::eval`, in four overloads that have a **default**:
+`{ return eval(data, key); }` (evaluator.h:250-257). A task that does not
+declare them drops the position silently. That default is the whole design —
+it is why `per_member(pos())` answers per member and `per_member(number(pos()))`
+answers "" per member, because `number()` has no position overload to pass one
+through.
+
+So the position is *not* a field of `EvalContext` the way the iterated key is.
+It is `MemberEvaluator`, an optional interface beside `Evaluator`, exactly as
+Phase 16b made `GeometryEvaluator` — and `EvalAt` is the one place that type-
+asserts and falls back to `EvalString`, which is the C++'s default written
+once. Four C++ headers declare the overloads, and the port covers the same
+ground with three types: `MemberFunction` (the five member functions),
+`PairOperator` and `Ternary` (binary_operators.h:119-122,
+ternary_operator.h:75-78), and `PrefixOperator`, which is what unary_functions.h's
+two tasks cover — both prefix operators, all six string endomorphisms and the
+whole `lrs_*` family, since every one of those derives from
+`Evaluator_Unary_Function` or `Evaluator_Binary_Function`.
+
+**The cost, stated plainly: forgetting to implement `MemberEvaluator` on an
+evaluator that should forward the position is a silent wrong answer, not a
+compile error.** That is the C++'s own failure mode — forgetting to declare
+the four overloads there does the same — so the port inherits the original's
+weakness rather than inventing a new one.
+
+That cost was paid immediately, and the review caught it. The first draft left
+`PrefixOperator` out, on the reading that unary_functions.h declares no
+position overloads. It declares them and forwards through them
+(unary_functions.cc:106-127), so `per_member(number(pos()))` answered
+"NaN;NaN" here where the C++ answers "1;2" — and a test had been written to
+assert the wrong answer. Both are fixed, and the test now says which C++ lines
+it is pinning.
+
+Two things this rewrite's data model makes simpler, both recorded in the file:
+`role()` needs no role-id map, because a `datatypes.RelationMember` carries the
+role string where the C++ carries an id into a `map< uint32, string >`; and
+`mtype()` needs no `member_type_name` for the same reason.
+
+### What remains untranslated in the whole C++ suite
+
+Three cases, none of them a missing capability. `convert` 13 wants the element
+order of a tile index, which this rewrite does not have (Phase 1). `make` 76's
+expected file is only correct at a non-zero node-id offset — at offset 0 the
+C++ itself would print what this rewrite prints. And `convert` 15's sibling
+cases that need attic data need version history (Phase 7).
+
+### Status
+
+`gofmt` / `go build ./...` / `go vet ./...` / `go test ./...` clean. `engine`
+runs 468 comparisons against C++ output: 21 whole documents run twice, and 426
+payloads.
