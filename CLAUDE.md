@@ -76,7 +76,10 @@ same chain with the other parser at the front.
 - `dispatch` — `RunTopLevel`, the root driver. It is the only place that
   recovers a hard-error panic.
 - `geo` — the geometry math, with the formulas and the constants of the C++
-  engine. Pure functions: it imports nothing but `math`.
+  engine. Pure functions: it imports nothing but `math` and `sort`. Two of its
+  files are whole ported subsystems: `areablock.go`, the tile machinery of a
+  *prepared* area (`polygon-query`), and `tilewise.go`, the tile machinery of
+  a closed way used as an area at query time (`area-query`, `coord-query`).
 - `geometry` — the geometry *value type* (`Geometry`, `Kind`, `Position`,
   `Bbox`), the collapse of the `Opaque_Geometry` hierarchy into one struct
   with a kind, plus the algorithms that make a geometry out of other
@@ -84,10 +87,12 @@ same chain with the other parser at the front.
   construction (`rhr.go`, `fourfield.go`, `interpolate.go`). It imports
   nothing but `geo`.
 - `geomstore` — the store-backed builders: a way's or a relation's geometry,
-  read out of a `store.Transaction`. It was part of `geometry` until Phase
-  16b, which had to divide the two because `datatypes.Derived` now carries a
-  `geometry.Geometry`. Geometry is computed on demand and never stored on an
-  OSM skeleton; read both package docs for why, and for the divergences.
+  read out of a `store.Transaction`, plus (`implicitarea.go`) the tile
+  decomposition of a group of ways that `geo.TileIndex` answers from. It was
+  part of `geometry` until Phase 16b, which had to divide the two because
+  `datatypes.Derived` now carries a `geometry.Geometry`. Geometry is computed
+  on demand and never stored on an OSM skeleton; read both package docs for
+  why, and for the divergences.
 - `evaluator` — the expression sub-language that `if`, `retro`, `set-prop`,
   `filter`, and `for` use: `context.go` (the per-element evaluation context),
   `number.go` (the string/number/boolean coercion rules everything else is
@@ -199,8 +204,14 @@ surprises:
   per-member coordinates of `out geom` for an OSM element (16a), and
   `<point>`, `<vertex>`, `<linestring>` and `<group>` for a derived element
   that a geometry evaluator gave a geometry to (16b).
-- Areas are the contents of a usual named set. There is no area database with
-  an index by id, so `type="area"` in `id-query` and `query` gives no results.
+- An area is usually a closed way, read straight out of the element store —
+  the C++'s own "implicit area", which needs no area database and which
+  `area-query`, `coord-query`, `pivot` and `query type="area"` all answer from
+  (`geo/tilewise.go`, `geomstore.Areas`). `make-area` also still publishes a
+  `datatypes.Area` into a named set, and `area-query` still tests those rings.
+  What is absent is the *by-id* index of a prepared area database, so
+  `(area:<ref>)` and `type="area"` in `id-query` give no results — which is
+  what the C++ gives too when its area files were never written.
 - The three spatial filters — `around`, `bbox-query` and `polygon-query` —
   all began as "a way is inside when any member node is inside, and a relation
   is never filtered". Each corpus caught it in turn (Phases 13b, 13c and 15),
@@ -217,10 +228,10 @@ functions or with `statement.Create`.
 
 Three packages do assert on serialized text, and only these three: `output`
 and `statements/print`, whose subject *is* the bytes, and `engine`, which runs
-a whole query end to end — `golden_test.go` against the C++ engine's own
-output, `unittests_*_test.go` against the output of the C++ suite's own
-per-statement corpus, `engine_test.go` against documents short enough to read
-in the test.
+a whole query end to end — `golden_test.go` and `area_test.go` against the C++
+engine's own output, `unittests_*_test.go` against the output of the C++
+suite's own per-statement corpus, `engine_test.go` against documents short
+enough to read in the test.
 Do not push serialized-text assertions into any other package. The reason is
 localization, not the bytes themselves: a statement test that checks XML is
 testing the statement and the serializer at once, and tells you neither one
@@ -228,12 +239,14 @@ failed. In `engine` the whole pipeline *is* the subject, so the rule does not
 apply.
 
 **When you change what a statement produces**, run `go test ./engine/`. Those
-468 cases are the only check that a change still agrees with the real Overpass
+503 cases are the only check that a change still agrees with the real Overpass
 API, and every one of them compares against output the C++ itself produced,
-not against anything this repository generated. They come from two corpora:
+not against anything this repository generated. They come from three corpora:
 21 whole-document cases against the C++ suite's checked-in fixtures, run twice
 each — once as a QL translation and once as the fixture's own XML, verbatim
-(`golden_test.go`) — and 426 payload cases against the expected files of the
+(`golden_test.go`, 42); 34 whole-document cases of the C++'s implicit-area
+suite, run as its own query files against its own expected documents
+(`area_test.go`); and 427 payload cases against the expected files of the
 C++'s own per-statement unit tests (`unittests_test.go` and its per-driver
 files). Each file's doc comment says where its fixtures came from and how to
 regenerate them.

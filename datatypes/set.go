@@ -95,9 +95,15 @@ func (s RelationSkeleton) elementID() ObjectID { return s.ID }
 // implies: no true outer/inner ring role distinction, no multi-polygon
 // relation support beyond what falls out of this rule incidentally).
 // There is no persistent, by-id area index anywhere in this rewrite (see
-// Phase 6 in PLAN.md) — Areas only ever exist as contents of a named Set,
-// produced by make-area and consumed by area-query/coord-query/pivot/
+// Phases 6 and 19 in PLAN.md) — an Area only ever exists as the contents of a
+// named Set, produced by make-area and consumed by area-query/pivot/
 // map-to-area via ordinary named-set references.
+//
+// It is not the only kind of area, and since Phase 19 it is not the usual
+// one. A closed way is an area too, without any Area value existing: that is
+// the C++'s own implicit area, which area-query and coord-query answer from
+// (geo/tilewise.go, geomstore.Areas), and it is what the whole area corpus of
+// the C++ suite tests.
 type Area struct {
 	ID    ObjectID
 	Tags  map[string]string

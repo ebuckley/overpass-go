@@ -39,17 +39,16 @@
 //     store.Transaction is a test/scratch backend with no such
 //     production-safety concern. Revisit once a real indexed backend
 //     exists.
-//   - Closed-way filtering (QUERY_CLOSED_WAY, only ever set alongside
-//     QUERY_AREA) isn't implemented — moot until type="area" actually
-//     produces results (phase 6, area subsystem).
-//   - type="area" and type="derived" are accepted at parse time but yield
-//     no results at Execute time, mirroring statements/idquery's
-//     type="area" precedent: no area-DB backend and no derived-element
-//     producer exist yet. Concretely, since QUERY_AREA also sets the
-//     QUERY_WAY/QUERY_CLOSED_WAY bits in the C++ engine's bitmask
-//     (closed-way filtering of the way DB for areas), Execute masks those
-//     bits back out whenever QUERY_AREA is set, rather than silently
-//     scanning all ways for an "area" query.
+//   - type="area" answers with closed ways, and with nothing else. That is
+//     not a simplification: query.cc:72-76 sets QUERY_AREA | QUERY_WAY |
+//     QUERY_CLOSED_WAY for it, so the C++ answers with the closed ways of the
+//     element database plus whatever the AREAS index holds, and
+//     query.cc:1252-1261 swallows an ENOENT on that index. With no area
+//     database prepared — the configuration the C++'s own implicit-area
+//     corpus tests, and the one this rewrite is always in — the two halves
+//     agree exactly. See PLAN.md Phase 19.
+//   - type="derived" is accepted at parse time but yields no results at
+//     Execute time: no derived-element producer exists yet.
 //   - Multi-chunk streaming / progress reporting (set_progress,
 //     Collect_Items chunked reads) isn't implemented — irrelevant without a
 //     real indexed backend; each type's full working set is processed in
@@ -425,28 +424,25 @@ func (s *Statement) Execute(rman *resource.Manager) {
 	result := datatypes.NewSet()
 	txn := rman.Transaction()
 
-	// type="area" also sets the Way/ClosedWay bits in the C++ bitmask
-	// (closed-way filtering of the way DB for areas); since neither the
-	// area-DB nor closed-way filtering exist in this rewrite yet, mask
-	// those bits back out so an "area" query yields nothing rather than
-	// silently scanning all ways. See package doc comment.
-	processMask := s.typ
-	if processMask&Area != 0 {
-		processMask &^= Way | ClosedWay
-	}
-
-	if processMask&Node != 0 {
+	if s.typ&Node != 0 {
 		s.processType(rman, txn, Node, result)
 	}
-	if processMask&Way != 0 {
+	if s.typ&Way != 0 {
 		s.processType(rman, txn, Way, result)
 	}
-	if processMask&Relation != 0 {
+	if s.typ&Relation != 0 {
 		s.processType(rman, txn, Relation, result)
 	}
 
 	rman.SwapSet(s.into, result)
 	rman.HealthCheck(0, elementCount(result))
+}
+
+// isClosedWay is filter_elems_for_closed_ways' own test
+// (collect_members.h:872): a way with at least one node reference whose first
+// and last references are the same.
+func isClosedWay(w datatypes.WaySkeleton) bool {
+	return len(w.NodeRefs) > 0 && w.NodeRefs[0] == w.NodeRefs[len(w.NodeRefs)-1]
 }
 
 func elementCount(set *datatypes.Set) uint64 {
@@ -486,6 +482,15 @@ func (s *Statement) processType(rman *resource.Manager, txn store.Transaction, e
 		} else if txn != nil {
 			s.fullScan(txn, elemType, set)
 		}
+	}
+
+	// Step 2b: closed-way filtering, which type="area" asks for
+	// (query.cc:970-971 and :1208-1212, filter_elems_for_closed_ways in
+	// collect_members.h:864-877). It runs on what was just collected, before
+	// any filter does.
+	if elemType == Way && s.typ&ClosedWay != 0 {
+		set.Ways = datatypes.FilterMap(set.Ways, isClosedWay)
+		set.AtticWays = datatypes.FilterMap(set.AtticWays, isClosedWay)
 	}
 
 	// Step 3: FilterCheap.

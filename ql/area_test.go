@@ -33,33 +33,47 @@ func squareArea(id datatypes.ObjectID, lat, lon float64) datatypes.Area {
 
 // --- is_in ----------------------------------------------------------------
 
+// putSquareWay writes a closed square way of id `id`, with its lower-left
+// corner at (lat, lon) and a side of one ten-thousandth of a degree, into tx.
+// A closed way is what `is_in` answers with since Phase 19 — it is an
+// implicit area, and it needs no area database.
+func putSquareWay(tx *store.MemTransaction, id datatypes.ObjectID, lat, lon float64) {
+	const side = 0.0001
+	corners := [][2]float64{{lat, lon}, {lat, lon + side}, {lat + side, lon + side}, {lat + side, lon}}
+	refs := make([]datatypes.ObjectID, 0, 5)
+	for i, c := range corners {
+		nodeID := id*100 + datatypes.ObjectID(i)
+		tx.PutNode(datatypes.NodeSkeleton{ID: nodeID, Lat: c[0], Lon: c[1]})
+		refs = append(refs, nodeID)
+	}
+	refs = append(refs, refs[0])
+	tx.PutWay(datatypes.WaySkeleton{ID: id, NodeRefs: refs})
+}
+
 func TestIsInWithCoordinates(t *testing.T) {
 	tx := store.NewMemTransaction()
+	putSquareWay(tx, 1, 50.5, 7.5)
+	putSquareWay(tx, 2, 60.5, 7.5)
 
-	stmt, gs := parseQL(`is_in(50.5,7.5);`)
+	stmt, gs := parseQL(`is_in(50.50005,7.50005);`)
 	requireNoStaticErrors(t, gs)
 	if stmt == nil || stmt.Name() != "coord-query" {
 		t.Fatalf("expected a coord-query statement, got %v", stmt)
 	}
 
 	rman := resource.NewManager(resource.Limits{}, gs.Errors, tx)
-	areas := datatypes.NewSet()
-	areas.Areas[datatypes.UnindexedBucket] = []datatypes.Area{
-		squareArea(1, 50, 7),
-		squareArea(2, 60, 7),
-	}
-	rman.SwapSet("_", areas)
-
 	stmt.Execute(rman)
 
-	got := rman.GetSet("_").Areas[datatypes.UnindexedBucket]
+	got := rman.GetSet("_").Ways[datatypes.UnindexedBucket]
 	if len(got) != 1 || got[0].ID != 1 {
-		t.Fatalf("expected only the area containing (50.5, 7.5), got %+v", got)
+		t.Fatalf("expected only the way containing (50.50005, 7.50005), got %+v", got)
 	}
 }
 
 func TestIsInWithoutCoordinatesReadsItsInputSet(t *testing.T) {
 	tx := store.NewMemTransaction()
+	putSquareWay(tx, 1, 50.5, 7.5)
+	putSquareWay(tx, 2, 60.5, 7.5)
 
 	stmt, gs := parseQL(`.pts is_in->.result;`)
 	requireNoStaticErrors(t, gs)
@@ -69,17 +83,14 @@ func TestIsInWithoutCoordinatesReadsItsInputSet(t *testing.T) {
 
 	rman := resource.NewManager(resource.Limits{}, gs.Errors, tx)
 	pts := datatypes.NewSet()
-	pts.Nodes[datatypes.UnindexedBucket] = []datatypes.NodeSkeleton{{ID: 1, Lat: 50.5, Lon: 7.5}}
+	pts.Nodes[datatypes.UnindexedBucket] = []datatypes.NodeSkeleton{{ID: 1, Lat: 50.50005, Lon: 7.50005}}
 	rman.SwapSet("pts", pts)
-	areas := datatypes.NewSet()
-	areas.Areas[datatypes.UnindexedBucket] = []datatypes.Area{squareArea(1, 50, 7), squareArea(2, 60, 7)}
-	rman.SwapSet("_", areas)
 
 	stmt.Execute(rman)
 
-	got := rman.GetSet("result").Areas[datatypes.UnindexedBucket]
+	got := rman.GetSet("result").Ways[datatypes.UnindexedBucket]
 	if len(got) != 1 || got[0].ID != 1 {
-		t.Fatalf("expected the area containing the input node, got %+v", got)
+		t.Fatalf("expected the way containing the input node, got %+v", got)
 	}
 }
 
@@ -132,24 +143,64 @@ func TestAreaCriterion(t *testing.T) {
 	}
 }
 
-// TestAreaCriterionByIDSurfacesTheMissingAreaDatabase pins the documented
-// Phase 6 gap: the "ref" form needs a by-id area database this rewrite has no
-// equivalent of, so the attribute reaches area-query and is rejected there.
-func TestAreaCriterionByIDSurfacesTheMissingAreaDatabase(t *testing.T) {
-	_, gs := parseQL(`node(area:3600000001);`)
-	if !gs.Errors.HasStaticError() {
-		t.Fatalf("expected the unsupported \"ref\" attribute to be reported")
+// TestAreaCriterionByIDFindsNothing pins the documented Phase 19 gap: the
+// "ref" form is accepted and validated exactly as area_query.cc:446-455
+// validates it, and then finds nothing, because an area id needs the by-id
+// AREAS index that only a prepared area database has. A "ref" also turns the
+// implicit-area path off (areas_from_input, area_query.h:82), so the node
+// inside the input way is not found either.
+func TestAreaCriterionByIDFindsNothing(t *testing.T) {
+	tx := store.NewMemTransaction()
+	putSquareWay(tx, 1, 50.5, 7.5)
+	tx.PutNode(datatypes.NodeSkeleton{ID: 9, Lat: 50.50005, Lon: 7.50005})
+
+	stmt, gs := parseQL(`node(area:3600000001);`)
+	requireNoStaticErrors(t, gs)
+
+	rman := resource.NewManager(resource.Limits{}, gs.Errors, tx)
+	zone := datatypes.NewSet()
+	if w, ok := tx.WayByID(1); ok {
+		zone.Ways[datatypes.UnindexedBucket] = []datatypes.WaySkeleton{w}
 	}
+	rman.SwapSet("_", zone)
+	stmt.Execute(rman)
+
+	if got := rman.GetSet("_").Nodes[datatypes.UnindexedBucket]; len(got) != 0 {
+		t.Fatalf("expected no node from an area id, got %+v", got)
+	}
+}
+
+// TestAreaCriterionRefMustBeAPositiveInteger pins area_query.cc:447-453's own
+// message.
+func TestAreaCriterionRefMustBeAPositiveInteger(t *testing.T) {
+	_, gs := parseQL(`node(area:0);`)
+	requireStaticError(t, gs,
+		`For the attribute "ref" of the element "area-query" the only allowed values are positive integers.`)
 }
 
 // --- the pivot criterion --------------------------------------------------
 
-// TestPivotCriterionSurfacesTheMissingConstraint pins that the criterion
-// itself resolves (it is not an "Unknown query clause") while the statement it
-// builds is rejected by query -- statements/pivot doesn't port
-// Pivot_Constraint, so pivot can't yet be used as a filter. See that
-// package's criterion.go for why the criterion is registered regardless.
-func TestPivotCriterionSurfacesTheMissingConstraint(t *testing.T) {
-	_, gs := parseQL(`way(pivot.zone);`)
-	requireStaticError(t, gs, "Element \"pivot\" cannot be subelement of element \"query\".")
+// TestPivotCriterion pins Pivot_Constraint's own implicit-area line
+// (pivot.cc:229): a query filtered by `pivot` answers with the input set's own
+// ways, even with no area in it at all.
+func TestPivotCriterion(t *testing.T) {
+	tx := store.NewMemTransaction()
+	tx.PutWay(datatypes.WaySkeleton{ID: 1, NodeRefs: []datatypes.ObjectID{1, 2, 1}})
+	tx.PutWay(datatypes.WaySkeleton{ID: 2, NodeRefs: []datatypes.ObjectID{3, 4, 3}})
+
+	stmt, gs := parseQL(`way(pivot.zone);`)
+	requireNoStaticErrors(t, gs)
+
+	rman := resource.NewManager(resource.Limits{}, gs.Errors, tx)
+	zone := datatypes.NewSet()
+	if w, ok := tx.WayByID(1); ok {
+		zone.Ways[datatypes.UnindexedBucket] = []datatypes.WaySkeleton{w}
+	}
+	rman.SwapSet("zone", zone)
+	stmt.Execute(rman)
+
+	got := rman.GetSet("_").Ways[datatypes.UnindexedBucket]
+	if len(got) != 1 || got[0].ID != 1 {
+		t.Fatalf("expected the input set's own way back, got %+v", got)
+	}
 }

@@ -288,6 +288,16 @@ doing an implicit global lookup. `id-query`'s and `query`'s existing `type="area
 stay exactly as inert as already documented (Phases 2/3) — they need a by-id index this
 rewrite still doesn't have.
 
+> **Amended by Phase 19 (2026-08-14).** This phase read the area database as the *only* way
+> the C++ answers an area question, and it is the second one. The C++'s own primary route
+> needs no area database at all: a closed way is an area (an "implicit area"), and that is
+> what its whole 34-case area corpus tests. Phase 19 ports it, and with it this phase's
+> `areas` attribute on `area-query` becomes the C++'s own `from`, `query`'s `type="area"`
+> answers with closed ways, `pivot` gains its constraint, and the way/relation membership
+> approximations below are gone. What stays true: there is still no by-id area index, so
+> `(area:<ref>)` and `id-query type="area"` still find nothing, and `make-area` still
+> publishes a `datatypes.Area` into a named set. Read Phase 19's entry for the whole list.
+
 - `geo`: added `PointInRings` (even-odd across multiple rings, reusing the existing
   `PointInPolygon` ray-cast — no new geometry primitives needed).
 - `statements/makearea`: a from-scratch (not ported) single-ring way-chaining algorithm —
@@ -314,6 +324,8 @@ segment/polygon intersection for way membership (same "any member node inside" a
 Phase 2's bbox-query/around/polygon-query already established — those three have since
 dropped it, in Phases 13b, 13c and 15; `area-query` and `coord-query` still hold it,
 because no corpus of theirs has yet asked otherwise).
+*(Phase 19 dropped the last of these too, and `area-query` now accepts `ref` and validates
+it with the C++'s own message, though it still finds nothing without a by-id index.)*
 
 Independent review (subagent, no shared context with the implementer) hand-traced the
 ring-chaining algorithm against a scrambled-input-order case (found correct) and the id-offset
@@ -438,6 +450,9 @@ silently dropped:
   through the whole rewrite, documented starting in Phase 1.
 - **A persistent, by-id area database** (Phase 6) — areas exist only as contents of ordinary
   named `Set`s.
+  *(Phase 19 established the other kind, which is the C++'s own primary one: a closed way is
+  an area, with no area database anywhere. What is still missing is only the by-id index —
+  `(area:<ref>)` and `id-query type="area"` — and `make-area` committing to a database.)*
 - **Any output/serialization layer** (Phase 8) — no XML/JSON/CSV writer exists; every
   statement is tested by asserting on `Set` contents directly.
   *(Superseded by Phase 12: the `output` package supplies the XML writer and the
@@ -2080,6 +2095,9 @@ skipped:
   output. Not one `<bounds>`, not one `<center>`, not one per-nd coordinate.
 - The C++ suite does test `out geom`, but only in its `area` suite, against an
   area database this rewrite does not have (Phase 6).
+  *(Phase 19 found that suite needs no area database — it runs against empty
+  area files — and its 34 cases now run here, so `out geom` is checked against
+  C++ output after all.)*
 - The per-statement corpus cases that exercise geometry are all on the
   *evaluator* side — `make`'s `hull`, `trace`, `center` and `gcat` cases — and
   belong to 16b.
@@ -2728,3 +2746,195 @@ cases that need attic data need version history (Phase 7).
 `gofmt` / `go build ./...` / `go vet ./...` / `go test ./...` clean. `engine`
 runs 468 comparisons against C++ output: 21 whole documents run twice, and 426
 payloads.
+
+## Phase 19 — the area subsystem, and the implicit-area corpus — done (2026-08-14)
+
+`geo/tilewise.go`, `geomstore/implicitarea.go`, `statements/areaquery`,
+`statements/coordquery`, `statements/pivot`, `statements/query`,
+`engine/area_test.go`, `engine/unittests_makearea_test.go`.
+
+### Where an area lives, and why that was the decision
+
+**An area is a closed way of the element store.** No area seam was added beside
+`store.Transaction`, and `resource.Manager` reaches nothing new.
+
+That is not a shortcut around the C++; it is the C++'s own second answer. Its
+area database (`AREAS`, `AREA_BLOCKS`, `AREA_TAGS_LOCAL`/`GLOBAL`, reached
+through `rman.get_area_transaction()`) is *derived* data that the area updater
+writes from ways and relations. A query against a database whose area files
+were never written still answers area questions, out of the closed ways of the
+element database, and the suite's own name for that is "implicit areas". The
+corpus this phase adds is exactly that configuration:
+`src/test-bin/run_unittests_implicit_areas.sh:99-100` creates the two area
+files empty (`touch area_tags_local.bin`, `touch area_blocks.bin`), never runs
+the updater, and then expects 34 whole documents full of answers.
+
+The corpus decided it. Every one of its 34 cases is answered by one of four C++
+lines that never touch the area transaction:
+
+- `area_query.cc:131` and `:189` build a `Tilewise_Const_Area_Iterator` out of
+  `input->ways` — the closed ways of the input set are the polygons;
+- `coord_query.cc:343` reads the closed ways of the element database with a
+  `Closedness_Predicate` and asks the same iterator which of them cover the
+  point;
+- `query.cc:74` makes `type="area"` mean `QUERY_AREA | QUERY_WAY |
+  QUERY_CLOSED_WAY`, so `area[foo=bar]` is a way query with a closedness
+  filter;
+- `pivot.cc:229` and `:317` union the input set's own ways into the result, so
+  a closed way used as an area pivots back to itself.
+
+Building an area seam would have bought only the fourth index the C++ has and
+this rewrite still lacks: the by-id one. See "What this does not retire".
+
+### The port: `geo/tilewise.go`
+
+A bit-for-bit port of `data/tilewise_geometry.h`, the one header with no `.cc`
+file. `geo/areablock.go` (Phase 15) was no help beyond its integer primitives:
+it holds the *other* polygon machinery, the one that reads prepared
+`Area_Block` rows on a 0x100000-wide tile grid. This one cuts a way into
+0x10000-wide tiles at query time. Both were needed and both are now in `geo`.
+
+What is ported, with the C++ line numbers in the file: `Segment` (149-185),
+`touched_index` (117-146), `make_entries` (188-215),
+`calculate_auxiliary_points` (218-330), `calculate_south_north_sequence`
+(333-371), `eastern_sw_is_inside` (631-648), `northern_sw_is_inside`
+(651-662), `rel_pos_ilat_ilon` (665-810), `rel_position(idx, segment, block)`
+(813-880), `Tilewise_Const_Area_Iterator` and `Tilewise_Way_Iterator`, plus
+`Great_Circle` (core/geometry.h:603-658), which
+`calculate_auxiliary_points` needs and nothing in this rewrite had.
+
+The algorithm is a crossing count along an L-shaped path from the tile's
+south-west corner — east along the tile's southern edge to the point's
+longitude, then north to the point — with the parity at that corner carried in
+from the tile to the west (`sw_is_inside`). That is why the tiles must be
+walked in ascending index order, and why a tile holding no segment at all can
+still report "inside".
+
+**Three divergences, all in the file's doc comment.** (1) The C++ classes are
+streaming iterators whose `refill()` reads only as many ways as the current
+tile needs; `TileIndex` builds every tile up front, because nothing in this
+rewrite streams and `refill`'s own contract is that every way touching a tile
+is loaded before that tile is answered. (2) `set_limits`
+(tilewise_geometry.h:438-442), the latitude band `coord_query.cc:349` and
+`:372` install, is not ported: it suppresses propagation outside the band of
+the points being asked about, and propagation only writes east (same row) or
+north (only from the column west of -180 degrees, which the guard lets
+through). It changes how much work happens, not what any point in the band is
+told. (3) Blocks inside one tile are ordered by the caller's reference number
+rather than by the address of a `Way_Skeleton` (`Full_Way_Ref::operator<`);
+the order is not observable, because every caller either takes the first
+"inside" answer or asks each block separately.
+
+`geomstore/implicitarea.go` is the bridge: `Areas` is
+`Tilewise_Const_Area_Iterator::refill` (closed ways only, then propagate),
+`Ways` is `Tilewise_Way_Iterator::refill` (every way, no propagation).
+
+### What each statement gained
+
+- **`statements/areaquery`** now filters against the closed ways of its input
+  set. The invented `areas` attribute is gone: it named the same thing the
+  C++'s own `from` names, so it *became* `from`, and the criterion maker now
+  emits the C++'s own three attributes. `ref` is accepted and validated with
+  area_query.cc:447-453's own message, turns the implicit path off
+  (`areas_from_input`, area_query.h:82), and then finds nothing. Nodes are
+  tested with the border counted as inside; ways with
+  `Tilewise_Const_Area_Iterator::rel_position`; relations by their member
+  nodes and member ways with the border counted as outside
+  (`filter_relations_expensive`). The node filter moved from `FilterCheap` to
+  `FilterExpensive`, where `Area_Constraint` has it — its cheap half is range
+  prefiltering only.
+- **`statements/coordquery`** answers with the closed ways of the store that
+  cover the point, border counted as covered (`move_covering_ways`). Its
+  constructor is now a faithful port of coord_query.cc:42-83, which replaced
+  three invented static-error texts and an invented "exactly one of lat/lon or
+  from" rule: the C++ validates lat and lon only once either was given, and a
+  lat still equal to 100.0 means "read the input set". The invented `areas`
+  attribute stays, now defaulting to empty, so that an area `make-area` built
+  is still reachable; QL's `is_in` never sets it.
+- **`statements/pivot`** gained `Pivot_Constraint` (`get_data` and `filter`,
+  pivot.cc:146-288) and the `indexed_set_union(into.ways, input_set->ways)`
+  line its `execute` was missing.
+- **`statements/query`** stopped masking `Way | ClosedWay` out of
+  `type="area"` and gained the closed-way filter
+  (`filter_elems_for_closed_ways`, collect_members.h:864-877).
+
+### What of Phase 6 this retires, one by one
+
+Retired:
+
+- **"no true segment/polygon intersection for way membership"** in
+  `area-query` and `coord-query` — both now use the C++'s own tile machinery,
+  which is stricter than the segment test Phases 13b/13c gave `around` and
+  `bbox-query`.
+- **"relations are not geometry-filtered at all"** in `area-query` — ported.
+- **`type="area"` in `query` gives no results** — it now gives closed ways,
+  which is the whole of what the C++ gives with no area database prepared.
+- **`pivot` works as a statement but not as a filter** — the constraint is in,
+  and its four corpus cases pass.
+- **the invented `areas` attribute of `area-query`** — it is the C++'s `from`.
+
+### What this does not retire, and why
+
+- **`(area:<ref>)` cannot resolve a reference**, and **`id-query type="area"`
+  gives no results.** Both need the by-id `AREAS` index, which only a
+  *prepared* area database has. A closed way has no area id. The C++ finds
+  nothing for either in this same configuration, so the two agree here — what
+  is missing is the prepared database, not a code path.
+- **`make-area` still publishes a `datatypes.Area` into a named set** rather
+  than committing to a database through an `Area_Updater`. Nothing in the
+  corpus asks otherwise, and `datatypes.Area` with its `Rings` remains the
+  stand-in for an `AREA_BLOCKS` lookup in `area-query`'s input-areas source
+  and in `coord-query`'s invented `areas` attribute.
+- **The tile index**, as everywhere. `get_ranges`, `calc_parents` and the
+  range prefilters drop candidates before the exact test; every scan here is
+  still a full scan. Same answers, more work.
+
+### The two corpora
+
+**`engine/area_test.go` — 34 whole documents, all passing.**
+`testdata/area/` is the C++ suite's own `input/area/init.osm` (uncompressed,
+64 KB — small enough to read), its 34 `.ql` files and its 34 `.out` expected
+documents, all verbatim. The driver normalizes the generator string out of
+each document with a `sed`; this rewrite's `output.XML` already writes the bare
+name, so nothing is normalized on either side — confirmed, not assumed. The
+corpus is deliberately a stress test of the border cases: `way_311` through
+`way_324` are triangles with an edge a few units either side of a
+tile-boundary point, `way_204`/`way_205` and `is_in_204_205` cross the
+antimeridian, and `is_in(51.2501,180.0)` probes the date line itself. All 34
+passed with no adjustment to any expected file.
+
+**`engine/unittests_makearea_test.go` — 1 of `make_area.test.cc`'s 5 cases.**
+The dataset is a second standalone generator,
+`osm-backend/generate_test_file_areas.cc` (checked in gzipped, 21 KB against
+219 KB). Four cases are not comparisons this rewrite can make, and the file
+says so:
+
+- `create` (make_area.test.cc:112-153) writes areas into the area database
+  through an `Area_Updater` and prints nothing.
+- 1, 2 and 3 print a grid of area counts that the driver's own `evaluate_grid`
+  (:41-89) formats, interleaved with `<area>` dumps out of the `AREAS` index.
+  Both halves need what `create` prepared, and the count grid is the test
+  binary's output format rather than the engine's, so there would be no engine
+  answer to compare even with an area database.
+- 4 (`<area-query ref="2400000121"/><print/>`, :195-207) is here. Area
+  2400000121 is way 121 pivoted, so the polygon is way 121's own geometry;
+  the translation `way(121); node(area); out;` reaches the same polygon by the
+  implicit route instead of by id. The expected file is
+  `./gentest_areas 40 result`, the generator's own answer with no engine
+  involved, so the comparison still says whether the tile machinery agrees
+  about which 381 nodes are inside a twelve-corner staircase. It does, and it
+  did on the first run.
+
+### What the corpus caught in existing code
+
+Nothing, which is worth saying plainly: every one of the 468 comparisons that
+passed before this phase still passes, and no case of either new corpus needed
+an expected file adjusted. The four Phase 6 gaps the corpus exposed were all
+gaps of absence — code that was never written — rather than code that was
+written wrong.
+
+### Status
+
+`gofmt` / `go build ./...` / `go vet ./...` / `go test ./...` clean. `engine`
+runs 503 comparisons against C++ output: 21 whole documents run twice (42), the
+34 whole documents of the implicit-area corpus, and 427 payloads.

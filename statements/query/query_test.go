@@ -71,9 +71,11 @@ func TestTypeParsingResultContents(t *testing.T) {
 		{"nw", 1, 1, 0},
 		{"wr", 0, 1, 1},
 		{"nr", 1, 0, 1},
-		// derived/area produce no results yet (documented simplification;
-		// no derived producer / no area-DB backend exists).
+		// derived produces no results yet: no derived producer exists.
 		{"derived", 0, 0, 0},
+		// area is Area | Way | ClosedWay, and the seeded way 2 has no node
+		// references at all, so the closed-way filter drops it. The AREAS half
+		// finds nothing here for the reason the package doc gives.
 		{"area", 0, 0, 0},
 	}
 	for _, c := range cases {
@@ -95,6 +97,33 @@ func TestTypeParsingResultContents(t *testing.T) {
 		if n := len(got.Relations[datatypes.UnindexedBucket]); n != c.wantRelations {
 			t.Fatalf("type=%q: got %d relations, want %d", c.typ, n, c.wantRelations)
 		}
+	}
+}
+
+// TestAreaTypeAnswersWithClosedWays pins query.cc:72-76 and its closed-way
+// filter (query.cc:1208-1212): type="area" is Area | Way | ClosedWay, so an
+// `area[foo=bar]` query answers with the closed ways that carry the tag and
+// leaves the open ones out.
+func TestAreaTypeAnswersWithClosedWays(t *testing.T) {
+	tx := store.NewMemTransaction()
+	tags := map[string]string{"foo": "bar"}
+	tx.PutWay(datatypes.WaySkeleton{ID: 601, NodeRefs: []datatypes.ObjectID{1, 2, 3}, Tags: tags})
+	tx.PutWay(datatypes.WaySkeleton{ID: 602, NodeRefs: []datatypes.ObjectID{1, 2, 3, 1}, Tags: tags})
+	tx.PutWay(datatypes.WaySkeleton{ID: 603, NodeRefs: []datatypes.ObjectID{4, 5, 4}})
+
+	gs := newGS()
+	s := New(1, map[string]string{"type": "area"}, gs)
+	s.AddStatement(NewHasKv(1, map[string]string{"k": "foo", "v": "bar"}, gs), "")
+	if gs.Errors.HasStaticError() {
+		t.Fatalf("unexpected static errors: %v", gs.Errors.StaticErrors())
+	}
+
+	rman := resource.NewManager(resource.Limits{}, gs.Errors, tx)
+	s.Execute(rman)
+
+	ways := rman.GetSet("_").Ways[datatypes.UnindexedBucket]
+	if len(ways) != 1 || ways[0].ID != 602 {
+		t.Fatalf("expected only the closed tagged way 602, got %+v", ways)
 	}
 }
 
