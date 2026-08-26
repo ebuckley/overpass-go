@@ -15,8 +15,15 @@
 //
 //   - `Return_Type_Checker`. Every C++ maker is handed a checker for the
 //     return type its caller needs (string / container / geometry) and
-//     rejects itself when it can't produce it. Every evaluator here is
-//     string-valued, so the check would always pass.
+//     rejects itself when it can't produce it. Until Phase 16b every
+//     evaluator here was string-valued, so the check would always have
+//     passed. It no longer would: a geometry-valued evaluator is one that
+//     implements evaluator.GeometryEvaluator, and an expression can now put
+//     the wrong kind where a caller needs the other. That is a run-time
+//     silence here rather than a parse error — see evaluator/geometry.go's
+//     doc comment, which states the cost. The one place the C++ tests a
+//     return type outside the checker, lstr's and poly's argument list, *is*
+//     ported (evaluator/ql_geometry.go).
 //   - `QL_Context`'s element-context half. The C++ has five contexts; three
 //     of them (elem_eval_possible / member_eval_possible vs. the rest) exist
 //     to reject an evaluator that reads "the current element" where there is
@@ -27,14 +34,14 @@
 //     EvalContext below keeps only the distinction that does change behavior
 //     here: make's property list vs. convert's vs. everything else, which is
 //     what set-prop's own maker gates on.
-//   - The `.`-rooted forms: `.setname.func(...)` (an aggregator over a named
-//     set) and the runtime-value evaluators. Neither has an implementation here
-//     to dispatch to.
+//   - The runtime-value evaluators, which have no implementation here to
+//     dispatch to.
 //
 // Phase 11c added `maker_by_func_name` — the `func(args)` call form — which was
 // previously in that not-ported list, because the element-property evaluators
 // (`id()`, `type()`, `is_tag("k")`, `count_tags()`, …) are all spelled that
-// way.
+// way. Phase 14 added the "." branch, the `setname.func(...)` form, for the
+// same reason: the aggregators are all spelled that way.
 //
 // Phase 11 retired one earlier simplification here: the registry held a single
 // maker per token, on the grounds that with one maker there was nothing to
@@ -159,8 +166,8 @@ func ParseValueTree(lex *Lexer, gs *statement.GlobalSettings, parenthesisExpecte
 func createEvaluator(node NodePtr, ctx EvalContext, gs *statement.GlobalSettings) statement.Statement {
 	token := node.Get().Token
 
-	switch {
-	case token == "(":
+	switch token {
+	case "(":
 		// A "(" node with a left child is the function-call form, and the left
 		// child is the name: `id()`, `is_tag("ref")`. Without one it is a
 		// parenthesized subexpression, and with neither it is `()`.
@@ -178,7 +185,28 @@ func createEvaluator(node NodePtr, ctx EvalContext, gs *statement.GlobalSettings
 		gs.Errors.AddStaticError("Empty parentheses cannot be evaluated.")
 		return nil
 
-	case token == "":
+	case ".":
+		// The `input.func(...)` form: the "." node's right child is the "("
+		// node, and *its* left child is the function name. Only the
+		// aggregators are spelled this way (Phase 14).
+		if node.Get().Lhs != 0 && node.Get().Rhs != 0 &&
+			node.Rhs().Get().Token == "(" && node.Rhs().Get().Lhs != 0 {
+			name := node.Rhs().Lhs().Get().Token
+			if makers, ok := evaluatorFunctionMakers[name]; ok {
+				return stmtFromTreeNode(node, makers, ctx, gs)
+			}
+			gs.Errors.AddStaticError(`Function "` + name + `" not known`)
+			return nil
+		}
+		// Any other "." node falls to the token registry, and nothing is
+		// registered there. The C++ says nothing at all in that case — no
+		// maker, no message — and this reproduces the silence.
+		if makers, ok := evaluatorMakers["."]; ok {
+			return stmtFromTreeNode(node, makers, ctx, gs)
+		}
+		return nil
+
+	case "":
 		gs.Errors.AddStaticError("Evaluator expected, but empty token found.")
 		return nil
 	}

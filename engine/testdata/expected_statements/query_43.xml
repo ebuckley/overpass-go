@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<osm>
+  <node id="1960" lat="9.1250000" lon="103.5000000">
+    <tag k="node_key_5" v="node_value_5"/>
+    <tag k="node_key_7" v="node_value_1"/>
+  </node>
+  <node id="1999" lat="11.3750000" lon="100.5000000"/>
+  <node id="2000" lat="11.3750000" lon="103.5000000">
+    <tag k="node_key_5" v="node_value_5"/>
+  </node>
+  <node id="2040" lat="13.6250000" lon="103.5000000">
+    <tag k="node_key_15" v="node_value_15"/>
+    <tag k="node_key_5" v="node_value_5"/>
+  </node>
+</osm>

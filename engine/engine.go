@@ -1,4 +1,4 @@
-// Package engine is the front door: QL text in, a serialized document out.
+// Package engine is the front door: query text in, a serialized document out.
 //
 // Every layer this rewrite built across eleven phases was reachable only by
 // assembling it by hand — parse with ql, build a resource.Manager, call
@@ -14,6 +14,9 @@
 // the footer. A soft runtime error or remark reaches the document too, but
 // through resource.Manager, which points the ErrorOutput at the same handler
 // so that each one lands where it happened.
+//
+// Both query languages arrive here: RunQL parses with ql and RunXML with
+// xmlquery, and the two share everything after the root statement exists.
 //
 // Registration lives here too. A statement package registers itself in
 // init(), so something has to import all of them; before this package that
@@ -31,6 +34,7 @@ import (
 	"overpass-go/resource"
 	"overpass-go/statement"
 	"overpass-go/store"
+	"overpass-go/xmlquery"
 
 	// Every statement package, imported for the init()-time registration
 	// that puts its name into statement.Factory and its keyword into ql's
@@ -112,8 +116,8 @@ type Result struct {
 	Root statement.Statement
 }
 
-// RunQL parses src, executes it against txn, and writes the resulting XML
-// document to w.
+// RunQL parses src as Overpass QL, executes it against txn, and writes the
+// resulting XML document to w.
 //
 // The returned error is a hard runtime error (the panic types
 // dispatch.RunTopLevel recovers: a blown quota, a file error, a context
@@ -124,11 +128,18 @@ type Result struct {
 // is on Result.Errors, and it means nothing executed, which is the contract
 // every statement constructor in this rewrite is written to (§1.1).
 func RunQL(src string, txn store.Transaction, w io.Writer, opts Options) (*Result, error) {
-	handler := output.NewXML(w)
-	if opts.Generator != "" {
-		handler.Generator = opts.Generator
-	}
-	return Run(src, txn, handler, opts)
+	return Run(src, txn, newXMLHandler(w, opts), opts)
+}
+
+// RunXML is RunQL for the other query language: src is an Overpass XML query
+// (`<osm-script><id-query type="node" ref="1"/><print/></osm-script>`, or the
+// same without the root tag, which package xmlquery supplies). Everything
+// after the parse is the same run, and the answer is the same document.
+//
+// The two front doors are separate calls rather than one that reads the first
+// character, which is what the C++ does — see xmlquery's package doc comment.
+func RunXML(src string, txn store.Transaction, w io.Writer, opts Options) (*Result, error) {
+	return RunXMLWith(src, txn, newXMLHandler(w, opts), opts)
 }
 
 // Run is RunQL with the output handler chosen by the caller, for a format
@@ -139,10 +150,37 @@ func RunQL(src string, txn store.Transaction, w io.Writer, opts Options) (*Resul
 // resource.Manager.SetOutputHandler documents — useful for running a query
 // purely for the named sets it leaves behind.
 func Run(src string, txn store.Transaction, handler output.Handler, opts Options) (*Result, error) {
+	return run(ql.ParseScript, src, txn, handler, opts)
+}
+
+// RunXMLWith is RunXML with the output handler chosen by the caller, the same
+// way Run is RunQL's.
+func RunXMLWith(src string, txn store.Transaction, handler output.Handler, opts Options) (*Result, error) {
+	return run(xmlquery.ParseScript, src, txn, handler, opts)
+}
+
+// newXMLHandler is the output.Handler the two writer-taking entry points
+// install: the one serialization format this rewrite has.
+func newXMLHandler(w io.Writer, opts Options) output.Handler {
+	handler := output.NewXML(w)
+	if opts.Generator != "" {
+		handler.Generator = opts.Generator
+	}
+	return handler
+}
+
+// run is everything both front doors share: parse with the language's own
+// parser, then — if the parse recorded no static error — execute the tree and
+// serialize what it produced. Only the first line differs between them, which
+// is also all that differs between parse_and_validate's two branches
+// (scripting_core.cc:143-228).
+func run(parse func(string, *statement.GlobalSettings) statement.Statement,
+	src string, txn store.Transaction, handler output.Handler, opts Options) (*Result, error) {
+
 	errs := diagnostics.NewErrorOutput()
 	gs := &statement.GlobalSettings{Errors: errs}
 
-	root := ql.ParseScript(src, gs)
+	root := parse(src, gs)
 	result := &Result{Errors: errs, Root: root}
 	if errs.HasStaticError() || root == nil {
 		return result, nil

@@ -6,6 +6,7 @@ import (
 
 	"overpass-go/datatypes"
 	"overpass-go/diagnostics"
+	"overpass-go/geometry"
 	"overpass-go/output"
 )
 
@@ -278,15 +279,17 @@ func TestHealthCheckUnlimitedNeverPanics(t *testing.T) {
 // statements/print test those.
 type fakeHandler struct{ remarks, errors []string }
 
-func (h *fakeHandler) WriteHeader(timestamp, areaTimestamp string)                         {}
-func (h *fakeHandler) WriteFooter()                                                        {}
-func (h *fakeHandler) DisplayRemark(text string)                                           { h.remarks = append(h.remarks, text) }
-func (h *fakeHandler) DisplayError(text string)                                            { h.errors = append(h.errors, text) }
-func (h *fakeHandler) PrintNode(datatypes.NodeSkeleton, []output.Tag, output.Mode)         {}
-func (h *fakeHandler) PrintWay(datatypes.WaySkeleton, []output.Tag, output.Mode)           {}
-func (h *fakeHandler) PrintRelation(datatypes.RelationSkeleton, []output.Tag, output.Mode) {}
-func (h *fakeHandler) PrintDerived(string, datatypes.ObjectID, []output.Tag, output.Mode)  {}
-func (h *fakeHandler) Err() error                                                          { return nil }
+func (h *fakeHandler) WriteHeader(timestamp, areaTimestamp string)                                  {}
+func (h *fakeHandler) WriteFooter()                                                                 {}
+func (h *fakeHandler) DisplayRemark(text string)                                                    { h.remarks = append(h.remarks, text) }
+func (h *fakeHandler) DisplayError(text string)                                                     { h.errors = append(h.errors, text) }
+func (h *fakeHandler) PrintNode(datatypes.NodeSkeleton, []output.Tag, output.Mode)                  {}
+func (h *fakeHandler) PrintWay(datatypes.WaySkeleton, geometry.Geometry, []output.Tag, output.Mode) {}
+func (h *fakeHandler) PrintRelation(datatypes.RelationSkeleton, geometry.Geometry, []output.Tag, output.Mode) {
+}
+func (h *fakeHandler) PrintDerived(string, datatypes.ObjectID, geometry.Geometry, []output.Tag, output.Mode) {
+}
+func (h *fakeHandler) Err() error { return nil }
 
 // TestSetOutputHandlerWiresTheRuntimeDiagnosticSink pins that installing a
 // handler is also what makes a runtime remark reach the document, the way the

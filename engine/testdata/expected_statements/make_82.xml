@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<osm>
+  <test-lrs id="1">
+    <tag k="lrs_in_1_positive" v="1"/>
+    <tag k="lrs_in_1_negative" v="0"/>
+    <tag k="lrs_in_2_positive_1" v="1"/>
+    <tag k="lrs_in_2_positive_2" v="1"/>
+    <tag k="lrs_in_2_negative" v="0"/>
+    <tag k="lrs_in_3_positive_1" v="1"/>
+    <tag k="lrs_in_3_positive_2" v="1"/>
+    <tag k="lrs_in_3_positive_3" v="1"/>
+    <tag k="lrs_in_3_negative" v="0"/>
+    <tag k="lrs_in_space_1" v="1"/>
+    <tag k="lrs_in_space_2" v="1"/>
+    <tag k="lrs_in_space_3" v="1"/>
+    <tag k="lrs_in_space_4" v="0"/>
+    <tag k="lrs_isect_self_11" v="foo"/>
+    <tag k="lrs_isect_self_12" v=" "/>
+    <tag k="lrs_isect_self_21" v="a;b"/>
+    <tag k="lrs_isect_self_22" v="a;b"/>
+    <tag k="lrs_isect_self_23" v="a;b"/>
+    <tag k="lrs_isect_self_24" v="a"/>
+    <tag k="lrs_isect_self_31" v="a;b;c"/>
+    <tag k="lrs_isect_self_32" v="a;b;c"/>
+    <tag k="lrs_isect_self_33" v="a;b"/>
+    <tag k="lrs_isect_zero_1" v=""/>
+    <tag k="lrs_isect_zero_2" v=""/>
+    <tag k="lrs_isect_one_1" v="a"/>
+    <tag k="lrs_isect_one_2" v="b"/>
+    <tag k="lrs_isect_two_1" v="b;c"/>
+    <tag k="lrs_isect_two_2" v=" ;a"/>
+    <tag k="lrs_union_self_11" v="foo"/>
+    <tag k="lrs_union_self_12" v=" "/>
+    <tag k="lrs_union_self_21" v="a;b"/>
+    <tag k="lrs_union_self_22" v="a;b"/>
+    <tag k="lrs_union_self_23" v="a;b"/>
+    <tag k="lrs_union_self_24" v="a"/>
+    <tag k="lrs_union_self_31" v="a;b;c"/>
+    <tag k="lrs_union_self_32" v="a;b;c"/>
+    <tag k="lrs_union_self_33" v="a;b"/>
+    <tag k="lrs_union_disjoint_1" v="a;b;c;d"/>
+    <tag k="lrs_union_zero_1" v="a;b"/>
+    <tag k="lrs_union_one_1" v="a;b;c;d;e"/>
+    <tag k="lrs_union_one_2" v="a;b;c;d;e"/>
+    <tag k="lrs_union_two_1" v="a;b;c;d"/>
+    <tag k="lrs_union_two_2" v=" ;a;b"/>
+    <tag k="lrs_max_one_1" v="foo"/>
+    <tag k="lrs_max_one_2" v="foo"/>
+    <tag k="lrs_max_one_3" v="1000"/>
+    <tag k="lrs_max_one_4" v="100000000000000001"/>
+    <tag k="lrs_max_two_1" v="b"/>
+    <tag k="lrs_max_two_2" v="10"/>
+    <tag k="lrs_max_two_3" v="0.1"/>
+    <tag k="lrs_max_two_4" v="9 bis"/>
+    <tag k="lrs_max_three_1" v="c"/>
+    <tag k="lrs_max_three_2" v="9"/>
+    <tag k="lrs_min_one_1" v="foo"/>
+    <tag k="lrs_min_one_2" v="foo"/>
+    <tag k="lrs_min_one_3" v="1000"/>
+    <tag k="lrs_min_one_4" v="100000000000000001"/>
+    <tag k="lrs_min_two_1" v="a"/>
+    <tag k="lrs_min_two_2" v="9"/>
+    <tag k="lrs_min_two_3" v="0.01"/>
+    <tag k="lrs_min_two_4" v="10 bis"/>
+    <tag k="lrs_min_three_1" v="a"/>
+    <tag k="lrs_min_three_2" v="10"/>
+  </test-lrs>
+</osm>

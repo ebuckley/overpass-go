@@ -1,3 +1,11 @@
 /bin/
 *.test
 *.out
+
+# ... except the C++ suite's own area corpus, whose expected documents are
+# named .out by that suite and are checked in under their own names.
+!engine/testdata/area/*.out
+
+# Scratch worktrees an agent session creates. They are checkouts of this
+# same repository, not content of it.
+.claude/worktrees/

@@ -29,10 +29,15 @@ func Register(name string, maker Maker) {
 // Create looks up name and constructs the statement. An unknown tag is a
 // static error, not a thrown exception (§1.3) — it returns nil and records
 // the error on gs.Errors.
+//
+// The message is Statement::Factory::create_statement's own
+// (statement.cc:139-144), line number and all. Until the XML front-end
+// (Phase 17) no caller could reach it with a name a user wrote — package ql
+// only ever creates names it chose itself — so it was worded loosely here.
 func Create(name string, lineNumber int, attributes map[string]string, gs *GlobalSettings) Statement {
 	maker, ok := makerByName[name]
 	if !ok {
-		gs.Errors.AddStaticError(fmt.Sprintf("Unknown element %q.", name))
+		gs.Errors.AddStaticError(fmt.Sprintf("Unknown tag %q in line %d.", name, lineNumber))
 		return nil
 	}
 	return maker(lineNumber, attributes, gs)

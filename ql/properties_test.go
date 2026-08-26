@@ -171,11 +171,11 @@ func TestPropertyFunctionsInAConvert(t *testing.T) {
 	if got[0].ID != 42 {
 		t.Errorf("::id=id() gave id %d; want 42", got[0].ID)
 	}
-	if got[0].Tags["kind"] != "node" {
-		t.Errorf("kind=type() gave %q; want %q", got[0].Tags["kind"], "node")
+	if got[0].Tags.Map()["kind"] != "node" {
+		t.Errorf("kind=type() gave %q; want %q", got[0].Tags.Map()["kind"], "node")
 	}
-	if got[0].Tags["tags"] != "2" {
-		t.Errorf("tags=count_tags() gave %q; want %q", got[0].Tags["tags"], "2")
+	if got[0].Tags.Map()["tags"] != "2" {
+		t.Errorf("tags=count_tags() gave %q; want %q", got[0].Tags.Map()["tags"], "2")
 	}
 }
 

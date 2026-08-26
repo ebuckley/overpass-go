@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<osm>
+  <relation id="3">
+    <member type="node" ref="1" role="one"/>
+    <member type="node" ref="1600" role="zero"/>
+    <tag k="relation_key" v="relation_few"/>
+  </relation>
+</osm>

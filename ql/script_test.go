@@ -148,16 +148,17 @@ func TestOutModifiers(t *testing.T) {
 	}
 }
 
-// TestOutGeometryModifiersAreReported pins this rewrite's remaining gap
-// here: geom/bb/center ask for geometry to be written, and there is no
-// geometry subsystem to write. "noids" used to be reported alongside them
-// because it needed a serialization layer; the output package supplied that,
-// so it now maps onto print's ids="no" (see TestOutNoIDs).
-func TestOutGeometryModifiersAreReported(t *testing.T) {
+// TestOutGeometryModifiers pins that the three modifiers this rewrite
+// reported as a missing subsystem until Phase 16a now parse. They map onto
+// print's `geometry` attribute as map_ql_parser.cc:761-766 does — "geom" ->
+// "full", "bb" -> "bounds", "center" -> "center" — and print rejects any
+// value that is not one of those, so a wrong mapping here would show up as a
+// static error. What each one *prints* is pinned end to end in
+// engine/engine_test.go, where serialized text belongs.
+func TestOutGeometryModifiers(t *testing.T) {
 	for _, modifier := range []string{"geom", "bb", "center"} {
 		_, gs := parseScript(`out ` + modifier + `;`)
-		requireStaticError(t, gs, `The output modifier "`+modifier+
-			`" needs a geometry subsystem, which this rewrite does not have.`)
+		requireNoStaticErrors(t, gs)
 	}
 }
 
@@ -178,7 +179,7 @@ func TestOutWithAnInvalidModifier(t *testing.T) {
 func TestOutQuirksModeReachesPrintsOwnValidation(t *testing.T) {
 	_, gs := parseScript(`out quirks;`)
 	requireStaticError(t, gs,
-		`For the attribute "mode" of the element "print" the only allowed values are "ids", "skel", "body", "tags", "meta", or "count".`)
+		`For the attribute "mode" of the element "print" the only allowed values are "ids_only", "skeleton", "body", "tags",  "count", or "meta".`)
 }
 
 // --- a realistic whole query ----------------------------------------------

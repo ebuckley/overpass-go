@@ -92,3 +92,79 @@ func TestBoundsOfEmpty(t *testing.T) {
 		t.Fatalf("expected ok=false for an empty point list")
 	}
 }
+
+func TestSegmentsIntersectCrossing(t *testing.T) {
+	ns := Segment{First: Point{Lat: -1, Lon: 0}, Second: Point{Lat: 1, Lon: 0}}
+	we := Segment{First: Point{Lat: 0, Lon: -1}, Second: Point{Lat: 0, Lon: 1}}
+	if !SegmentsIntersect(ns, we) {
+		t.Fatal("expected two arcs crossing at (0,0) to intersect")
+	}
+}
+
+func TestSegmentsIntersectDisjoint(t *testing.T) {
+	ns := Segment{First: Point{Lat: -1, Lon: 0}, Second: Point{Lat: 1, Lon: 0}}
+	// Parallel to the first and 2 degrees east: the great circles meet at the
+	// poles, far outside both arcs.
+	east := Segment{First: Point{Lat: -1, Lon: 2}, Second: Point{Lat: 1, Lon: 2}}
+	if SegmentsIntersect(ns, east) {
+		t.Fatal("expected two arcs that do not cross to report no intersection")
+	}
+}
+
+// Two arcs on one great circle give a zero cross product, hence a NaN after
+// the rescale, and the comparisons report "no intersection" -- the C++ does
+// the same, and this pins it.
+func TestSegmentsIntersectCollinear(t *testing.T) {
+	a := Segment{First: Point{Lat: 0, Lon: 0}, Second: Point{Lat: 0, Lon: 2}}
+	b := Segment{First: Point{Lat: 0, Lon: 1}, Second: Point{Lat: 0, Lon: 3}}
+	if SegmentsIntersect(a, b) {
+		t.Fatal("expected collinear arcs to report no intersection")
+	}
+}
+
+func TestBboxIntersectsSegmentCrossingCorner(t *testing.T) {
+	// A diagonal that passes through the box without an endpoint inside it.
+	from, to := Point{Lat: -5, Lon: -5}, Point{Lat: 15, Lon: 15}
+	if !BboxIntersectsSegment(from, to, 0, 10, 0, 10) {
+		t.Fatal("expected a diagonal through the box to intersect")
+	}
+}
+
+func TestBboxIntersectsSegmentPassingBy(t *testing.T) {
+	from, to := Point{Lat: -5, Lon: 50}, Point{Lat: 15, Lon: 50}
+	if BboxIntersectsSegment(from, to, 0, 10, 0, 10) {
+		t.Fatal("expected a segment east of the box not to intersect")
+	}
+}
+
+func TestBboxIntersectsSegmentBothEndpointsBelow(t *testing.T) {
+	from, to := Point{Lat: -5, Lon: 0}, Point{Lat: -1, Lon: 10}
+	if BboxIntersectsSegment(from, to, 0, 10, 0, 10) {
+		t.Fatal("expected a segment wholly south of the box not to intersect")
+	}
+}
+
+// An antimeridian-crossing box (east < west) takes the "or" branch.
+func TestBboxIntersectsSegmentAntimeridianBox(t *testing.T) {
+	from, to := Point{Lat: 5, Lon: 179}, Point{Lat: 5, Lon: 179.5}
+	if !BboxIntersectsSegment(from, to, 0, 10, 170, -170) {
+		t.Fatal("expected a segment inside an antimeridian box to intersect")
+	}
+	away, awayTo := Point{Lat: 5, Lon: 0}, Point{Lat: 5, Lon: 10}
+	if BboxIntersectsSegment(away, awayTo, 0, 10, 170, -170) {
+		t.Fatal("expected a segment far from an antimeridian box not to intersect")
+	}
+}
+
+// A segment that crosses the antimeridian has one longitude pushed past 180,
+// which is the case the three-way comparisons at the end of the port exist
+// for.
+func TestBboxIntersectsSegmentCrossingTheAntimeridian(t *testing.T) {
+	from, to := Point{Lat: 5, Lon: 179}, Point{Lat: 5, Lon: -179}
+	if !BboxIntersectsSegment(from, to, 0, 10, 170, -170) {
+		t.Fatal("expected a segment across the antimeridian to meet a box that spans it")
+	}
+	if BboxIntersectsSegment(from, to, 0, 10, 0, 10) {
+		t.Fatal("expected a segment across the antimeridian not to meet a box near zero")
+	}
+}

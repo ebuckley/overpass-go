@@ -1,0 +1,91 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<osm>
+  <way id="1000">
+    <nd ref="2002"/>
+    <nd ref="2003"/>
+    <tag k="way_key_2/4" v="way_value_0"/>
+    <tag k="way_key_5" v="way_value_5"/>
+  </way>
+  <way id="2000">
+    <nd ref="3964"/>
+    <nd ref="3965"/>
+    <tag k="way_key_2/4" v="way_value_0"/>
+    <tag k="way_key_5" v="way_value_5"/>
+  </way>
+  <relation id="4">
+    <member type="node" ref="1" role="one"/>
+    <member type="node" ref="40" role="zero"/>
+    <member type="node" ref="1600" role="zero"/>
+    <member type="node" ref="1560" role="zero"/>
+    <tag k="relation_key" v="relation_few"/>
+    <tag k="relation_key_2/4" v="relation_value_0"/>
+  </relation>
+  <relation id="8">
+    <member type="node" ref="1" role="one"/>
+    <member type="way" ref="1" role="two"/>
+    <member type="node" ref="2" role="two"/>
+    <member type="way" ref="2" role="three"/>
+    <member type="node" ref="42" role="two"/>
+    <member type="way" ref="381" role="two"/>
+    <member type="node" ref="41" role="one"/>
+    <member type="way" ref="421" role="two"/>
+    <member type="node" ref="1" role="one"/>
+    <tag k="relation_key" v="relation_few"/>
+    <tag k="relation_key_2/4" v="relation_value_0"/>
+  </relation>
+  <relation id="12">
+    <member type="node" ref="1601" role="one"/>
+    <member type="node" ref="1642" role="two"/>
+    <tag k="relation_key" v="relation_few"/>
+    <tag k="relation_key_2/4" v="relation_value_0"/>
+  </relation>
+  <relation id="16">
+    <member type="node" ref="2000" role="zero"/>
+    <tag k="relation_key" v="relation_few"/>
+    <tag k="relation_key_2/4" v="relation_value_0"/>
+  </relation>
+  <relation id="20">
+    <member type="relation" ref="12" role="two"/>
+    <member type="relation" ref="13" role="three"/>
+    <member type="relation" ref="14" role="zero"/>
+    <member type="relation" ref="15" role="one"/>
+    <member type="relation" ref="16" role="two"/>
+    <member type="relation" ref="17" role="three"/>
+    <tag k="relation_key" v="relation_few"/>
+    <tag k="relation_key_2/4" v="relation_value_0"/>
+    <tag k="relation_key_5" v="relation_value_5"/>
+  </relation>
+  <relation id="24">
+    <member type="node" ref="3201" role="one"/>
+    <member type="node" ref="3202" role="two"/>
+    <member type="node" ref="3242" role="two"/>
+    <member type="node" ref="3241" role="one"/>
+    <member type="node" ref="3201" role="one"/>
+    <tag k="relation_key" v="relation_few"/>
+    <tag k="relation_key_2/4" v="relation_value_0"/>
+  </relation>
+  <relation id="28">
+    <member type="way" ref="1637" role="two"/>
+    <member type="way" ref="1638" role="three"/>
+    <member type="way" ref="2017" role="two"/>
+    <member type="way" ref="2057" role="two"/>
+    <tag k="relation_key" v="relation_few"/>
+    <tag k="relation_key_2/4" v="relation_value_0"/>
+    <tag k="relation_key_7" v="relation_value_1"/>
+  </relation>
+  <relation id="32">
+    <member type="relation" ref="23" role="one"/>
+    <member type="node" ref="3201" role="one"/>
+    <member type="way" ref="1637" role="two"/>
+    <member type="node" ref="3202" role="two"/>
+    <member type="way" ref="1638" role="three"/>
+    <member type="node" ref="3242" role="two"/>
+    <member type="way" ref="2017" role="two"/>
+    <member type="node" ref="3241" role="one"/>
+    <member type="way" ref="2057" role="two"/>
+    <member type="node" ref="3201" role="one"/>
+    <member type="relation" ref="24" role="two"/>
+    <tag k="relation_key" v="relation_few"/>
+    <tag k="relation_key_2/4" v="relation_value_0"/>
+  </relation>
+</osm>

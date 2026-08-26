@@ -1,22 +1,26 @@
 // Package bboxquery ports Bbox_Query_Statement (bbox_query.cc/.h): a
-// rectangular bbox filter over nodes. See PLAN.md phase 2 for scope: the
-// exact segment/bbox intersection used by the real engine to decide whether
-// a way/relation crosses the box (core/geometry.cc's Bbox_Double::intersects)
-// isn't ported — the expensive way filter here approximates "any member
-// node falls inside the bbox" instead of true segment/rectangle
-// intersection, and relations aren't filtered by geometry at all yet. Both
-// are documented simplifications to reconcile once real segment math and
-// relation-member resolution exist.
+// rectangular bbox filter over nodes, ways and relations. The way and
+// relation halves are Bbox_Filter's (data/bbox_filter.cc:106-198): a way
+// meets the box when one of its segments crosses it — not merely when a
+// member node lies inside — and a relation meets it when a member node lies
+// inside or a member way meets it. Both were the "any member node is inside"
+// approximation until the query corpus caught them; its case 28 wants the
+// diagonal ways that cross a box between two nodes, and its cases 30 and 31
+// want relations filtered at all.
+//
+// The tile-index half of Bbox_Filter (get_ranges_31, filter_ways_by_ranges)
+// is still absent, as everywhere else in this rewrite: it is a prefilter, not
+// a rule.
 package bboxquery
 
 import (
 	"fmt"
-	"strconv"
 
 	"overpass-go/datatypes"
 	"overpass-go/geo"
 	"overpass-go/resource"
 	"overpass-go/statement"
+	"overpass-go/store"
 )
 
 func init() {
@@ -33,7 +37,13 @@ type Statement struct {
 
 // New constructs a bbox-query statement. Every one of s/n/w/e's validity
 // checks is independent (none is short-circuited by another failing),
-// matching the C++ constructor.
+// matching the C++ constructor (bbox_query.cc:156-194).
+//
+// The reading rule is atof's, not this rewrite's: a value that is not a number
+// at all reads as 0.0 and raises nothing, so `s="abc"` is the equator. Only an
+// empty value or a number outside the range is an error. Each attribute has
+// one message for both faults, which is why "must be set" is not said
+// anywhere.
 func New(lineNumber int, attributes map[string]string, gs *statement.GlobalSettings) statement.Statement {
 	full := map[string]string{"into": "_", "s": "", "n": "", "w": "", "e": ""}
 	statement.EvalAttributesArray("bbox-query", full, attributes, gs.Errors)
@@ -46,8 +56,10 @@ func New(lineNumber int, attributes map[string]string, gs *statement.GlobalSetti
 	west, westOK := parseRange("w", full["w"], -180, 180, gs)
 	east, eastOK := parseRange("e", full["e"], -180, 180, gs)
 
-	if northOK && southOK && north < south {
-		gs.Errors.AddStaticError("bbox-query: n must be >= s.")
+	// The C++ compares the two read values whatever the range checks said.
+	if north < south {
+		gs.Errors.AddStaticError(`The value of attribute "n" of the element "bbox-query"` +
+			` must always be greater or equal than the value of attribute "s".`)
 	}
 
 	s.south, s.north, s.west, s.east = south, north, west, east
@@ -55,15 +67,17 @@ func New(lineNumber int, attributes map[string]string, gs *statement.GlobalSetti
 	return s
 }
 
+// parseRange ports one of the four range checks. min and max appear in the
+// message with one decimal place, which is how the C++ writes them.
 func parseRange(attrName, value string, min, max float64, gs *statement.GlobalSettings) (float64, bool) {
-	if value == "" {
-		gs.Errors.AddStaticError(fmt.Sprintf("bbox-query: attribute %q must be set.", attrName))
-		return 0, false
-	}
-	v, err := strconv.ParseFloat(value, 64)
-	if err != nil || v < min || v > max {
-		gs.Errors.AddStaticError(fmt.Sprintf("bbox-query: attribute %q must be a number in [%v,%v].", attrName, min, max))
-		return 0, false
+	// atof: a string that is not a number is 0.0, and a numeric prefix is
+	// enough ("10abc" is 10).
+	v, _ := statement.Atof(value)
+	if v < min || v > max || value == "" {
+		gs.Errors.AddStaticError(fmt.Sprintf(
+			`For the attribute %q of the element "bbox-query" the only allowed values are floats between %.1f and %.1f.`,
+			attrName, min, max))
+		return v, false
 	}
 	return v, true
 }
@@ -126,22 +140,65 @@ func (c *constraint) FilterCheap(rman *resource.Manager, set *datatypes.Set) {
 	set.AtticNodes = datatypes.FilterMap(set.AtticNodes, keep)
 }
 
-// FilterExpensive keeps only ways with at least one member node inside the
-// bbox (see package doc for how this differs from the real engine's exact
-// segment/rectangle intersection).
+// wayMatches ports Bbox_Filter::matches (bbox_filter.cc:106-125): a way with
+// one node counts when that node is inside, and a way with more counts when
+// one of its segments crosses the box. A member the store does not hold is
+// skipped, which joins its two neighbours into one segment; the C++ cannot
+// reach that case, because its way geometry store always resolves every
+// member.
+func (s *Statement) wayMatches(w datatypes.WaySkeleton, txn store.Transaction) bool {
+	points := make([]geo.Point, 0, len(w.NodeRefs))
+	for _, ref := range w.NodeRefs {
+		if n, ok := txn.NodeByID(ref); ok {
+			points = append(points, geo.Point{Lat: n.Lat, Lon: n.Lon})
+		}
+	}
+	if len(points) == 0 {
+		return false
+	}
+	if len(points) == 1 {
+		return s.matches(points[0].Lat, points[0].Lon)
+	}
+	for i := 0; i+1 < len(points); i++ {
+		if geo.BboxIntersectsSegment(points[i], points[i+1], s.south, s.north, s.west, s.east) {
+			return true
+		}
+	}
+	return false
+}
+
+// relationMatches ports filter_relations_expensive (bbox_filter.cc:150-198):
+// a member node inside the box, or a member way that meets it. A member
+// relation is not looked at, as in the C++.
+func (s *Statement) relationMatches(r datatypes.RelationSkeleton, txn store.Transaction) bool {
+	for _, m := range r.Members {
+		switch m.Type {
+		case "node":
+			if n, ok := txn.NodeByID(m.Ref); ok && s.matches(n.Lat, n.Lon) {
+				return true
+			}
+		case "way":
+			if w, ok := txn.WayByID(m.Ref); ok && s.wayMatches(w, txn) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// FilterExpensive is Bbox_Filter::filter's expensive half
+// (bbox_filter.cc:201-227): the ways by their geometry, then the relations by
+// their members. The nodes are already gone, filtered by FilterCheap.
 func (c *constraint) FilterExpensive(stmt statement.Statement, rman *resource.Manager, set *datatypes.Set) {
 	txn := rman.Transaction()
 	if txn == nil {
 		return
 	}
-	keepWay := func(w datatypes.WaySkeleton) bool {
-		for _, ref := range w.NodeRefs {
-			if n, ok := txn.NodeByID(ref); ok && c.stmt.matches(n.Lat, n.Lon) {
-				return true
-			}
-		}
-		return false
-	}
+	keepWay := func(w datatypes.WaySkeleton) bool { return c.stmt.wayMatches(w, txn) }
 	set.Ways = datatypes.FilterMap(set.Ways, keepWay)
 	set.AtticWays = datatypes.FilterMap(set.AtticWays, keepWay)
+
+	keepRel := func(r datatypes.RelationSkeleton) bool { return c.stmt.relationMatches(r, txn) }
+	set.Relations = datatypes.FilterMap(set.Relations, keepRel)
+	set.AtticRelations = datatypes.FilterMap(set.AtticRelations, keepRel)
 }

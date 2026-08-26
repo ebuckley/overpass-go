@@ -1,35 +1,43 @@
 // Package coordquery ports Coord_Query_Statement (coord_query.cc/
-// coord_query.h): given a coordinate (or every node of a named set), return
-// which of a named set of candidate Areas it falls inside. See PLAN.md Phase
-// 6's top-level design decision: there is no persistent, by-id area database
-// in this rewrite, so `areas` here is an ordinary named Set of candidate
-// Areas — this attribute is INVENTED for this rewrite (same rationale as
-// statements/areaquery's own `areas` attribute) and has no direct analogue
-// in coord_query.h, which instead reads implicitly from a persistent area-DB
-// via tile-indexed Area_Block lookups.
+// coord_query.h): given a coordinate, or every node of a named set, return
+// the areas that contain it.
 //
-// Documented simplification: `lat`/`lon` vs. `from` mode selection has no
-// real C++ equivalent error string to match, since the real engine's
-// attribute validation is entangled with QL-parser-only machinery this
-// rewrite doesn't have. The exact wording of the "neither set" static error
-// below is invented for this rewrite. A partially-given coordinate (only one
-// of `lat`/`lon` set, the other empty) is deliberately treated the same as
-// neither being set (falls through to `from`, or to the static error if
-// `from` is also empty) — the sensible, documented choice, not a port of any
-// specific C++ behavior.
+// Since Phase 19 the answer comes the way the C++'s own area corpus gets it:
+// from the closed ways of the element database, cut into tiles at query time
+// (geo/tilewise.go, through geomstore.Areas). coord_query.cc:339-354 is that
+// path — collect_items_discrete with a Closedness_Predicate, then
+// Tilewise_Area_Iterator::move_covering_ways, which counts a point exactly on
+// the border as covered. The result is ways, not areas, which is why
+// `is_in(51.2501,7.1501); out geom;` prints `<way id="101">`.
 //
-// Ray-casting (the real engine's HIT/TOGGLE_EAST/TOGGLE_WEST/INTERSECT
-// bitmask machinery over tile-indexed Area_Block segments) is not ported —
-// geo.PointInRings, an even-odd ray cast over the same rings
-// statements/makearea/statements/areaquery already use, implements the
-// equivalent rule directly.
+// # The two things this does not do
+//
+// The C++ also reads the AREA_BLOCKS index of its area database
+// (coord_query.cc:256-302) and turns the ids it hits into Area_Skeletons out
+// of the AREAS index (:328-336). This rewrite has no area database (PLAN.md
+// Phase 19), so that half is absent — and with the area files unprepared it
+// is absent in the C++ too, which is the configuration its own corpus runs
+// in.
+//
+// In its place stands `areas`, an attribute INVENTED for this rewrite and
+// with no analogue in coord_query.h: a named set of datatypes.Area, tested
+// with geo.PointInRings, so that an area `make-area` built stays reachable.
+// It defaults to empty, which means "no such set" — QL's `is_in` never sets
+// it, so the implicit path above is the only one a QL query takes.
+//
+// The C++ restricts the closed ways it reads to the index parents of the
+// points being asked about (calc_parents at coord_query.cc:339). There is no
+// tile index in this rewrite's store (PLAN.md Phase 1), so every closed way
+// is read and the tile machinery discards the ones whose tiles do not hold a
+// point. Same answer, more work.
 package coordquery
 
 import (
-	"strconv"
+	"sort"
 
 	"overpass-go/datatypes"
 	"overpass-go/geo"
+	"overpass-go/geomstore"
 	"overpass-go/resource"
 	"overpass-go/statement"
 )
@@ -43,47 +51,35 @@ type Statement struct {
 	statement.Base
 	into, areas, from string
 	lat, lon          float64
-	hasCoord          bool
 }
 
-// New constructs a coord-query statement. Attributes: lat/lon (default "",
-// each validated as a latitude/longitude in range when non-empty), from
-// (default ""), into (default "_"), areas (default "_", invented for this
-// rewrite — see package doc comment). Exactly one of {lat and lon both set}
-// or {from set} must hold, else a static error (see package doc comment).
+// New constructs a coord-query statement, following the constructor at
+// coord_query.cc:42-83 exactly: from (default "_"), into (default "_"),
+// lat/lon (default empty), plus this rewrite's own `areas` (default empty,
+// see the package doc comment).
+//
+// lat and lon are read with atof, so a value that is not a number is 0.0, and
+// they are validated only when at least one of the two was given. The C++
+// keeps a lat of 100.0 to mean "no coordinate was given"; so does this.
 func New(lineNumber int, attributes map[string]string, gs *statement.GlobalSettings) statement.Statement {
-	full := map[string]string{"lat": "", "lon": "", "from": "", "into": "_", "areas": "_"}
+	full := map[string]string{"from": "_", "into": "_", "lat": "", "lon": "", "areas": ""}
 	statement.EvalAttributesArray("coord-query", full, attributes, gs.Errors)
 
-	s := &Statement{into: full["into"], areas: full["areas"], from: full["from"]}
+	s := &Statement{into: full["into"], areas: full["areas"], from: full["from"], lat: 100.0, lon: 200.0}
 	s.Init(lineNumber, gs.Errors, s)
 
-	var lat, lon float64
-	if full["lat"] != "" {
-		v, err := strconv.ParseFloat(full["lat"], 64)
-		if err != nil || v < -90 || v > 90 {
-			gs.Errors.AddStaticError(`For the attribute "lat" of the element "coord-query" the value must be a valid latitude.`)
-		} else {
-			lat = v
+	if full["lat"] != "" || full["lon"] != "" {
+		s.lat, _ = statement.Atof(full["lat"])
+		if s.lat < -90.0 || s.lat > 90.0 || full["lat"] == "" {
+			gs.Errors.AddStaticError(`For the attribute "lat" of the element "coord-query"` +
+				` the only allowed values are floats between -90.0 and 90.0.`)
 		}
-	}
-	if full["lon"] != "" {
-		v, err := strconv.ParseFloat(full["lon"], 64)
-		if err != nil || v < -180 || v > 180 {
-			gs.Errors.AddStaticError(`For the attribute "lon" of the element "coord-query" the value must be a valid longitude.`)
-		} else {
-			lon = v
-		}
-	}
 
-	switch {
-	case full["lat"] != "" && full["lon"] != "":
-		s.hasCoord = true
-		s.lat, s.lon = lat, lon
-	case full["from"] != "":
-		// from-mode; nothing more to do here.
-	default:
-		gs.Errors.AddStaticError(`coord-query: exactly one of "lat"/"lon" or "from" must be set.`)
+		s.lon, _ = statement.Atof(full["lon"])
+		if s.lon < -180.0 || s.lon > 180.0 || full["lon"] == "" {
+			gs.Errors.AddStaticError(`For the attribute "lon" of the element "coord-query"` +
+				` the only allowed values are floats between -180.0 and 180.0.`)
+		}
 	}
 
 	return s
@@ -92,20 +88,42 @@ func New(lineNumber int, attributes map[string]string, gs *statement.GlobalSetti
 func (s *Statement) Name() string       { return "coord-query" }
 func (s *Statement) ResultName() string { return s.into }
 
-// Execute tests every point (the single lat/lon coordinate, or every node's
-// coordinate from s.from) against every candidate area in s.areas, and
-// publishes the deduplicated set of areas hit by at least one test point.
+// Execute publishes every closed way of the store that covers at least one of
+// the test points, plus every Area of the `areas` set that contains one.
 func (s *Statement) Execute(rman *resource.Manager) {
-	testPoints := s.testPoints(rman)
-	candidateAreas := flattenAreas(rman.GetSet(s.areas))
-
+	points := s.testPoints(rman)
 	into := datatypes.NewSet()
-	seen := make(map[datatypes.ObjectID]bool, len(candidateAreas))
-	for _, area := range candidateAreas {
+
+	txn := rman.Transaction()
+	if txn != nil && len(points) > 0 {
+		candidates := txn.AllWays()
+		tiles := geomstore.Areas(candidates, txn)
+
+		covering := map[int]bool{}
+		for _, p := range points {
+			idx, lower := geomstore.PointIndex(p.Lat, p.Lon)
+			for _, ref := range tiles.CoveringRefs(idx, lower) {
+				covering[ref] = true
+			}
+		}
+
+		refs := make([]int, 0, len(covering))
+		for ref := range covering {
+			refs = append(refs, ref)
+		}
+		sort.Ints(refs)
+		for _, ref := range refs {
+			into.Ways[datatypes.UnindexedBucket] = append(into.Ways[datatypes.UnindexedBucket], candidates[ref])
+		}
+	}
+
+	// The invented named-set half; see the package doc comment.
+	seen := map[datatypes.ObjectID]bool{}
+	for _, area := range flattenAreas(rman.GetSet(s.areas)) {
 		if seen[area.ID] {
 			continue
 		}
-		for _, p := range testPoints {
+		for _, p := range points {
 			if geo.PointInRings(p, area.Rings) {
 				into.Areas[datatypes.UnindexedBucket] = append(into.Areas[datatypes.UnindexedBucket], area)
 				seen[area.ID] = true
@@ -115,15 +133,15 @@ func (s *Statement) Execute(rman *resource.Manager) {
 	}
 
 	rman.SwapSet(s.into, into)
-	rman.HealthCheck(0, uint64(len(into.Areas[datatypes.UnindexedBucket])))
+	rman.HealthCheck(0, uint64(len(into.Ways[datatypes.UnindexedBucket])+len(into.Areas[datatypes.UnindexedBucket])))
 }
 
+// testPoints is coord_query.cc:216-248: the one given coordinate, or every
+// node of the input set. A lat still equal to 100.0 is the C++'s own "no
+// coordinate was given" marker.
 func (s *Statement) testPoints(rman *resource.Manager) []geo.Point {
-	if s.hasCoord {
+	if s.lat != 100.0 {
 		return []geo.Point{{Lat: s.lat, Lon: s.lon}}
-	}
-	if s.from == "" {
-		return nil
 	}
 	fromSet := rman.GetSet(s.from)
 	if fromSet == nil {

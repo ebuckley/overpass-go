@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<osm>
+  <test-suffix id="1">
+    <tag k="empty" v=""/>
+    <tag k="pure" v=""/>
+    <tag k="unit" v="m"/>
+    <tag k="whitespace" v=""/>
+    <tag k="whitespace_and_unit" v="m/s"/>
+    <tag k="second_number" v="2"/>
+    <tag k="comma_sep_number" v=",14"/>
+    <tag k="possible_exp" v="e"/>
+    <tag k="misc" v="3/4"/>
+  </test-suffix>
+</osm>

@@ -58,12 +58,20 @@ surface immediately once `query` (Phase 3) lands.
 - No real tile-index (`Uint32_Index`/`Uint31_Index`) computation yet. Statements deposit
   results under `datatypes.UnindexedBucket` rather than a real spatial bucket key.
 - `polygon-query`'s point-in-polygon is a direct ray-cast over the raw edge list
-  (mathematically equivalent to `check_area_block`), not the tile-indexed
-  `Aligned_Segment`/`Area_Block` machinery, which exists purely for performance at
-  production data scale.
+  (believed mathematically equivalent to `check_area_block`), not the tile-indexed
+  `Aligned_Segment`/`Area_Block` machinery, which was read as existing purely for
+  performance at production data scale.
+  **Phase 15 overturned this.** The tile walk is not an optimization: it is where a
+  border point and a date-line edge get their answer. `geo/areablock.go` now holds the
+  whole of it and `polygon-query` uses nothing else. `geo.PointInPolygon` stays, for
+  `area-query` and `coord-query`, and is still the approximation described above.
 - Way membership in `bbox-query`/`polygon-query`/`around` is approximated as "any member
   node matches" rather than true segment/geometry intersection (`Bbox_Double::intersects`,
   `intersects_inner`). Relations aren't geometry-filtered at all yet (no member resolution).
+  **Phases 13b, 13c and 15 lifted both, for `around`, `bbox-query` and `polygon-query` in
+  that order**: each statement's own corpus has a case the approximation cannot pass, and
+  each now uses the C++'s own segment test and its own relation-member test. Nothing is
+  left of this simplification in the three spatial filters.
   `id-query`'s `type="area"` is accepted but yields no results — no area-DB backend exists
   (tracked for Phase 6).
 - `around`'s cheap prefilter uses a direct expanded-bbox test per center/segment instead of
@@ -280,6 +288,16 @@ doing an implicit global lookup. `id-query`'s and `query`'s existing `type="area
 stay exactly as inert as already documented (Phases 2/3) — they need a by-id index this
 rewrite still doesn't have.
 
+> **Amended by Phase 19 (2026-08-14).** This phase read the area database as the *only* way
+> the C++ answers an area question, and it is the second one. The C++'s own primary route
+> needs no area database at all: a closed way is an area (an "implicit area"), and that is
+> what its whole 34-case area corpus tests. Phase 19 ports it, and with it this phase's
+> `areas` attribute on `area-query` becomes the C++'s own `from`, `query`'s `type="area"`
+> answers with closed ways, `pivot` gains its constraint, and the way/relation membership
+> approximations below are gone. What stays true: there is still no by-id area index, so
+> `(area:<ref>)` and `id-query type="area"` still find nothing, and `make-area` still
+> publishes a `datatypes.Area` into a named set. Read Phase 19's entry for the whole list.
+
 - `geo`: added `PointInRings` (even-odd across multiple rings, reusing the existing
   `PointInPolygon` ray-cast — no new geometry primitives needed).
 - `statements/makearea`: a from-scratch (not ported) single-ring way-chaining algorithm —
@@ -303,7 +321,11 @@ convention (only way/relation pivots produce offset ids — pivot ids `≤ 2.4e9
 skipped by both `makearea` and `pivot`, a deliberately shared, matching gap), no `ref`
 (explicit single-area-id) attribute on `area-query` (needs a by-id index), no true
 segment/polygon intersection for way membership (same "any member node inside" approximation
-Phase 2's bbox-query/around/polygon-query already established).
+Phase 2's bbox-query/around/polygon-query already established — those three have since
+dropped it, in Phases 13b, 13c and 15; `area-query` and `coord-query` still hold it,
+because no corpus of theirs has yet asked otherwise).
+*(Phase 19 dropped the last of these too, and `area-query` now accepts `ref` and validates
+it with the C++'s own message, though it still finds nothing without a by-id index.)*
 
 Independent review (subagent, no shared context with the implementer) hand-traced the
 ring-chaining algorithm against a scrambled-input-order case (found correct) and the id-offset
@@ -428,6 +450,9 @@ silently dropped:
   through the whole rewrite, documented starting in Phase 1.
 - **A persistent, by-id area database** (Phase 6) — areas exist only as contents of ordinary
   named `Set`s.
+  *(Phase 19 established the other kind, which is the C++'s own primary one: a closed way is
+  an area, with no area database anywhere. What is still missing is only the by-id index —
+  `(area:<ref>)` and `id-query type="area"` — and `make-area` committing to a database.)*
 - **Any output/serialization layer** (Phase 8) — no XML/JSON/CSV writer exists; every
   statement is tested by asserting on `Set` contents directly.
   *(Superseded by Phase 12: the `output` package supplies the XML writer and the
@@ -1148,6 +1173,7 @@ a bare `"2020"` is a valid date), and its invalid answer is `"NaD"` — which, l
   evaluate an inner evaluator over every element of a *named set* and combine the results, so they
   need per-set iteration inside an evaluator plus the `.`-rooted QL dispatch that spells
   `.setname.count(…)` — which ql/value.go still does not port. `gcat` additionally needs geometry.
+  *(Phase 14 landed all of these but `gcat`, which still needs geometry.)*
 - **The geometry evaluators** (`geom`, `center`, `hull`, `length`, the `lrs_*` family, `pt`/`lstr`/
   `poly`, `per_vertex`; geometry_endomorphisms.h, explicit_geometry.h, item_geometry.h) — blocked
   on the same missing geometry subsystem this rewrite has documented since Phase 5.
@@ -1410,3 +1436,1505 @@ see spec §3.3 item 1. Static-error/attribute-validation tests and quirk-pinning
 §3.3 items 2-3) are written before/alongside each phase's implementation, not after. Golden-file
 parity against the existing C++ `expected/` fixtures (spec §3.3 item 4) is the integration-level
 backstop once a phase's statements are wired to real data access.
+
+## Phase 13 — The C++ per-statement test corpus — 13a-13c done (2026-08-13)
+
+`engine/unittests_test.go` (the harness) and one file for each driver
+translated so far. No engine code changed: this phase is verification only.
+
+Phase 12 named this as the next step. The 21 golden cases it compares against
+are the C++ suite's *checked-in* fixtures, which is all that the C++ keeps in
+its repository. Its larger corpus, the per-statement unit tests
+(`src/test-bin/run_unittests_statements.sh`), keeps no expected files at all:
+it calls its own data generator a second time with a case name, and the
+generator writes the elements the case must find. That generator builds here
+with one `g++` command, so this corpus is reproducible without the Overpass
+build system, the same way Phase 12's dataset was.
+
+### What was built
+
+`unittests_test.go` holds `unitCase` (case number, a summary of what the C++
+driver builds, the QL translation), `runUnitCases`, and the two reductions
+that a comparison uses. Each driver has its own file:
+`unittests_recurse_test.go` (36 cases), `unittests_union_test.go` (union 6,
+difference 6, foreach 4), `unittests_geo_test.go` (bbox_query 8),
+`unittests_print_test.go` (complete 7, print 5). 72 cases, all passing.
+`engine/testdata/expected_statements/` holds the generated expected files,
+in plain text: git compresses a blob anyway, so a `.gz` would save nothing
+and would cost the ability to read and diff a fixture.
+
+**Generated with a node-id offset of 0**, not the suite's 10000000000. The
+offset shifts every node id in the data and in the expected files together,
+and 0 is what Phase 12's dataset used, so both corpora share one dataset.
+
+**The payload is compared, not the document.** These drivers write a bare
+`<osm>` root with no `<note>` and no `<meta>`, because they call the print
+statement directly. `payloadOf` keeps the indented lines, which is the C++
+suite's own `grep "^  <"` rule. One case (print_5, quadtile order) is
+compared sorted, because the suite compares that one sorted too.
+
+### What a translation costs, and the four kinds of it
+
+The queries are hand-built C++ statement trees, not query text, so every case
+is translated by hand. Four shapes recur:
+
+- **A loop that fills one Set** (recurse 1 and 5, print, foreach, complete)
+  becomes an id list or a union. recurse_5's nested loop is 400 node ids,
+  built in Go rather than written out.
+- **`swap_set` bookkeeping** that reads as if it drops a result but does not:
+  `perform_id_query(rman, …)` then `Set total; rman.swap_set("_", total)`
+  moves the result *into* `total`. Those cases are a union of ids.
+- **An id-query with `lower`/`upper`** (difference 4 and 5) has no QL form.
+  The ids are written out; the results are the same.
+- **An input set** is written inside the criterion (`rel(bn.B)`), not before
+  the statement.
+
+### The three findings
+
+**`polygon_query` is excluded because it fails, and the failure is this
+rewrite's.** All five cases were translated. Two independent differences:
+a node lying exactly on the polygon boundary is excluded here and included by
+the C++ (case 1 wants 37 nodes and gets 31 — the six missing ones all sit on
+an edge or a corner), and a polygon that crosses the date line covers a
+different area (case 2 wants 2 nodes and gets 157). Neither is a translation
+artifact. Fixing them is geometry work, not corpus work, so the cases are
+named in `unittests_geo_test.go`'s doc comment and left out until then.
+(Phase 15 did that geometry work; all five pass now.)
+
+**`if` cannot be translated at all.** All six of its cases build
+`Evaluator_Min_Value`, and the aggregators are the part of the evaluator
+sub-language Phase 11f deferred. This is the first time a deferred feature
+has blocked a whole corpus.
+
+**Id 0 shows a real contract difference, in this rewrite's favor.** difference
+1-2 and complete 3-4 want an empty set and get it from `ref="0"`. The C++
+constructor refuses id 0 as well (id_query.cc:302-310), but a C++ test driver
+never checks `has_static_error`, so it executes the broken statement and gets
+an empty result. `engine.RunQL` executes nothing after a static error, which
+is the contract in CLAUDE.md. Those four cases use an absent id (999999)
+instead, and what they test is unchanged.
+
+### What is left after 13a, with counts
+
+`query` 178, `make` 133, `around` 19, `convert` 15 — translatable as far as is
+known, and not started. `polygon_query` 5 and `if` 6 are blocked, above. The
+`map_ql` suites are a dump of the parsed statement tree rather than results,
+and belong to the parser.
+
+### Status of 13a
+
+`gofmt` / `go build ./...` / `go vet ./...` / `go test ./...` clean. `engine`
+runs 93 comparisons against C++ output: 21 whole documents and 72 payloads.
+
+## Phase 13b — around and convert — done (2026-08-13)
+
+`engine/unittests_around_test.go` (19 cases, all of around.test.cc) and
+`engine/unittests_convert_test.go` (3 of convert.test.cc's 15). 22 new cases,
+115 comparisons in `engine` altogether. Unlike 13a this phase did change
+engine code: the around corpus found three defects, and each is fixed here
+rather than written down as a difference, because each is a plain misport
+rather than a missing subsystem.
+
+### The three defects the around corpus found
+
+**Standalone `around` produced ways as well as nodes.** around.cc:969-983
+reads `Node_Skeleton` alone; a way is reachable only through the query
+constraint. `Execute` dropped its way loop (`statements/around/around.go`).
+Cases 1-16 all failed on this before the fix, since each is a bare
+`Around_Statement` over a node.
+
+**`around` did not filter relations at all.** The constraint filtered nodes
+and ways and left the relations of the input untouched, so case 18
+(`rel(around:...)`) returned every relation the id filter allowed, 9881 lines
+against the C++'s 3270. `relationInside` ports
+filter_relations_expensive (around.cc:265-311): a member node inside, or a
+member way inside. A member relation is not looked at, as in the C++.
+
+**Way membership was the documented "any member node is inside"
+approximation, and that is not enough for `around`.** Case 19 has a radius of
+0 and a polyline that crosses a way *between* its two nodes, so no member node
+is within any distance of it. `geo.SegmentsIntersect` ports the C++'s
+cartesian `intersect` (around.cc:646-661) and `segmentInside` ports the
+segment overload of `is_inside` (around.cc:906-933), so around now uses the
+C++'s own test. `bbox-query` and `polygon-query` still use the approximation;
+their own corpora have no way or relation case, and the simplification stays
+recorded for them. (Wrong about the corpora, as it turned out: `query`'s cases
+took it off `bbox-query` in 13c, and `polygon_query` 4 and 5 took it off the
+last one in Phase 15.)
+
+### What the convert corpus cost, and why it is 3 cases and not 15
+
+Twelve of the fifteen cases have a type name that Overpass QL cannot spell.
+The driver passes `type` as a C++ string, so it uses "just-copy",
+"count-from-default", "is-tag", "lat-lon", "per-member"; the QL tokenizer
+builds an identifier out of a letter or underscore followed by letters,
+digits and underscores (map_ql_input.cc:391-396), and quoting does not help
+because get_identifier_token refuses a token that does not begin with a
+letter or an underscore. The element name is what the expected file holds, so
+it cannot be renamed either.
+
+This is a fifth kind of gap for this corpus, beside 13a's four translation
+shapes: a statement tree the C++'s own query language cannot express. The C++
+suite reaches it only because its drivers bypass the parser. Several of the
+twelve are blocked a second time over by Evaluator_Set_Count (the aggregator
+shape 11f deferred), by the geometry evaluators, or by the per-member
+evaluators — but the name alone is enough to stop them.
+
+### Derived tags became an ordered list
+
+`datatypes.Derived.Tags` was a `map[string]string` and is now
+`datatypes.TagList`, a slice of pairs with `Get`/`Set`/`Delete`/`Map`. The C++
+stores them the same way and for the same reason (`Derived_Structure::tags` is
+a `std::vector< std::pair< std::string, std::string > >`, datatypes.h:274): a
+derived element's tags have no natural order, so the order the query wrote
+them in is the only one there is, and it is the order the output shows. Every
+other element's tags come out of the database sorted by key and stay a map.
+
+convert case 6 is what forced it — a generic copy, then `extra_key`, then two
+deletions, and the C++ prints `way_key, way_key_7, extra_key`, where sorting
+would print `extra_key` first. `set-prop`'s `Apply` takes a `*TagList`,
+`make`/`convert` accumulate one, `print` hands a derived element's tags to the
+output handler in stored order (`output.OrderedTags`) instead of sorting them,
+and a generic copy starts from `NewTagList`, which sorts the source map — the
+order the database yields an ordinary element's tags in.
+
+### What is left after 13b
+
+`query` 178 and `make` 133, neither started. `polygon_query` 5 and `if` 6 are
+blocked as 13a describes, and 12 of `convert`'s 15 by the name rule above.
+
+### Status of 13b
+
+`gofmt` / `go build ./...` / `go vet ./...` / `go test ./...` clean. `engine`
+runs 115 comparisons against C++ output: 21 whole documents and 94
+payloads.
+
+## Phase 13c — query and make — done (2026-08-13)
+
+`engine/unittests_query_test.go` (175 of query.test.cc's 178 cases) and
+`engine/unittests_make_test.go` (3 of make.test.cc's 133). 178 new cases, 293
+comparisons in `engine` altogether. `query` is the driver that exercises the
+statement this whole rewrite is named after, and it is the corpus that was
+worth the most: it found four defects, listed below, and every one of them is
+fixed here.
+
+### Why `make` is 3 cases and `query` is 175
+
+`make` fails the same way `convert` did in 13b, and worse. Its type name is
+its element name in the output, and the driver names each case after what it
+tests: "with-tags", "test-and", "test-less-equal", "min-value",
+"count-from-default", "make-polygon". A hyphen ends an identifier in the QL
+tokenizer, so none of those statements can be written. Exactly 24 of the 133
+have a spellable name, and 21 of those are the geometry cases ("hull",
+"trace", "center", "geometry"), which need the geometry subsystem. Three are
+left, and they are here.
+
+The loss is smaller than 130 cases sounds. The bulk of that corpus is the
+operator table, one Evaluator_Fixed pair per case, which `ql/operators_test.go`
+and the evaluator package's own tests already pin against the same C++ sources.
+
+`query` has no such problem: it names its element types `node`, `way`,
+`relation` and the four combined ones, so every case can be written. The three
+that are not translated (157-159) compare a tag against Evaluator_Union_Value,
+the `u()` aggregator Phase 11f deferred.
+
+### The four defects the query corpus found
+
+**`bbox-query` used the "any member node is inside" approximation for ways,
+and did not filter relations at all.** The same pair of defects 13b fixed in
+`around`, now demanded by cases 28 and 152 (the diagonal ways that cross a box
+between two nodes) and 30, 31 and 153 (which returned every relation the tag
+filter allowed, 6626 lines against 3213). `geo.BboxIntersectsSegment` ports
+Bbox_Double::intersects (core/geometry.cc:60-114) and the way and relation
+tests port Bbox_Filter (data/bbox_filter.cc:106-198). Only `polygon-query`
+still holds the approximation, and Phase 15 took it off that one too.
+
+**`recurse` had no query-constraint filter.** A query with two criteria
+intersects them: the ones that did not supply the candidates cut them down.
+`recurse` supplied only the collection half, so `node(w)(w.elem2)` returned
+the first recursion's result rather than the intersection — case 55 wants 1
+node and got 38. `FilterCheap` ports Recurse_Constraint::filter
+(recurse.cc:686-820), including its two exceptions: "down"/"down-rel" filter
+nothing, and "up"/"up-rel" filter the ways but leave the relations alone.
+
+**`around` read only nodes out of its input set.** calc_lat_lons
+(around.cc:826-869) reads the set's nodes *and* its ways, as polylines, and
+the node and way members of its relations. Cases 41-44 give it an input set of
+ways or relations and got nothing back. The fix replaced `centers()` with
+`geometry()`, which returns points and segments together, so the whole
+statement now works off one `source` value rather than a point list plus the
+statement's own fixed segments.
+
+**`id-query` rejected an empty type.** id_query.cc:64-65 accepts it (`type =
+0`), and the criterion maker produces exactly that for the four combined
+element types, where the enclosing query says what to fetch and the id-query
+only contributes its ids. Cases 171-174 (`nwr(id:10)`) stopped at the static
+error. The unknown-type message was also this rewrite's own wording rather
+than the C++'s, and is now verbatim.
+
+### What the translation cost
+
+Four shapes on top of 13a's four. An id-query with lower/upper again has no QL
+form, so ids are enumerated (`node(id:1596,1597,1598,1599)`). Each helper runs
+its query a second way and prints a diagnostic only when the two disagree —
+that is the C++ engine checking itself, not a second result, and the expected
+file holds the first print alone. The radii of the `around` cases are the
+C++'s own six-significant-digit strings ("32826.9", "164135", "393923"),
+because a radius is a threshold and the sixth digit can move an element across
+it. And the recurse cases pick both the input id and the query's element type
+from the recurse type, so all 56 are written out with the id the arithmetic
+gives for pattern_size = 40.
+
+### What is left
+
+`polygon_query` 5, `if` 6, `convert` 12, `make` 130 and `query` 3, each
+blocked for a reason recorded above. No driver of the C++ suite is now
+untranslated for want of effort.
+
+### Status
+
+`gofmt` / `go build ./...` / `go vet ./...` / `go test ./...` clean. `engine`
+now runs 293 comparisons against C++ output: 21 whole documents and 272
+payloads.
+
+## Phase 14 — The aggregators — done (2026-08-13)
+
+`evaluator/aggregators.go` ports aggregators.h/.cc, and `ql/value.go` grew the
+"." branch of `create_evaluator` that the aggregators need. Six of the seven
+are here: `u()`, `set()`, `min()`, `max()`, `sum()` and `count()`. This is the
+last part of the C++ expression sub-language that does not need geometry, and
+Phase 11f deferred it for one concrete reason — an aggregator reads a *named
+set* rather than the current element, which needs both per-set iteration inside
+an evaluator and a QL dispatch form no other evaluator uses.
+
+### What an aggregator is
+
+`Evaluator_Aggregator` runs its one child evaluator once per element of its
+input set and folds the results into a single string. `min(id())` is the
+smallest id in the default set; `foo.u(t["ref"])` is the one value of "ref" in
+set `foo`, or "< multiple values found >" if the elements disagree. `count()`
+is the odd one out in the C++ too (`Evaluator_Set_Count` is not an
+`Evaluator_Aggregator`): it has no child evaluator, only a bare type word, and
+counts elements rather than folding values.
+
+### The one behavior difference, which is a cost difference
+
+The C++ computes the aggregate once. `get_string_task` walks the set, folds it
+and returns a `Const_Eval_Task` holding the answer, which the enclosing
+expression then reads once per element. This rewrite has no task-building
+phase — `EvalString` is the whole contract, by the Phase 4b decision recorded
+in the `evaluator` package doc — so the set is walked again on every call. The
+answer is identical, because evaluating an expression never writes a set. The
+cost is not: an aggregator inside a filter is O(filtered elements x aggregated
+elements) rather than the sum of the two. Nothing in the corpus notices, since
+every case aggregates over a set of one, and the fix if something ever does is
+a per-run cache keyed by the statement, not a change of shape.
+
+### The three quirks worth knowing
+
+**max's statement name is "eval-umax", not "eval-max"** (aggregators.h:290).
+Preserved, like every other C++ name.
+
+**min and max degrade their type gracefully, and the three folds run in
+parallel.** While the fold is still on the int64 rung, each value updates the
+integer, the double *and* the string result. So the first value that is not an
+integer demotes the fold to double and there is already a complete double fold
+waiting; the first that is not a number at all demotes it to string, with a
+complete string fold waiting. That is why `min("10", "a")` is `"10"` — a
+lexicographic minimum, not a numeric one — and why the ladder only ever climbs.
+The comparison is written as `std::min`'s own `v < running` and `std::max`'s own
+`running < v`, not as one negated test, because the two differ exactly where
+neither holds: `"NaN"` does parse as a double, loses both comparisons, and
+therefore leaves the running result standing rather than replacing it.
+
+**sum starts on the int64 rung rather than on "no type yet", and has no string
+rung at all.** The sum of an empty set is therefore `"0"` where the minimum of
+one is `""`, and one non-numeric value makes the whole sum `"NaN"`.
+
+### The QL side
+
+`try_parse_input_set` (aggregators.cc:151-189) and the "." branch of
+`Statement::Factory::create_evaluator` (statement.cc:241-262). The
+`setname.func(...)` form parses as a "." node whose left child is the set name
+and whose right child is the "(" node — a shape `ql/tree.go` has built since
+Phase 10b, and `Token_Node_Ptr`'s Assert* helpers have always assumed, but
+which nothing dispatched on until now. `count`'s type word is read straight off
+the tree rather than parsed as an evaluator, which is what the C++ does too.
+
+`gcat()` is not ported: it folds geometries, not strings, and needs the
+geometry subsystem. It is the only member of aggregators.h left out.
+
+### What the corpus gained
+
+Nine cases, and one whole driver. `engine/unittests_if_test.go` is new — all 6
+cases of if.test.cc, which Phase 13a could not start because every one of them
+builds an `Evaluator_Min_Value` — and `query` 157-159 (the `u()` filter) close
+the last gap in that driver, so query is now 178 of 178. `make` and `convert`
+gain nothing: their aggregator cases are named "min-value", "union-value",
+"count-from-default" and friends, and a hyphen still cannot be written in a
+type name (13b).
+
+### What is left of the C++ suite
+
+`polygon_query` 5 (the geometry disagreement), `convert` 12 and `make` 130 (the
+type-name rule). The aggregator gap is closed. (Phase 15 closed the geometry
+one as well, so only the type-name rule is left.)
+
+### Status
+
+`gofmt` / `go build ./...` / `go vet ./...` / `go test ./...` clean. `engine`
+now runs 302 comparisons against C++ output: 21 whole documents and 281
+payloads.
+
+## Phase 15 — polygon-query — done (2026-08-13)
+
+`geo/areablock.go` (new) and a rewritten `statements/polygonquery`, plus the
+5 cases of polygon_query.test.cc in `engine/unittests_geo_test.go`. 5 new
+cases, 307 comparisons in `engine` altogether. This is the last of the three
+spatial filters to shed the Phase 2 approximations, and the only one whose
+corpus proved that a piece Phase 2 called "purely a performance structure" is
+in fact the thing that decides the answer.
+
+### What was wrong
+
+Phase 13a translated all five cases and left them out because two of them
+failed. Phase 2's `polygon-query` was 137 lines against `polygon_query.cc`'s
+565, and it replaced the whole tile walk with `geo.PointInPolygon`, an
+even-odd ray cast over the raw edge list.
+
+**A node exactly on the border was outside.** Case 1 wants 37 nodes and got
+31; the six missing ones all sat on an edge or a corner. There is no epsilon
+that fixes this: the C++ answer comes from `check_area_block`, which reports
+a distinct HIT state for a point on the chain, and from the `add_border` flag
+its callers pass.
+
+**A polygon that crosses the date line covered a different area.** Case 2
+wants 2 nodes and got 157. The edge from 49.75N 119.25W to 78.875N 103.5E is
+cut at +-180 degrees by `Area::calc_aligned_segments`, not drawn the long way
+round, and the ray cast knew nothing about that.
+
+**Way membership was still "any member node is inside", and relations were
+not filtered at all.** Known since Phase 2 and never measured. Cases 4 and 5
+measure it: 492 and 3215 lines of expected output, of ways and relations that
+the wedge polygon cuts between their nodes.
+
+### What was ported
+
+All of it, bit for bit, because the arithmetic is the specification:
+
+- the quadtile index computations (index_computations.h:59-107, 1218-1330):
+  `ILat`, `ILon`, `LLUpper`, `LLLower`, `ILatOf`, `ILonOf`;
+- `Area::calc_aligned_segments` and its two helpers (type_area.h:34-215),
+  which cut each polygon edge at every tile border and handle the date line;
+- `add_segment_blocks` (polygon_query.cc:161-221), which closes each tile row
+  to the north so that a tile the border never touches still knows whether it
+  is inside;
+- `Coord_Query_Statement::check_area_block` (coord_query.cc:87-181), the point
+  test, with its HIT and its two toggle bits;
+- `add_way_to_area_blocks` (collect_members.cc:796-836), which cuts a way into
+  the same tiles;
+- `intersects_inner` and `has_inner_points` (area_query.cc:649-819), the
+  way-segment against area-segment tests;
+- `collect_nodes` with its `add_border` flag (polygon_query.cc:342-407) and
+  `collect_ways` with its `ways_inside` map (polygon_query.cc:410-541);
+- the constraint's relation half (polygon_query.cc:104-127) over
+  `filter_relations_expensive` (collect_members.h:692-730).
+
+The C++ does filter relations here, and the answer to "check for yourself" is
+that it filters them differently from `bbox-query`: it does not test a member
+against the polygon directly, it filters the member nodes and the member ways
+with **add_border off** and keeps the relation when one of them survives. A
+member relation is not looked at, as everywhere else.
+
+### The three quirks kept on purpose
+
+**`calc_aligned_segments` overflows an int32 on every date-line edge.** It
+adds 3,600,000,000 to a negative longitude, giving a `uint64` above 2^31, and
+hands it to an `int32` parameter. The value wraps and the split point of the
+edge moves, so the polygon covers an area no correct formula would give. Case
+2's two expected nodes are that area, not the correct one. `wrapToInt32` makes
+the wrap explicit rather than accidental.
+
+**`ordered_intersects_inner` subtracts one unsigned latitude from another
+before it makes a double of the difference**, so a negative difference wraps
+to a value near 2^32. Kept.
+
+**A way point exactly on the polygon border does not put the way in.** The
+node loop of `collect_ways` tests `state & (TOGGLE_EAST | TOGGLE_WEST)`,
+which a HIT never sets, and `add_border` does not reach that loop at all —
+unlike the node loop of `collect_nodes`, where it decides everything.
+
+Two more things that look like quirks are not, and are written down in
+`geo/areablock.go` so that nobody re-derives them: `ILonOf` called with only
+the low 8 bits of an index returns a longitude carrying a 0x80000000 bias,
+which is why `intersects_inner` compares `uint32` longitudes and why
+`has_inner_points` adds the bias back after halving; and `AddSegmentBlocks`
+inserts into the map it is walking, which is safe in the C++ because a more
+northern tile always has a bigger index. The Go port keeps a sorted key slice
+and advances the cursor when a key lands behind it, which is what the
+`std::map` iterator does.
+
+### What the corpus cost
+
+Almost nothing, and one detail that is not cosmetic. The five cases are two
+polygons and three statements, translated the same way `bbox_query`'s eight
+were: the driver's own arithmetic, repeated with `pattern_size = 40` and
+formatted with `%.7f`. The detail is the trailing space. The C++ driver ends
+its bounds string with one, and its own constructor then reports "an even
+number of float values must be provided" — an `istringstream` loop that always
+tries one pair too many. The C++ test driver never asks `has_static_error`, so
+it runs anyway; `engine.RunQL` executes nothing after a static error, which is
+the contract in CLAUDE.md. The translated bounds have no trailing space and
+describe the same polygon. This is the same shape of contract difference that
+13a found with id 0, and again in this rewrite's favor.
+
+### What is left
+
+`polygon-query` still has no tile index to read ranges from, so `calc_ranges`,
+`filter_ways_by_ranges` and `filter_relations_by_ranges` are absent: they are
+prefilters, and the exact test that follows them gives the same answer without
+them. Areas are absent because the C++ marks its own area filtering "TODO" in
+both halves of the constraint. Attic data is absent as everywhere.
+
+`geo.PointInPolygon` stays where it is. `area-query` and `coord-query` still
+use it through `PointInRings`, and they still hold the Phase 2 approximation
+it embodies — no tile walk, no north-closing, no border case. Their corpora
+have not asked otherwise. `geo.go`'s doc comment says so at the function.
+
+Of the C++ suite, only the type-name rule is left: `convert` 12 and `make`
+130, blocked because a hyphen cannot be written in a QL element type.
+
+### Status
+
+`gofmt` / `go build ./...` / `go vet ./...` / `go test ./...` clean. `engine`
+now runs 307 comparisons against C++ output: 21 whole documents and 286
+payloads.
+## Phase 16a — the geometry subsystem: values and the print side — done (2026-08-13)
+
+`geometry` (new top-level package), the geometry branches of `output.XML`, the
+`geometry` attribute of `statements/print`, and the `geom`/`bb`/`center`
+modifiers of `ql`. `out geom`, `out bb` and `out center` work for nodes, ways
+and relations. They were the last thing the QL front-end refused outright.
+
+This is half of a phase. The geometry *evaluators* (`geom`, `center`, `hull`,
+`trace`, `length`, the `lrs_*` family), explicit geometry (`pt`/`lstr`/`poly`),
+the `gcat` aggregator, and the rendering of geometry on *derived* elements
+(`<point>`, `<linestring>`, `<polygon>`, `<group>`) are 16b. 16a stops at OSM
+elements.
+
+### The four decisions, and their reasons
+
+**Geometry is computed on demand and never stored on a skeleton.** A way's
+geometry is its nodes' coordinates, which is derived data. As a field of
+`datatypes.WaySkeleton` it would have to be kept correct by every statement
+that makes or changes a set — some twenty-five statement packages, for a field
+that only `print` and (from 16b) a few evaluators read. The C++ agrees:
+`Way_Geometry_Store` is built per use from the ways plus the resource manager,
+and nothing is cached on `Way_Skeleton`.
+
+**The value type was designed, not ported.** `Opaque_Geometry` has twenty-five
+pure virtual methods and ten subclasses; most of the methods are
+`has_line_geometry()`/`has_multiline_geometry()`/`has_components()` predicates
+paired with per-position accessors, so `output_xml.cc` reads a geometry by
+asking which subclass it really is, and the taxonomy leaks into the serializer.
+This rewrite has collapsed three C++ template families the same way before (the
+operator classes into one struct in `evaluator/operators.go`, the eight
+`eval()` overloads into one `EvalContext`, the two-phase `Eval_Task` into one
+call). `geometry.Geometry` is one struct with a `Kind`, its `Positions` or its
+`Components`, and a `Bbox`/`Center` accessor pair. `Kind` maps onto the C++
+classes one for one:
+
+| C++ class | Kind |
+|---|---|
+| `Null_Geometry` | `KindNull` |
+| `Point_Geometry` | `KindPoint` |
+| `Bbox_Geometry` | `KindBbox` |
+| `Linestring_Geometry` | `KindWay`, every `Position` known |
+| `Partial_Way_Geometry` | `KindWay`, some `Position` not known |
+| `Compound_Geometry` | `KindRelation` |
+| `Partial_Relation_Geometry` | `KindRelation` |
+
+The one distinction that had to survive the collapse is
+`Partial_Way_Geometry`'s: a way whose nodes are not all in the store prints
+`<nd ref="..."/>` with no coordinates for the missing ones. "Position present,
+coordinate not known" is a real state, and `Position.Known` is it — an explicit
+flag rather than the C++'s out-of-range sentinel `Point_Double(100., 200.)`,
+which the C++ tests for with `lat < 100.` and which can escape into arithmetic
+(see the second divergence below, where it does).
+
+The `Compound`/`Partial_Relation` pair needs no distinction at all. Everything
+the serializer asks of them — `has_faithful_relation_geometry()`,
+`relation_pos_is_valid()`, `relation_way_size()` — they answer identically, and
+their two bbox rules (`bounds->valid()` against `has_coords && bounds->valid()`)
+agree on every input, because a relation with no known position anywhere folds
+to an invalid box either way.
+
+**The package is beside `geo`, not inside it.** `geo` is pure math and imports
+nothing but `math`; the builders need `datatypes` and `store`, and `datatypes`
+imports `geo`, so `geo` can never import `datatypes`. Putting the builders
+there is not possible and putting only the value type there would split one
+subject in two. `geo` keeps the math and `geometry` calls it —
+`geo.BboxIntersectsSegment` is the one call.
+
+**Three test layers, and the reason is CLAUDE.md's rule.** `geometry` is tested
+on values ("these positions give this bbox"), `output` on bytes, `print` on
+which geometry each mode asks the builders for. Building geometry inline inside
+`print` would have forced text assertions into a package where the rule forbids
+them, because there would be no other way to see what was built.
+
+### What was built
+
+- `geometry/geometry.go` — `Kind`, `Position`, `Bbox` (the port of
+  `Bbox_Double`, `valid`/`center_lat`/`center_lon` included), `Geometry` and
+  its accessors, and the two `calc_bounds` overloads: the point-list one
+  (core/geometry.cc:118-160) and the component-list one (1686-1736). They are
+  not the same rule, and the second is not the first applied to more points —
+  it folds each component's own box, so one component that already crosses the
+  date line forces the wrapped pass with no span test at all.
+- `geometry/build.go` — `ForNode`, `ForWay`, `ForRelation` (the port of
+  `Geometry_From_Quad_Coords`, data/geometry_from_quad_coords.cc), the
+  `Way_Geometry_Store`/`Relation_Geometry_Store` lookups, the `Detail` a caller
+  asks with, and the two s/w/n/e clipping rules.
+- `output` — `print_bounds` (output_xml.cc:160-188), the per-nd coordinates of
+  `print_members`' way overload (287-306), and the per-member coordinates and
+  the nested `<nd>` form of its relation overload (309-365).
+  `Handler.PrintWay` and `PrintRelation` grew a `geometry.Geometry` argument.
+- `statements/print` — the `geometry` attribute and its four values with
+  print.cc's own static-error text, the `GEOMETRY|BOUNDS`/`BOUNDS`/`CENTER` bit
+  mapping (print.cc:115-122), and the mode → `Detail` read-back.
+- `ql/script.go` — `geom` → `"full"`, `bb` → `"bounds"`, `center` →
+  `"center"`, as map_ql_parser.cc:761-766 does.
+
+### The antimeridian convention, end to end
+
+core/geometry.h:80-84 states it for `has_bbox()`: west is usually smaller than
+east; an object that passes through every line of longitude has west -180 and
+east 180; an object that crosses the date line without doing that has east
+*smaller* than west; a single point has south == north and west == east. It is
+preserved through `calc_bounds`, through `Bbox_Double::center_lon`'s two
+correcting branches, and through serialization, which has no repair step —
+`TestBoundsCrossingTheDateLine` in `output` is what pins that last part.
+
+### Divergences from the C++, and quirks preserved
+
+**Preserved, each pinned by a test:**
+
+- `out geom` sets `GEOMETRY` *and* `BOUNDS` (print.cc:117-118), so a way or a
+  relation printed with it carries a `<bounds>` element as well as its
+  coordinates. That is not obvious from the modifier's name.
+- `out bb` on a **way** has no antimeridian rule at all: the min/max fold at
+  geometry_from_quad_coords.cc:60-84 never re-reads the longitudes, so a way
+  crossing the date line gets a box spanning the globe the wrong way — while
+  `out geom` gives the *same way* a correctly wrapped box through `calc_bounds`.
+  `out bb` on a **relation** does have the rule (190-256), and its trigger is a
+  span of >= 180 degrees where `calc_bounds`' is > 180. Three folds, three
+  answers, all preserved.
+- A way member of a relation that has exactly **one** node reference prints as
+  a plain `<member/>` with no nested `<nd>`. `make_verbatim_rel_geom` is handed
+  a `vector< vector< Quad_Coord > >`, in which a node member and a one-node way
+  member are both a one-element inner vector, so the way is read as a node and
+  becomes a `Point_Geometry`, whose `way_size()` is 0. This rewrite keeps the
+  member type and could tell them apart; it chooses not to.
+- The two clipping rules disagree, and both are ported as they are.
+  `Way_Bbox_Geometry_Store` (way_geometry_store.cc:155-213) keeps a position
+  whose *segment* crosses the box; `Relation_Geometry_Store`
+  (relation_geometry_store.cc:170-201) has no segment test, so the same way
+  loses both ends of that segment when it is a relation member.
+- `print_members` writes per-nd and per-member coordinates with **no mode test
+  of its own** — it asks only `has_faithful_way_geometry()`. The mode bit is
+  honored one layer earlier, in the builder. Easy to get wrong by symmetry with
+  `<bounds>`; `TestPerNdCoordinatesHaveNoModeGateOfTheirOwn` is the pin.
+
+**Divergences, three:**
+
+- **An empty way (no node references) has no bbox and no center here.** The C++
+  disagrees with itself about this one. Standing alone such a way becomes a
+  `Linestring_Geometry`, whose `has_bbox()` is a hard-coded `true`, so `out
+  geom` prints `<bounds minlat="100.0000000" minlon="200.0000000" .../>` — the
+  invalid-bbox sentinel, printed as if it were data. As a relation member the
+  same way answers `false`, through `Null_Geometry` or an empty
+  `Partial_Way_Geometry`. This package gives the second answer in both places,
+  because one rule is needed and the sentinel-as-data one would poison a
+  relation's whole box.
+- **A position whose coordinate is not known takes no part in a bbox.** In the
+  C++'s `out bb`/`out center` fold it does: that fold never tests for the
+  missing-node sentinel `Quad_Coord(0, 0)`, which decodes to lat -91.0000000
+  and lon -214.7483648 and then wins every min and every max. This rewrite has
+  no coordinate encoding and therefore no sentinel that decodes to a
+  coordinate, so there is nothing to fold in. The `out geom` fold skips missing
+  positions in both engines (`calc_bounds` tests `lat < 100.`).
+- **Clipping compares degrees**, where the C++ compares the 1e-7-degree
+  integers it stores coordinates in. The two can differ only for a point within
+  half a unit in the last place of a box edge.
+
+**Cost, not behavior:** the C++ builds one geometry store for a whole Set
+before printing anything, so every node a way needs comes out of one indexed
+range scan. There is no tile index here, so `ForWay` and `ForRelation` look
+each node up by id as they meet it. The coordinates are the same.
+
+### One divergence retired, one gap closed
+
+`statements/print`'s doc said the s/w/n/e attributes were "parsed and validated
+but do not restrict anything… there is no geometry here to clip". There is now,
+and they clip it. They are still not an output filter in either engine: the way
+is printed whole and only the positions the box cannot see lose their
+coordinates.
+
+`statements/around`'s private `wayGeometry` (added in 13c) is now
+`geometry.Polyline`, which is the other lookup a way's nodes are wanted for:
+the geo-filtering statements want the known coordinates as a polyline, with a
+missing node dropped rather than marked. Two callers, one function.
+
+### The verification limit — read this before trusting the numbers
+
+**Nothing in this phase is checked against C++ output.** Every other phase since
+12 has had a corpus; this one has none, and the reason is not that one was
+skipped:
+
+- All 137 whole-document golden fixtures of the C++ suite contain zero geometry
+  output. Not one `<bounds>`, not one `<center>`, not one per-nd coordinate.
+- The C++ suite does test `out geom`, but only in its `area` suite, against an
+  area database this rewrite does not have (Phase 6).
+  *(Phase 19 found that suite needs no area database — it runs against empty
+  area files — and its 34 cases now run here, so `out geom` is checked against
+  C++ output after all.)*
+- The per-statement corpus cases that exercise geometry are all on the
+  *evaluator* side — `make`'s `hull`, `trace`, `center` and `gcat` cases — and
+  belong to 16b.
+
+So every claim above rests on reading `output_xml.cc`,
+`geometry_from_quad_coords.cc`, `geometry.cc` and the two geometry stores line
+by line, and on tests written here: value assertions in `geometry`, byte
+assertions in `output`, handler-level assertions in `statements/print`, and
+seven end-to-end cases in `engine/engine_test.go`. **No case was added to the
+generated corpora and no comparison count changed** — `engine` still runs every
+comparison against C++ output that it ran before this phase (302 at the time
+16a was written, 307 once Phase 15 merged), and they still pass, which is the
+check that the non-geometry output is untouched.
+
+**Correction, made when 16a was reviewed: two comparisons against C++ geometry
+output are possible after all, and `engine/geometry_cpp_test.go` now makes
+them.** The C++ suite's *area* group prints geometry, and although its queries
+need the area database this rewrite does not have, its *output* does not: each
+fixture shows a way or a relation rendered with `out geom`, which depends only
+on the elements and their coordinates. A store built by hand from the
+coordinates the fixture itself prints reproduces it exactly.
+`osm-3s_testing/expected/area/area_bbox.out` (one way) and `way_101_r.out`
+(five relations, with node members, way members and the bounds that fold them)
+both reproduce byte for byte, unchanged, on the first run. A third test pins
+the shape of `<center>` from `attic_updater/diff_clone_query.out`, whose own
+data does need the attic database. What these three pin is exactly what a
+hand-written expectation cannot: the attribute order and the seven-decimal
+formatting, that `<bounds>` comes before the node references and the tags come
+after, that a way member's `<nd>` carries no `ref` attribute where a way's own
+`<nd>` does, and that a relation's bounds fold every member.
+
+The tests most likely to be wrong, in order, are the two clipping ports (the
+`i += 2` skip of `Way_Bbox_Geometry_Store` is subtle, and an end-to-end case
+here corrected a hand-written expectation before it was committed), the
+component-list `calc_bounds` wrap rule, and the one-node-way-member quirk.
+
+### What Phase 16b needs from this
+
+- `Kind` gains the shapes only an evaluator can build: a free polygon
+  (`Free_Polygon_Geometry`), its right-hand-rule form (`RHR_Polygon_Geometry`),
+  and a nested `Compound_Geometry` whose components are themselves compounds —
+  the `<group>` case. `Geometry.Components` is already recursive, so a nested
+  compound needs no new field.
+- `datatypes.Derived` gains a geometry, and `output.Handler.PrintDerived` gains
+  the argument this phase deliberately did not add to it. `print.cc:326-332`
+  passes `skel.get_geometry()` when there is one and a `Null_Geometry`
+  otherwise.
+- `output` gains `print_geometry` (output_xml.cc:191-284) and its `<group>`,
+  `<linestring>`, `<vertex>` and `<point>` elements. Note that it is a
+  different function from `print_bounds` with a different element vocabulary
+  and its own indent argument, and that it is reached only from the
+  `Derived_Skeleton` overload of `print_item`.
+- `evaluator` gains the geometry evaluators, `length` and the `lrs_*` family;
+  `core/geometry.cc` holds `length`, `make_trace` and `make_hull`, and
+  `Great_Circle` (core/geometry.h:600-660) is what the interpolating ones need.
+- `aggregators.go` gains `gcat`.
+- And 16b **does** have a corpus: `make`'s geometry cases, which 13c counted as
+  21 of the 24 spellable ones. It is the first real check any of this geometry
+  code will get.
+
+### Status of 16a
+
+`gofmt` / `go build ./...` / `go vet ./...` / `go test ./...` clean. `engine`
+runs the same 307 comparisons against C++ output as before this phase, plus
+seven hand-written end-to-end geometry cases. Coverage: `geometry` 93.8%, `output`
+95.9%, `statements/print` 92.2%, `engine` 100%. What `geometry` leaves
+uncovered is the backward-neighbour half of `clipWay`, which the C++'s own
+forward skip appears to make unreachable — it is ported anyway rather than
+dropped, since "appears" is not "is".
+
+**What the closing "what it cannot" list of Phase 12 no longer contains:** `out
+geom`/`bb`/`center`. What it still does, unchanged: `timeline`/`compare`
+(version history), `local` (localization layer), `(area:<ref>)` (by-id area
+database), `(pivot)` as a filter, `changed`'s bare/`auto` form, the geometry and
+per-member evaluators, `for`'s group key as `.into.val`, `uid()`/`changeset()`,
+and JSON and CSV output.
+
+## Phase 15b — the leaf filters' static-error texts — done (2026-08-14)
+
+`bbox-query`, `around` and `polygon-query` reported their attribute faults in
+this rewrite's own words, which broke the convention CLAUDE.md states first:
+keep the exact error message text of the C++ engine. Phase 15 named the gap and
+left it, on the ground that fixing one statement alone would be inconsistent.
+This fixes all three together.
+
+It is not only wording. Each statement read its numbers with
+`strconv.ParseFloat`, and the C++ reads two of the three with `atof` and the
+third with `istringstream >>`. Both are looser than ParseFloat in ways that
+change what is an error, so `statement.Atof` and `statement.ScanFloat` port the
+C grammar (a prefix is enough, and an exponent marker with no digits is not
+consumed). `evaluator/number.go` keeps its own separate port of the same
+grammar, which is not a duplicate: that one fails on a range error, because the
+C++ function it ports checks errno, and this one ignores it as atof does.
+
+### What changed behind each message
+
+**`bbox-query`** (bbox_query.cc:156-194) now has one message per attribute
+covering both "missing" and "out of range", where this rewrite had two. A value
+that is not a number at all is 0.0 and raises nothing, so `s="abc"` is the
+equator. The n-versus-s comparison runs on the read values whatever the range
+checks said.
+
+**`around`** (around.cc:469-527) keeps two C++ typos, both now pinned by tests:
+the longitude message gives the range as **"-1800.0 and 180.0"**, and the
+polyline longitude message says **"For a latitude entry"**. Three behaviors
+came with them. There is no "even number of values" check on a polyline at all,
+so a trailing unpaired value is dropped in silence. Only the *last* point of a
+polyline is range-checked. And the C++ reads `points.back()` without checking
+that any point was found, which this guards.
+
+**`polygon-query`** (polygon_query.cc:281-310) now reads its bounds the way the
+C++ does, with a loop that mirrors `istringstream >>` rather than
+`strings.Fields`. Anything after the last complete pair that is not another
+number gives the even-number error, **a trailing space included** — which is
+why the Phase 15 corpus translations write no trailing space where the C++
+driver does, and that translation note is now backed by the parser itself. A
+value that is not a number stops the read where it stands. The range check
+walks every edge, unlike `around`'s, which looks at the last point alone.
+
+### What this cost, and what it found
+
+Three package doc comments lost a "divergence with a reason" paragraph.
+`bboxquery_test.go` had no assertion on any of its message texts, which is why
+the rewrite could pass with its own wording — the tests now check the exact
+text, and every quirk above has a test that pins it.
+
+One expectation of mine was wrong before the tests were written, and the code
+was right: `"0 0 0 1 1"` gives *two* errors, not one, because dropping the odd
+value leaves two pairs and two is also fewer than three.
+
+`coord-query` still has its own wording for the one message that is genuinely
+this rewrite's (the "exactly one of lat/lon or from" rule has no C++
+counterpart). The other leaf filters are done.
+
+### Status
+
+`gofmt` / `go build ./...` / `go vet ./...` / `go test ./...` clean. No
+comparison count changed: the corpus exercises valid input, so it neither
+caught this nor moved.
+## Phase 16b — the geometry evaluators — done (2026-08-14)
+
+The other half of Phase 16. 16a made geometry visible for OSM elements; this
+makes it. `geom`, `pt`, `lstr`, `poly`, `center`, `trace`, `hull`, `length`,
+`gcat` and the `lrs_*` family are the last evaluators of the C++'s expression
+sub-language that this rewrite's data model can reach, and `<point>`,
+`<vertex>`, `<linestring>` and `<group>` are the last elements of its XML
+output.
+
+**It has a corpus, and that is the point of the phase.** 21 of `make`'s 133
+cases and 2 of `convert`'s 15 are spellable in QL and were blocked by nothing
+but geometry. All 23 pass, byte for byte, and `engine` now runs **330**
+comparisons against C++ output: 21 whole documents and 309 payloads.
+
+### What the corpus found in 16a's work: nothing
+
+This is worth saying plainly, because 16a said its four judgment calls were
+untested and named the two clipping ports as the likeliest to be wrong. The 23
+cases exercise `geometry`'s value type, its two `calc_bounds` rules, the
+component fold, the `Linestring`/`Partial_Way` distinction and the whole of
+`geomstore.ForWay`/`ForRelation` at `DetailFull` — make_110 folds a real node,
+way and relation together, and convert_11 does each of them separately. Every
+one reproduced on the first run. Not one line of 16a's code changed in this
+phase.
+
+The four judgment calls are still not *reached* by the corpus, which is a
+different statement from "checked and right": the empty-way bbox needs a way
+with no node references, and the unknown-position fold and the two clipping
+rules need `out bb` or `out geom` with an s/w/n/e box, which no case of `make`
+or `convert` has. They stand as 16a left them.
+
+### The package division, which was forced
+
+`datatypes.Derived` carries a `geometry.Geometry`, because a derived element's
+geometry is data that `make` wrote rather than something derived from
+coordinates — `Derived_Structure::get_geometry` in the C++. That makes
+`datatypes` import `geometry`, and `geometry` held builders that read a
+`datatypes` skeleton through a `store.Transaction`.
+
+So `geometry` was divided in two. The value type and the algorithms stayed,
+and now import nothing but `geo`; the builders moved to a new top-level
+package, **`geomstore`** (`ForNode`/`ForWay`/`ForRelation`/`Polyline`,
+`Detail`, and the two clipping rules). `statements/print` and
+`statements/around` are the only callers and changed one import each. Nothing
+about the builders themselves changed.
+
+### How a geometry-valued evaluator fits an interface built for strings
+
+The C++ splits the two in its type system: `return_type()` answers `string` or
+`geometry`, `get_string_task()` and `get_geometry_task()` build different
+tasks, and a `Return_Type_Checker` refuses an evaluator of the wrong kind
+while parsing. This rewrite has never ported `Return_Type_Checker`, and until
+this phase the reason was that every evaluator was string-valued and the check
+could not fail.
+
+The choice made here is the smallest one available: **an optional second
+interface.**
+
+```go
+type GeometryEvaluator interface {
+    Evaluator
+    EvalGeometry(rman *resource.Manager, ctx *EvalContext) (geometry.Geometry, bool)
+}
+```
+
+An evaluator with a geometry valuation implements both; every other evaluator
+implements only `Evaluator`; a caller that needs geometry finds out with a type
+assertion. `set-prop` in geometry mode does that, and `gcat`, `center`,
+`hull`, `trace`, `lstr` and `poly` do it to their children. The `bool` is the
+C++'s null `Opaque_Geometry*`, which is not the same as a `Null_Geometry`: a
+null pointer means "no answer" and every caller that folds several skips it,
+where a `Null_Geometry` is an answer that happens to be empty. `gcat` over an
+empty set gives the first, and `hull` of nothing gives the second.
+
+**The cost, stated plainly: a wrong-typed expression is a run-time silence
+rather than a parse error.** `make x(::geom=t["ref"])` records no static error
+here and simply sets no geometry, where the C++ refuses the query. In the
+other direction `make x(a=gcat(geom()))` gives an empty tag, and that half
+agrees with the C++, whose null `Eval_Task` reads as `""` too. Porting the
+checker would mean giving all forty-odd evaluators a return type and threading
+a checker through every maker, which is a change to a subsystem this phase
+does not otherwise touch. The one place the C++ tests a return type outside
+the checker — `lstr`'s and `poly`'s argument list, which reports "Every
+argument of lstr(...) must be a geometry evaluator" itself — *is* ported,
+because there the type assertion says exactly what `return_type() ==
+Statement::geometry` says.
+
+The string valuations of the geometry evaluators are the C++'s own and are odd
+on purpose. `geom()` reads as the fixed text `<Opaque_Geometry>`, `pt()` as
+`<Point_Geometry>`, `lstr()` as `<Linestring_Geometry>` and `poly()` as
+`<Polygon_Geometry>`; `center`, `trace`, `hull` and `gcat` have no string task
+at all, which reads as `""`.
+
+### What was built
+
+- `geometry/algorithms.go` — `Length` (core/geometry.cc:2118-2143), `Trace`
+  (2221-2285) and `Hull` (2482-2533), with the two `collect_components`
+  helpers and `Proto_Hull`, the spherical convex-hull walk.
+- `geometry/interpolate.go` — `interpolate_segment` (759-822) and the
+  `Interpolation_Collector` behind it (658-751): the step that replaces an
+  edge by the chain of points that follows the great circle. It is not
+  cosmetic. make_129 has a vertex at longitude 180 that no input had, and
+  make_130, whose edges are all a little shorter, has none.
+- `geometry/rhr.go` — `RHR_Polygon_Geometry`'s constructor (1482-1583) and
+  everything under it: `add_segment`, `replace_segment`, `try_intersect`,
+  `split_segments`, `collect_divertions`, `assemble_linestrings`,
+  `toggle_if_inside` and `RHR_Polygon_Area_Oracle`. Cut every ring at every
+  crossing, join the pieces back into closed rings, and turn each ring the way
+  the right-hand rule wants it.
+- `geometry/fourfield.go` — `core/four_field_index.{h,cc}`, the quadtree that
+  answers "is this point inside?" for the last of those steps. Its
+  `add_segment` and `to_string` are not ported: neither has a caller outside
+  the C++'s own test for the structure.
+- `geometry/geometry.go` — `KindFreePolygon` and `KindRHRPolygon`, the
+  `has_line_geometry`/`has_multiline_geometry`/`has_components` predicate
+  group with its accessors, `Partial_Way_Geometry`'s `valid_segments`, and the
+  point-list-of-lists `calc_bounds` (371-425).
+- `evaluator/geometry.go` — `GeometryEvaluator` and the nine evaluators, plus
+  `ElementGeometry`, which is `Set_With_Context`'s prefetched geometry pointer
+  computed on demand instead.
+- `evaluator/setlist.go` — the `lrs_*` family, which is not geometry at all
+  and arrives here only because 16a's handoff listed it as the last unported
+  evaluator file.
+- `output` — `print_geometry` (output_xml.cc:191-284) and its five branches.
+  `Handler.PrintDerived` grew the geometry argument 16a deliberately left off.
+- `statements/setprop` — `ModeGeometry`'s `Apply` is no longer a no-op. Its
+  signature became the C++'s: `Set_Prop_Task::process` takes a
+  `Derived_Structure&` and a `bool& id_set`, so `Apply` takes a
+  `*datatypes.Derived` and a `*bool` rather than a tag list, an id and a flag.
+
+### One divergence retired
+
+`lat()` and `lon()` answered for a node and "NaN" for everything else, because
+there was no geometry to read for anything else. Phase 11c wrote that down as
+"not a divergence"; with a geometry subsystem it became one. They now read the
+element's geometry center as `Lat_Eval_Task` does, so a way and a relation
+answer with their bounding box's center and a derived element with its own
+geometry's. The change is small — `propertyDefs` grew a `*resource.Manager`
+argument that only these two read — and it is untested against C++ output:
+`convert`'s "lat-lon" case is one of the nine whose name QL cannot spell.
+
+### Quirks preserved, each pinned by a test
+
+- `print_geometry`'s branches are exclusive and in an order that matters. A
+  compound never reaches the `<bounds>` branch however wide it is; a partial
+  way answers true to *both* line predicates and takes the `<vertex>` branch,
+  never the `<linestring>` one; and a `Bbox_Geometry` under `GEOMETRY` prints
+  a `<point>` at its center, because the fourth branch asks only
+  `has_center()`.
+- Its indent grows two spaces per nesting level — except the `<bounds>`
+  branch, which writes a fixed four spaces whatever the nesting is. The C++
+  reuses `print_bounds`' literal there.
+- An *empty* compound is not the same as no geometry. `gcat` over a set with
+  no geometry in it, and `trace` of an element that has none, both give a
+  compound of zero components, which prints as an element with a body and
+  nothing in it. The C++'s own convert_12 shows exactly that, and it is why
+  `HasComponents` is a separate question from `len(Components())`.
+- `Partial_Way_Geometry` opens its run list with an empty run whenever it has
+  any coordinate at all, so a way whose *first* position is missing answers
+  `has_line_geometry()` false even when everything after it is one unbroken
+  line.
+- `length()` answers "0" for a node, an area and a derived element without
+  looking at any geometry, so a derived element carrying a line still has
+  length "0". Its third branch skips a pair whose two ends are not both known,
+  so a gap contributes nothing rather than a jump across it.
+- `lstr` takes each child's *center*, and `poly` each child's *line*; a child
+  that has neither is dropped silently while the task list is built, so
+  `lstr(pt(1,2), t["ref"])` is a line of one point.
+- `pt` answers with a `Null_Geometry` for a coordinate out of range or not a
+  number, rather than with an error.
+- `trim` in `set_list_operators.cc:23-38` takes `to+1` characters where it
+  means `to-from+1`. When there is no leading whitespace the two agree; when
+  there is, `std::string` clamps the count at the end and the *trailing*
+  whitespace survives. `lrs_in("b", "a; b ;c")` is therefore "0".
+- `gcat` shares `aggregators.go`'s cost difference: the fold runs again on
+  each call, because this rewrite has no task-building phase to hold it.
+
+### The one case translated and left out
+
+`convert.test.cc` case 13 converts four relations. `convert` emits one derived
+element per source element in the order the source set yields them, which in
+the C++ is the tile index: relations 2, 6, 9 and 10 come out as 9, 6, 10, 2.
+This rewrite has no tile index (Phase 1) and yields them by id, so the same
+four elements come out in the other order and carry derived ids 1 to 4 in that
+other order. **Every one of the four traces is byte for byte what the C++
+produced** — only the order and therefore the ids differ. Comparing it would
+need a reduction that drops the ids and sorts the elements, which no case of
+this corpus uses and which would stop the case checking the one thing the
+corpus is for. It is not a geometry difference.
+
+The other 109 cases of `make` and 9 of `convert` are still out for the reason
+Phase 13a gave: their type names carry hyphens, which the QL tokenizer cannot
+spell, and the type name is the element name in the expected file.
+
+### Divergences from the C++
+
+- **The return-type check**, above. It is the one real divergence of this
+  phase.
+- **`poly` is unchecked against C++ output.** Every `make` case that builds
+  one is named "make-polygon" or "polygon-intersection", which QL cannot
+  spell. `hull` reaches the same right-hand-rule construction and is checked
+  by nine corpus cases, so what is unchecked is `poly`'s own argument handling
+  and the self-intersection splitting that a convex hull ring never triggers.
+  `TestRHRPolygonSplitsASelfIntersection` is the one test of that path: a bow
+  tie splits into two closed triangles that meet at a computed crossing.
+- `Four_Field_Index::add_segment` and `to_string` are not ported (above).
+
+### Status of 16b
+
+`gofmt` / `go build ./...` / `go vet ./...` / `go test ./...` clean. `engine`
+runs 330 comparisons against C++ output, up from 307. Coverage: `geometry`
+79.2%, `geomstore` 92.3%, `output` 96.6%, `evaluator` 75.2%, `engine` 100%.
+What `geometry` leaves uncovered is mostly `try_intersect`'s collinear branch
+and `replace_segment`'s four-tile case, which need a self-intersection that
+also crosses a tile boundary.
+
+**What the closing "what it cannot" list of Phase 12 no longer contains:** the
+geometry evaluators. What it still does, unchanged: `timeline`/`compare`
+(version history), `local` (localization layer), `(area:<ref>)` (by-id area
+database), `(pivot)` as a filter, `changed`'s bare/`auto` form, the
+per-*member* evaluators (`per_member`, `per_vertex`, `pos`, `role`, `mtype`,
+`ref`), `for`'s group key as `.into.val`, `uid()`/`changeset()`, and JSON and
+CSV output.
+
+## Phase 17 — the XML query front-end — done (2026-08-14)
+
+New top-level package **`xmlquery`** (`ParseScript`, ~200 lines), a second
+entry point in `engine` (`RunXML`, `RunXMLWith`), and the 111 corpus cases the
+two of them unlock. This is the phase Phase 13a's blockage asked for.
+
+### Why an XML front-end at all
+
+A statement's *type name* is its element name in the output. The C++'s
+per-statement drivers name each case after what it tests — "with-tags",
+"min-value", "count-from-default", "make-polygon" — and a hyphen ends an
+identifier in the QL tokenizer (`map_ql_input.cc:391-396`;
+`get_identifier_token`, `tokenizer_utils.cc:72-93`, refuses a quoted one). So
+`make type="min-value"` has no QL spelling, and 118 cases of `make` and
+`convert` were unreachable from this repository. In XML a type name is an
+attribute value, and the C++ has accepted both languages all along.
+
+### What was built
+
+`xmlquery.ParseScript` is `dispatch/scripting_core.cc:108-140` — `start`
+creates a statement from the element name, the line number and the attributes
+through `statement.Create`, pushes it on a stack and saves the text seen so
+far; `end` pops it, gives it its final text and hands it to its parent with
+`AddStatement(child, text)` — over Go's `encoding/xml` in place of expat. An
+unknown name leaves a `nil` on the stack, exactly as `create_statement` leaves
+a null pointer, so the shape of the document survives the error.
+
+It also ports the XML half of **`autocomplete`** (`user_interface.cc:36-105`),
+which is what answers "where does the root tag come from": a fragment that
+does not mention `<osm-script` is wrapped in one and given a declaration line,
+a document that does mention it gets the declaration line alone, and both
+remarks are the C++'s own text. Porting the *added lines* matters, not just
+the wrapping: they shift every line number the parser reports. The C++ suite's
+own `interpreter_4`, `_8`, `_9` and `_10` expect `Unknown tag "foo" in line 3.`
+and `... in line 4.` for one- and two-line fragments, and
+`xmlquery_test.go` pins all four.
+
+`engine.Run` and `engine.RunXMLWith` now share everything after the root
+statement exists; only the parser call differs, which is also all that differs
+between `parse_and_validate`'s two branches.
+
+### The corpus, which is the point
+
+| driver | before | after | of |
+|---|---|---|---|
+| `make` | 24 | **128** | 133 |
+| `convert` | 5 | **13** | 15 |
+
+`engine` runs **463** comparisons against C++ output, up from 330: 42 whole
+documents and 421 payloads.
+
+**The 21 golden cases now run twice.** `TestGoldenAgainstCppFixturesInXML`
+feeds each fixture's *own input file*, verbatim — the same bytes the C++ suite
+fed its own engine — and compares against the same expected document. Nothing
+is translated on either side. All 21 passed on the first run, including
+`osm3s_query_3`, whose input has no root tag at all and so is the check on
+`autocomplete`.
+
+**`poly` agreed with the C++ on the first run.** Phase 16b reported it as the
+one geometry evaluator with no C++ check, because every case that builds one
+is named "make-polygon" or "polygon-intersection". Cases 100 to 109 are those
+cases: seven polygon shapes, the date-line one, eleven polygons whose edges
+touch or cross, and the same two-line polygon under all 24 orderings of its
+four longitudes — 46 polygons in all, every one byte for byte.
+
+### What the corpus caught, and what it did not
+
+**The ternary operator had no geometry valuation** (make 131 and 132).
+`Ternary_Evaluator` is geometry-valued when its branches are
+(`ternary_operator.cc:240-320`), and `Ternary` here implemented `Evaluator`
+only, so `::geom=cond ? pt(..) : pt(..)` set nothing. `EvalGeometry` is added.
+It is the one evaluator in this rewrite whose kind depends on its children, so
+it implements `GeometryEvaluator` always and answers "no geometry" when the
+selected branch has none — which is what the C++'s null `Eval_Geometry_Task`
+does, and what `set-prop` reads as "leave the field alone".
+
+Nothing else. Every other one of the 111 new cases passed on its first run.
+
+### Two things the front-end itself caught in existing code
+
+**`print` took the QL spelling of `mode` and `order`.** `mode="ids"` and
+`order="asc"` were this rewrite's attribute values; the C++ statement's are
+`mode="ids_only"` and `order="id"`, and `parse_output`
+(`map_ql_parser.cc:742-755`) is what translates the QL modifier words into
+them. Nothing could tell the difference while QL was the only front-end — the
+bitmask was right either way — and the XML one can, because there the value is
+written by hand: `<print mode="ids_only"/>`, which is in 12 of the 21 golden
+fixtures, was refused. `statements/print` now takes the C++ values,
+`ql/script.go` does the translation the C++ does, and the two static-error
+messages are the C++'s exact text again, the double space in `"tags",  "count"`
+included.
+
+**`statement.Create`'s unknown-name message** was `Unknown element "foo".`
+where `create_statement` (`statement.cc:139-144`) writes
+`Unknown tag "foo" in line 3.`. Until this phase no caller could reach it with
+a name a *user* wrote, since `ql` only ever creates names it chose itself.
+
+### The evaluator names, and the one alias that was added
+
+**`eval-fixed` is registered as a second name for `Literal`.** The C++'s
+`Evaluator_Fixed` (`tag_value.h:45-70`) is a constructor that reads one string
+attribute and an eval that answers with it — which is exactly `eval-literal`,
+this rewrite's Phase 4b invention, under another name and with the attribute
+called `v` instead of `value`. The alias costs one maker and buys the ability
+to write the C++'s own XML, so every corpus case below writes
+`<eval-fixed v="..."/>`.
+
+**`eval-value` is not registered, and `tag-value` is used in its place.**
+`Evaluator_Value` takes the key it reads as a *child evaluator*, so `t[a + b]`
+is a legal expression in the C++; `tag-value` takes a key attribute and cannot
+represent that at all. Registering the name would be a claim to something this
+rewrite does not have. Every use of it in the two drivers has a constant key,
+which is what `tag-value` does, so the seven cases that need it are translated
+rather than aliased. (The doc comment on `TagValue` also said "tag-value, the
+real C++ name", which was wrong; corrected.)
+
+### The seven cases that are still out, with the reason for each
+
+- **`make` 87 to 90 (generic-key) — this rewrite cannot answer them.**
+  `keytype="generic"` is a documented from-scratch design here, not a port
+  (see `statements/setprop`): it copies the tags of *one* element. The C++
+  builds the union of every key in the set and evaluates the prop's value
+  evaluator once per key, so case 87 wants one tag per key of a four-element
+  set carrying the *set-wide* value of that key. That is the aggregating shape
+  of `Evaluator_Generic`, and giving it to `setprop` is a phase of its own.
+  Note that `convert`'s generic cases (1 to 6) *do* pass: there the value is
+  the source element's own tag, which is what this design computes.
+- **`make` 76 — the expected file is wrong at a node-id offset of 0.** It
+  wants `set(id())` over node 1, way 1, relation 1 and node 2 to be `1;1;2`,
+  and the generator writes it as `1;<offset+1>;<offset+2>`. `Evaluator_Set_Value`
+  aggregates into a `std::set< std::string >` (`aggregators.cc:349-368`), so
+  the three are distinct only when the offset is not 0. At the offset this
+  corpus uses the C++ would print `1;2`, which is what this rewrite prints.
+  The case is translated and left out.
+- **`convert` 15 — the per-member evaluators.** `per_member`, `per_vertex`,
+  `pos`, `role`, `mtype` and `ref` need the member-position context
+  `evaluator.EvalContext` deliberately omits. No front-end reaches them.
+- **`convert` 13 — element order.** Unchanged from Phase 16b: four relations
+  come out in tile-index order in the C++ and by id here, so the derived ids
+  differ while every trace is byte for byte the C++'s.
+
+### Divergences from the C++, all of them in `xmlquery`
+
+- **A parse error is a static error**, and its message is Go's `encoding/xml`
+  text rather than expat's `XML_ErrorString`. The C++ has three
+  construction-time channels (encoding, parse, static) and stops execution if
+  any is not empty; `diagnostics.ErrorOutput` has one, and `ql` already folds
+  its own parse errors into it. An encoding error and an encoding remark map
+  the same way, onto a static error and a static remark.
+- **Text that is not XML at all is refused, not run as QL.**
+  `parse_and_validate` (`scripting_core.cc:148-153`) reads the first
+  non-whitespace character and hands the whole text to the map-QL parser when
+  it is not `<`. Here the two front doors are separate calls, so `xmlquery`
+  records a static error of its own wording instead of quietly parsing
+  something else.
+- **The text around a child is carried but almost never read.** Both engines
+  hand a child's leading text to its parent's `AddStatement`. In the C++
+  nearly every parent then calls `assure_no_text` on it; no statement in this
+  rewrite looks at the argument, because until now nothing could put text
+  there — QL always passes `""`. `Base.AddFinalText` does check, so
+  `<print>x</print>` is a static error here as it is there, but
+  `<union>x<item/></union>` is one only there. The gap is in the statements,
+  not in the parser, and the parser is what exposes it.
+- **Only the front of the statement stack is executed.** The C++ executes
+  every statement left on it (`osm3s_query.cc:253-255`). After `autocomplete`
+  there is exactly one, unless a query supplies its own declaration and then
+  several root elements — which is not a well-formed document, and which the
+  ported stack rule turns into the C++'s own "cannot be subelement" static
+  error anyway.
+
+### Status of 17
+
+`gofmt` / `go build ./...` / `go vet ./...` / `go test ./...` clean. `engine`
+runs 463 comparisons against C++ output, up from 330. Coverage: `xmlquery`
+96.7%, `engine` 100%, `ql` 96.7%, `statements/print` unchanged.
+
+**What the closing "what it cannot" list of Phase 12 no longer contains:**
+nothing — this phase adds a front-end rather than a statement. What it still
+holds, unchanged: `timeline`/`compare` (version history), `local`
+(localization layer), `(area:<ref>)` (by-id area database), `(pivot)` as a
+filter, `changed`'s bare/`auto` form, the per-*member* evaluators
+(`per_member`, `per_vertex`, `pos`, `role`, `mtype`, `ref`), `for`'s group key
+as `.into.val`, `uid()`/`changeset()`, and JSON and CSV output. To it this
+phase adds one more: **`set-prop keytype="generic"` does not aggregate**, which
+is the whole of what the four `generic-key` cases want.
+
+## Phase 18 — the last two evaluator gaps — done (2026-08-14)
+
+`evaluator/permember.go`, `evaluator/ql_permember.go`, `eval-generic` in
+`evaluator/evaluator.go`, and a rewritten generic mode in
+`statements/setprop`. 5 new cases (`make` 87-90, `convert` 15), 468
+comparisons in `engine` altogether.
+
+These two were the only cases left in the whole C++ suite that this rewrite
+could not answer because it lacked a *capability*, rather than because of a
+spelling the QL tokenizer refuses or a documented simplification. Both are now
+ported.
+
+### Gap 1: eval-generic, and what a generic set-prop really is
+
+`keytype="generic"` was a from-scratch design here, written in Phase 10e-1 when
+there was no evaluator to speak of: it copied one element's tags directly
+inside `set-prop`'s own `Apply`. That gives the right answer for `convert`,
+where the value of a key *is* the source element's own tag, and the wrong one
+for `make`, which has no source element and takes its keys from a whole set.
+
+The C++ shape is two tasks, and the port is now both. With a `from`, it is
+`Set_Prop_Generic_Task` (set_prop.cc:283-311, 428-449): the keys are every key
+of any element of that named set, less the ones a sibling tag-mode set-prop
+claimed. Without one it is the generic branch of `Set_Prop_Plain_Task::process`
+(set_prop.cc:341-361): the keys are the current element's own. In both, the
+*value* of each key is the attached evaluator, evaluated once with that key in
+scope — and `Evaluator_Generic` (`::`, tag_value.h:406-440) is the evaluator
+that reads it back.
+
+The key travels as a new `Key` field on `EvalContext` rather than as a second
+parameter of `EvalString`, because in the C++ it reaches every leaf of the
+expression: `eval(data, key)` carries it through every operator to whatever
+reads it. A field reproduces that; a parameter would have to be threaded by
+hand through every operator, which is the same work with more places to forget
+it.
+
+This retires a documented divergence rather than adding one: `make` 87-90
+("generic-key") now pass, and `convert`'s generic cases still do.
+
+### Gap 2: the per-member evaluators
+
+per_member.h/.cc's seven: `per_member` and `per_vertex`, which run their one
+child once per member (per vertex) and join the answers with ";", and `pos`,
+`mtype`, `ref`, `role` and `angle`, which each say something about the member
+the enclosing aggregator is on.
+
+The design question was where the member position lives, and the C++ answers
+it in a way worth copying exactly. The position is a third parameter of
+`Eval_Task::eval`, in four overloads that have a **default**:
+`{ return eval(data, key); }` (evaluator.h:250-257). A task that does not
+declare them drops the position silently. That default is the whole design —
+it is why `per_member(pos())` answers per member and `per_member(number(pos()))`
+answers "" per member, because `number()` has no position overload to pass one
+through.
+
+So the position is *not* a field of `EvalContext` the way the iterated key is.
+It is `MemberEvaluator`, an optional interface beside `Evaluator`, exactly as
+Phase 16b made `GeometryEvaluator` — and `EvalAt` is the one place that type-
+asserts and falls back to `EvalString`, which is the C++'s default written
+once. Four C++ headers declare the overloads, and the port covers the same
+ground with three types: `MemberFunction` (the five member functions),
+`PairOperator` and `Ternary` (binary_operators.h:119-122,
+ternary_operator.h:75-78), and `PrefixOperator`, which is what unary_functions.h's
+two tasks cover — both prefix operators, all six string endomorphisms and the
+whole `lrs_*` family, since every one of those derives from
+`Evaluator_Unary_Function` or `Evaluator_Binary_Function`.
+
+**The cost, stated plainly: forgetting to implement `MemberEvaluator` on an
+evaluator that should forward the position is a silent wrong answer, not a
+compile error.** That is the C++'s own failure mode — forgetting to declare
+the four overloads there does the same — so the port inherits the original's
+weakness rather than inventing a new one.
+
+That cost was paid immediately, and the review caught it. The first draft left
+`PrefixOperator` out, on the reading that unary_functions.h declares no
+position overloads. It declares them and forwards through them
+(unary_functions.cc:106-127), so `per_member(number(pos()))` answered
+"NaN;NaN" here where the C++ answers "1;2" — and a test had been written to
+assert the wrong answer. Both are fixed, and the test now says which C++ lines
+it is pinning.
+
+Two things this rewrite's data model makes simpler, both recorded in the file:
+`role()` needs no role-id map, because a `datatypes.RelationMember` carries the
+role string where the C++ carries an id into a `map< uint32, string >`; and
+`mtype()` needs no `member_type_name` for the same reason.
+
+### What remains untranslated in the whole C++ suite
+
+Three cases, none of them a missing capability. `convert` 13 wants the element
+order of a tile index, which this rewrite does not have (Phase 1). `make` 76's
+expected file is only correct at a non-zero node-id offset — at offset 0 the
+C++ itself would print what this rewrite prints. And `convert` 15's sibling
+cases that need attic data need version history (Phase 7).
+
+### Status
+
+`gofmt` / `go build ./...` / `go vet ./...` / `go test ./...` clean. `engine`
+runs 468 comparisons against C++ output: 21 whole documents run twice, and 426
+payloads.
+
+## Phase 19 — the area subsystem, and the implicit-area corpus — done (2026-08-14)
+
+`geo/tilewise.go`, `geomstore/implicitarea.go`, `statements/areaquery`,
+`statements/coordquery`, `statements/pivot`, `statements/query`,
+`engine/area_test.go`, `engine/unittests_makearea_test.go`.
+
+### Where an area lives, and why that was the decision
+
+**An area is a closed way of the element store.** No area seam was added beside
+`store.Transaction`, and `resource.Manager` reaches nothing new.
+
+That is not a shortcut around the C++; it is the C++'s own second answer. Its
+area database (`AREAS`, `AREA_BLOCKS`, `AREA_TAGS_LOCAL`/`GLOBAL`, reached
+through `rman.get_area_transaction()`) is *derived* data that the area updater
+writes from ways and relations. A query against a database whose area files
+were never written still answers area questions, out of the closed ways of the
+element database, and the suite's own name for that is "implicit areas". The
+corpus this phase adds is exactly that configuration:
+`src/test-bin/run_unittests_implicit_areas.sh:99-100` creates the two area
+files empty (`touch area_tags_local.bin`, `touch area_blocks.bin`), never runs
+the updater, and then expects 34 whole documents full of answers.
+
+The corpus decided it. Every one of its 34 cases is answered by one of four C++
+lines that never touch the area transaction:
+
+- `area_query.cc:131` and `:189` build a `Tilewise_Const_Area_Iterator` out of
+  `input->ways` — the closed ways of the input set are the polygons;
+- `coord_query.cc:343` reads the closed ways of the element database with a
+  `Closedness_Predicate` and asks the same iterator which of them cover the
+  point;
+- `query.cc:74` makes `type="area"` mean `QUERY_AREA | QUERY_WAY |
+  QUERY_CLOSED_WAY`, so `area[foo=bar]` is a way query with a closedness
+  filter;
+- `pivot.cc:229` and `:317` union the input set's own ways into the result, so
+  a closed way used as an area pivots back to itself.
+
+Building an area seam would have bought only the fourth index the C++ has and
+this rewrite still lacks: the by-id one. See "What this does not retire".
+
+### The port: `geo/tilewise.go`
+
+A bit-for-bit port of `data/tilewise_geometry.h`, the one header with no `.cc`
+file. `geo/areablock.go` (Phase 15) was no help beyond its integer primitives:
+it holds the *other* polygon machinery, the one that reads prepared
+`Area_Block` rows on a 0x100000-wide tile grid. This one cuts a way into
+0x10000-wide tiles at query time. Both were needed and both are now in `geo`.
+
+What is ported, with the C++ line numbers in the file: `Segment` (149-185),
+`touched_index` (117-146), `make_entries` (188-215),
+`calculate_auxiliary_points` (218-330), `calculate_south_north_sequence`
+(333-371), `eastern_sw_is_inside` (631-648), `northern_sw_is_inside`
+(651-662), `rel_pos_ilat_ilon` (665-810), `rel_position(idx, segment, block)`
+(813-880), `Tilewise_Const_Area_Iterator` and `Tilewise_Way_Iterator`, plus
+`Great_Circle` (core/geometry.h:603-658), which
+`calculate_auxiliary_points` needs and nothing in this rewrite had.
+
+The algorithm is a crossing count along an L-shaped path from the tile's
+south-west corner — east along the tile's southern edge to the point's
+longitude, then north to the point — with the parity at that corner carried in
+from the tile to the west (`sw_is_inside`). That is why the tiles must be
+walked in ascending index order, and why a tile holding no segment at all can
+still report "inside".
+
+**Three divergences, all in the file's doc comment.** (1) The C++ classes are
+streaming iterators whose `refill()` reads only as many ways as the current
+tile needs; `TileIndex` builds every tile up front, because nothing in this
+rewrite streams and `refill`'s own contract is that every way touching a tile
+is loaded before that tile is answered. (2) `set_limits`
+(tilewise_geometry.h:438-442), the latitude band `coord_query.cc:349` and
+`:372` install, is not ported: it suppresses propagation outside the band of
+the points being asked about, and propagation only writes east (same row) or
+north (only from the column west of -180 degrees, which the guard lets
+through). It changes how much work happens, not what any point in the band is
+told. (3) Blocks inside one tile are ordered by the caller's reference number
+rather than by the address of a `Way_Skeleton` (`Full_Way_Ref::operator<`);
+the order is not observable, because every caller either takes the first
+"inside" answer or asks each block separately.
+
+`geomstore/implicitarea.go` is the bridge: `Areas` is
+`Tilewise_Const_Area_Iterator::refill` (closed ways only, then propagate),
+`Ways` is `Tilewise_Way_Iterator::refill` (every way, no propagation).
+
+### What each statement gained
+
+- **`statements/areaquery`** now filters against the closed ways of its input
+  set. The invented `areas` attribute is gone: it named the same thing the
+  C++'s own `from` names, so it *became* `from`, and the criterion maker now
+  emits the C++'s own three attributes. `ref` is accepted and validated with
+  area_query.cc:447-453's own message, turns the implicit path off
+  (`areas_from_input`, area_query.h:82), and then finds nothing. Nodes are
+  tested with the border counted as inside; ways with
+  `Tilewise_Const_Area_Iterator::rel_position`; relations by their member
+  nodes and member ways with the border counted as outside
+  (`filter_relations_expensive`). The node filter moved from `FilterCheap` to
+  `FilterExpensive`, where `Area_Constraint` has it — its cheap half is range
+  prefiltering only.
+- **`statements/coordquery`** answers with the closed ways of the store that
+  cover the point, border counted as covered (`move_covering_ways`). Its
+  constructor is now a faithful port of coord_query.cc:42-83, which replaced
+  three invented static-error texts and an invented "exactly one of lat/lon or
+  from" rule: the C++ validates lat and lon only once either was given, and a
+  lat still equal to 100.0 means "read the input set". The invented `areas`
+  attribute stays, now defaulting to empty, so that an area `make-area` built
+  is still reachable; QL's `is_in` never sets it.
+- **`statements/pivot`** gained `Pivot_Constraint` (`get_data` and `filter`,
+  pivot.cc:146-288) and the `indexed_set_union(into.ways, input_set->ways)`
+  line its `execute` was missing.
+- **`statements/query`** stopped masking `Way | ClosedWay` out of
+  `type="area"` and gained the closed-way filter
+  (`filter_elems_for_closed_ways`, collect_members.h:864-877).
+
+### What of Phase 6 this retires, one by one
+
+Retired:
+
+- **"no true segment/polygon intersection for way membership"** in
+  `area-query` and `coord-query` — both now use the C++'s own tile machinery,
+  which is stricter than the segment test Phases 13b/13c gave `around` and
+  `bbox-query`.
+- **"relations are not geometry-filtered at all"** in `area-query` — ported.
+- **`type="area"` in `query` gives no results** — it now gives closed ways,
+  which is the whole of what the C++ gives with no area database prepared.
+- **`pivot` works as a statement but not as a filter** — the constraint is in,
+  and its four corpus cases pass.
+- **the invented `areas` attribute of `area-query`** — it is the C++'s `from`.
+
+### What this does not retire, and why
+
+- **`(area:<ref>)` cannot resolve a reference**, and **`id-query type="area"`
+  gives no results.** Both need the by-id `AREAS` index, which only a
+  *prepared* area database has. A closed way has no area id. The C++ finds
+  nothing for either in this same configuration, so the two agree here — what
+  is missing is the prepared database, not a code path.
+- **`make-area` still publishes a `datatypes.Area` into a named set** rather
+  than committing to a database through an `Area_Updater`. Nothing in the
+  corpus asks otherwise, and `datatypes.Area` with its `Rings` remains the
+  stand-in for an `AREA_BLOCKS` lookup in `area-query`'s input-areas source
+  and in `coord-query`'s invented `areas` attribute.
+- **The tile index**, as everywhere. `get_ranges`, `calc_parents` and the
+  range prefilters drop candidates before the exact test; every scan here is
+  still a full scan. Same answers, more work.
+
+### The two corpora
+
+**`engine/area_test.go` — 34 whole documents, all passing.**
+`testdata/area/` is the C++ suite's own `input/area/init.osm` (uncompressed,
+64 KB — small enough to read), its 34 `.ql` files and its 34 `.out` expected
+documents, all verbatim. The driver normalizes the generator string out of
+each document with a `sed`; this rewrite's `output.XML` already writes the bare
+name, so nothing is normalized on either side — confirmed, not assumed. The
+corpus is deliberately a stress test of the border cases: `way_311` through
+`way_324` are triangles with an edge a few units either side of a
+tile-boundary point, `way_204`/`way_205` and `is_in_204_205` cross the
+antimeridian, and `is_in(51.2501,180.0)` probes the date line itself. All 34
+passed with no adjustment to any expected file.
+
+**`engine/unittests_makearea_test.go` — 1 of `make_area.test.cc`'s 5 cases.**
+The dataset is a second standalone generator,
+`osm-backend/generate_test_file_areas.cc` (checked in gzipped, 21 KB against
+219 KB). Four cases are not comparisons this rewrite can make, and the file
+says so:
+
+- `create` (make_area.test.cc:112-153) writes areas into the area database
+  through an `Area_Updater` and prints nothing.
+- 1, 2 and 3 print a grid of area counts that the driver's own `evaluate_grid`
+  (:41-89) formats, interleaved with `<area>` dumps out of the `AREAS` index.
+  Both halves need what `create` prepared, and the count grid is the test
+  binary's output format rather than the engine's, so there would be no engine
+  answer to compare even with an area database.
+- 4 (`<area-query ref="2400000121"/><print/>`, :195-207) is here. Area
+  2400000121 is way 121 pivoted, so the polygon is way 121's own geometry;
+  the translation `way(121); node(area); out;` reaches the same polygon by the
+  implicit route instead of by id. The expected file is
+  `./gentest_areas 40 result`, the generator's own answer with no engine
+  involved, so the comparison still says whether the tile machinery agrees
+  about which 381 nodes are inside a twelve-corner staircase. It does, and it
+  did on the first run.
+
+### What the corpus caught in existing code
+
+Nothing, which is worth saying plainly: every one of the 468 comparisons that
+passed before this phase still passes, and no case of either new corpus needed
+an expected file adjusted. The four Phase 6 gaps the corpus exposed were all
+gaps of absence — code that was never written — rather than code that was
+written wrong.
+
+### Status
+
+`gofmt` / `go build ./...` / `go vet ./...` / `go test ./...` clean. `engine`
+runs 503 comparisons against C++ output: 21 whole documents run twice (42), the
+34 whole documents of the implicit-area corpus, and 427 payloads.

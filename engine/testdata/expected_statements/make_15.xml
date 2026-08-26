@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<osm>
+  <test-or id="1">
+    <tag k="or" v="1"/>
+  </test-or>
+</osm>

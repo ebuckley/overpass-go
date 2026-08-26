@@ -21,15 +21,19 @@
 // not regenerated here; they are the C++ engine's answers, byte for byte,
 // including the blank lines and the two-space indent.
 //
-// # The one translation step
+// # Two runs of every case, and only one of them is translated
 //
-// Those fixtures' inputs are written in the XML query front-end
-// (`<id-query type="node" ref="1"/><print mode="ids_only"/>`), which this
-// rewrite does not have and does not intend to (PLAN.md, Phase 10). Each
-// case below therefore carries a hand-written QL translation of the fixture's
-// XML input, with the original quoted next to it so the two can be checked
-// against each other by eye. The *output* side is untranslated: what this
-// test compares is the C++'s own bytes.
+// Those fixtures' inputs are written in the XML query language
+// (`<id-query type="node" ref="1"/><print mode="ids_only"/>`). Each case
+// carries a hand-written QL translation of the fixture's XML input beside the
+// original, and TestGoldenAgainstCppFixtures runs the translation.
+//
+// Since Phase 17 there is an XML front-end (package xmlquery), so
+// TestGoldenAgainstCppFixturesInXML runs the *original* as well, with nothing
+// translated on either side of the comparison: the C++ suite's own query text
+// in, and the bytes the C++ engine answered with as the expected output. The
+// two runs must agree with the same fixture, which is also what pins the QL
+// translations as faithful.
 //
 // # What is deliberately not covered
 //
@@ -283,6 +287,39 @@ func TestGoldenAgainstCppFixtures(t *testing.T) {
 			if got.String() != want {
 				t.Errorf("output differs from the C++ engine's.\nXML input the fixture used:\n%s\nQL translation:\n%s\n%s",
 					tc.xml, tc.ql, firstDifference(want, got.String()))
+			}
+		})
+	}
+}
+
+// TestGoldenAgainstCppFixturesInXML runs the same 21 fixtures again through
+// the other front-end, and this time there is no translation at all: the
+// query text is the C++ suite's own input file, verbatim, the same bytes it
+// fed its own engine. It is the strongest check either corpus makes, and it
+// exists only since Phase 17 built the XML front-end (package xmlquery).
+//
+// Fixture 3 and its twin 18 are also the check on autocomplete: their input
+// has no <osm-script> root, which the C++ front-end supplies before parsing
+// (user_interface.cc:76-102), and so does this one.
+func TestGoldenAgainstCppFixturesInXML(t *testing.T) {
+	tx := fixtureStore(t)
+
+	for _, tc := range goldenCases {
+		t.Run(fixtureName(tc.n), func(t *testing.T) {
+			want := readFixture(t, "testdata/expected/"+fixtureName(tc.n)+".xml")
+
+			var got strings.Builder
+			res, err := engine.RunXML(tc.xml, tx, &got, engine.Options{Timestamp: "mock-up-init"})
+			if err != nil {
+				t.Fatalf("runtime error: %v", err)
+			}
+			if res.Errors.HasStaticError() {
+				t.Fatalf("static errors: %v", res.Errors.StaticErrors())
+			}
+
+			if got.String() != want {
+				t.Errorf("output differs from the C++ engine's.\nXML input, the fixture's own:\n%s\n%s",
+					tc.xml, firstDifference(want, got.String()))
 			}
 		})
 	}

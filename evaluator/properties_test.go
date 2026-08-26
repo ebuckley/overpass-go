@@ -115,8 +115,10 @@ func TestIsClosedAnswersNaWForAnythingButAWay(t *testing.T) {
 	}
 }
 
-// lat()/lon() are seven fixed decimals for a node, and "NaN" for everything
-// else — which is exactly the C++'s answer when there is no geometry to read.
+// lat()/lon() are the center of the element's geometry to seven fixed
+// decimals, and "NaN" when there is no geometry to read. For a node that is
+// its own coordinate; for a way it is its bounding box's center, which is
+// what Phase 16b made reachable.
 func TestLatLon(t *testing.T) {
 	n := datatypes.NodeSkeleton{ID: 1, Lat: 50.1234567, Lon: -7.5}
 	ctx := NodeContext(0, &n)
@@ -128,9 +130,19 @@ func TestLatLon(t *testing.T) {
 		t.Errorf("lon() = %q; want %q (seven fixed decimals)", got, "-7.5000000")
 	}
 
-	w := datatypes.WaySkeleton{ID: 2}
-	if got := evalProp(t, "eval-lat", nil, WayContext(0, &w)); got != "NaN" {
-		t.Errorf("lat() on a way = %q; want %q", got, "NaN")
+	// A way whose nodes are in the store answers with its box's center.
+	gs := newGS()
+	rman := geomRman(gs)
+	way, _ := rman.Transaction().WayByID(10)
+	lat := statement.Create("eval-lat", 1, nil, gs).(Evaluator)
+	if got := lat.EvalString(rman, WayContext(0, &way)); got != "52.0000000" {
+		t.Errorf("lat() on a way = %q; want %q", got, "52.0000000")
+	}
+
+	// A way whose nodes are not there has no center, and answers "NaN".
+	empty := datatypes.WaySkeleton{ID: 2}
+	if got := evalProp(t, "eval-lat", nil, WayContext(0, &empty)); got != "NaN" {
+		t.Errorf("lat() on a way with no geometry = %q; want %q", got, "NaN")
 	}
 }
 

@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<osm>
+  <is-tag id="2">
+    <tag k="node_key" v="1"/>
+    <tag k="way_key" v="0"/>
+    <tag k="relation_key" v="0"/>
+    <tag k="number" v="0"/>
+  </is-tag>
+  <is-tag id="3">
+    <tag k="node_key" v="1"/>
+    <tag k="way_key" v="0"/>
+    <tag k="relation_key" v="0"/>
+    <tag k="number" v="0"/>
+  </is-tag>
+  <is-tag id="4">
+    <tag k="node_key" v="0"/>
+    <tag k="way_key" v="1"/>
+    <tag k="relation_key" v="0"/>
+    <tag k="number" v="0"/>
+  </is-tag>
+  <is-tag id="5">
+    <tag k="node_key" v="0"/>
+    <tag k="way_key" v="0"/>
+    <tag k="relation_key" v="1"/>
+    <tag k="number" v="0"/>
+  </is-tag>
+  <is-tag id="6">
+    <tag k="node_key" v="0"/>
+    <tag k="way_key" v="0"/>
+    <tag k="relation_key" v="0"/>
+    <tag k="number" v="1"/>
+  </is-tag>
+</osm>

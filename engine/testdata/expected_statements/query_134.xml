@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<osm>
+  <way id="761">
+    <nd ref="21"/>
+    <nd ref="61"/>
+    <nd ref="101"/>
+    <nd ref="141"/>
+    <nd ref="181"/>
+    <nd ref="221"/>
+    <nd ref="261"/>
+    <nd ref="301"/>
+    <nd ref="341"/>
+    <nd ref="381"/>
+    <nd ref="421"/>
+    <nd ref="461"/>
+    <nd ref="501"/>
+    <nd ref="541"/>
+    <nd ref="581"/>
+    <nd ref="621"/>
+    <nd ref="661"/>
+    <nd ref="701"/>
+    <nd ref="741"/>
+    <nd ref="781"/>
+    <nd ref="821"/>
+    <nd ref="861"/>
+    <nd ref="901"/>
+    <nd ref="941"/>
+    <nd ref="981"/>
+    <nd ref="1021"/>
+    <nd ref="1061"/>
+    <nd ref="1101"/>
+    <nd ref="1141"/>
+    <nd ref="1181"/>
+    <nd ref="1221"/>
+    <nd ref="1261"/>
+    <nd ref="1301"/>
+    <nd ref="1341"/>
+    <nd ref="1381"/>
+    <nd ref="1421"/>
+    <nd ref="1461"/>
+    <nd ref="1501"/>
+    <nd ref="1541"/>
+    <nd ref="1581"/>
+    <tag k="way_key_2/4" v="way_value_1"/>
+  </way>
+</osm>

@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<osm>
+  <per-member id="2">
+    <tag k="ref" v=""/>
+    <tag k="refpos" v=""/>
+    <tag k="full" v=""/>
+    <tag k="vertexrefpos" v=""/>
+  </per-member>
+  <per-member id="3">
+    <tag k="ref" v="50;51"/>
+    <tag k="refpos" v="1:50;2:51"/>
+    <tag k="full" v="node,50,;node,51,"/>
+    <tag k="vertexrefpos" v=""/>
+  </per-member>
+  <per-member id="4">
+    <tag k="ref" v="1;1;1;2;2;42;381;41;421;1;2"/>
+    <tag k="refpos" v="1:1;2:1;3:1;4:2;5:2;6:42;7:381;8:41;9:421;10:1;11:2"/>
+    <tag k="full" v="relation,1,three;node,1,one;way,1,two;node,2,two;way,2,three;node,42,two;way,381,two;node,41,one;way,421,two;node,1,one;relation,2,zero"/>
+    <tag k="vertexrefpos" v=""/>
+  </per-member>
+  <per-member id="5">
+    <tag k="ref" v=""/>
+    <tag k="refpos" v=""/>
+    <tag k="full" v=""/>
+    <tag k="vertexrefpos" v=""/>
+  </per-member>
+</osm>

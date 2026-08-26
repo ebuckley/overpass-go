@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<osm>
+  <way id="1">
+    <nd ref="41"/>
+    <nd ref="42"/>
+    <tag k="way_key" v="way_few"/>
+    <tag k="way_key_2/4" v="way_value_1"/>
+  </way>
+  <way id="2">
+    <nd ref="42"/>
+    <nd ref="43"/>
+    <tag k="way_key" v="way_few"/>
+    <tag k="way_key_2/4" v="way_value_0"/>
+  </way>
+  <way id="21">
+    <nd ref="81"/>
+    <nd ref="82"/>
+    <tag k="way_key" v="way_few"/>
+    <tag k="way_key_2/4" v="way_value_1"/>
+    <tag k="way_key_7" v="way_value_0"/>
+  </way>
+  <way id="381">
+    <nd ref="2"/>
+    <nd ref="42"/>
+    <tag k="way_key_2/4" v="way_value_1"/>
+  </way>
+  <way id="382">
+    <nd ref="3"/>
+    <nd ref="43"/>
+    <tag k="way_key_2/4" v="way_value_0"/>
+  </way>
+  <way id="400">
+    <nd ref="42"/>
+    <nd ref="82"/>
+    <tag k="way_key_2/4" v="way_value_0"/>
+    <tag k="way_key_5" v="way_value_5"/>
+  </way>
+</osm>

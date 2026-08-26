@@ -15,10 +15,6 @@
 //
 // Documented simplifications (deliberate, not accidental):
 //
-//   - ModeGeometry (keytype="geometry") is accepted at construction time (no
-//     static error) but Apply is a complete no-op for it: datatypes.Derived
-//     deliberately has no geometry field (see its doc comment in
-//     datatypes/set.go), so there is nothing to write geometry into.
 //   - ModeID (keytype="id")'s Apply silently does nothing when the attached
 //     evaluator's EvalString doesn't parse as an unsigned 64-bit integer.
 //     This rewrite's evaluator language has no numeric type — only strings
@@ -26,16 +22,13 @@
 //     which this rewrite doesn't have; there is no equivalent failure mode
 //     at this layer to reproduce, so no static/runtime error is invented
 //     for it either.
-//   - ModeGeneric (keytype="generic")'s Apply is a deliberately simplified,
-//     NOT-a-port design: it resolves a source element — From()'s named set if
-//     set, else Apply's EvalContext, else the caller-supplied "current
-//     element" set name — and copies every one of that element's tags not
-//     already claimed by a sibling tag-mode set-prop (the declaredKeys
-//     parameter, computed by the make/convert caller from its full child
-//     list). Resolving a named set to an element uses the same sorted-index
-//     nodes-then-ways-then-relations rule evaluator.TagValue uses (that
-//     helper is unexported inside package evaluator, so it is reimplemented
-//     here — a few lines — rather than plumbed across packages).
+//   - ModeGeneric (keytype="generic") was a from-scratch design until Phase
+//     18, which replaced it with the port. It is now Set_Prop_Generic_Task and
+//     the generic branch of Set_Prop_Plain_Task's process(): the key set comes
+//     from the "from" named set when there is one and from the current element
+//     when there is not, and the *value* of each key is the attached
+//     evaluator, evaluated once per key with that key in scope. See
+//     applyGeneric below.
 package setprop
 
 import (
@@ -152,17 +145,17 @@ func (s *Statement) From() string { return s.from }
 func (s *Statement) HasValue() bool { return s.value != nil }
 
 // Apply is the processing step make/convert calls per set-prop, once per
-// derived element being built. into/idSet/id are the accumulator state for
-// the element currently under construction; declaredKeys is the set of keys
-// explicitly claimed by sibling tag-mode set-props (make/convert's
-// declared_keys computation).
+// derived element being built. result is the element under construction and
+// idSet says whether an earlier prop already fixed its id — the pair
+// Set_Prop_Task::process takes (`Derived_Structure& result, bool& id_set`).
+// declaredKeys is the set of keys explicitly claimed by sibling tag-mode
+// set-props (make/convert's declared_keys computation).
 //
 // ctx is the source element this prop is being evaluated against, and is what
 // gives a prop's evaluator access to "the current element": `convert` passes
 // one per source element, and `make`, which has no source element, passes nil.
-// currentElementSetName is the older, named-set-based spelling of the same
-// idea, kept only as ModeGeneric's fallback (see that branch).
-func (s *Statement) Apply(rman *resource.Manager, ctx *evaluator.EvalContext, currentElementSetName string, into map[string]string, idSet *bool, id *datatypes.ObjectID, declaredKeys map[string]bool) {
+func (s *Statement) Apply(rman *resource.Manager, ctx *evaluator.EvalContext, result *datatypes.Derived, idSet *bool, declaredKeys map[string]bool) {
+	into := &result.Tags
 	switch s.mode {
 	case ModeTag:
 		if s.key == "" {
@@ -173,9 +166,9 @@ func (s *Statement) Apply(rman *resource.Manager, ctx *evaluator.EvalContext, cu
 			return
 		}
 		if s.value != nil {
-			into[s.key] = s.value.EvalString(rman, ctx)
+			into.Set(s.key, s.value.EvalString(rman, ctx))
 		} else {
-			delete(into, s.key)
+			into.Delete(s.key)
 		}
 
 	case ModeID:
@@ -190,78 +183,117 @@ func (s *Statement) Apply(rman *resource.Manager, ctx *evaluator.EvalContext, cu
 		}
 		parsed, err := strconv.ParseUint(s.value.EvalString(rman, ctx), 10, 64)
 		if err == nil {
-			*id = datatypes.ObjectID(parsed)
+			result.ID = datatypes.ObjectID(parsed)
 			*idSet = true
 		}
 
 	case ModeGeometry:
-		// No-op; see package doc comment.
+		// Set_Prop_Geometry_Task::process (set_prop.cc:517-587): whatever
+		// the child evaluates to becomes the element's geometry, and a child
+		// with no geometry valuation at all leaves the field alone — which
+		// is the C++'s null Eval_Geometry_Task, never handed to
+		// acquire_geometry.
+		ge, ok := s.value.(evaluator.GeometryEvaluator)
+		if !ok {
+			return
+		}
+		if geom, ok := ge.EvalGeometry(rman, ctx); ok {
+			result.Geom = geom
+		}
 
 	case ModeGeneric:
-		// An explicit "from" names a different set to copy tags out of, and
-		// wins over the current element; that is the only thing the attribute
-		// is for. With no "from", the tags come from the current element —
-		// preferring ctx, and falling back to the named-set stand-in for a
-		// caller that has no context to give (see the package doc comment).
-		var tags map[string]string
-		switch {
-		case s.from != "":
-			tags = firstElementTags(rman, s.from)
-		case ctx != nil:
-			tags = ctx.Tags()
-		default:
-			tags = firstElementTags(rman, currentElementSetName)
-		}
-
-		for k, v := range tags {
-			if !declaredKeys[k] {
-				into[k] = v
-			}
-		}
+		s.applyGeneric(rman, ctx, into, declaredKeys)
 	}
 }
 
-// firstElementTags reads the named set and returns the Tags map of its first
-// element, visiting nodes then ways then relations, each in sorted-index
-// order — the same rule evaluator.TagValue implements, reimplemented here
-// since that helper is unexported inside package evaluator (see package doc
-// comment). Returns nil if name is "" , the set doesn't exist, or the set has
-// no nodes/ways/relations at all.
-func firstElementTags(rman *resource.Manager, name string) map[string]string {
-	if name == "" {
-		return nil
+// applyGeneric ports the two shapes generic mode has in the C++, which differ
+// in *where the keys come from* and agree in everything else.
+//
+//   - With a "from" it is Set_Prop_Generic_Task (set_prop.cc:283-311 and
+//     428-449): the keys are every key carried by any element of that named
+//     set, minus the ones a sibling tag-mode set-prop claimed. This is the
+//     shape `make` needs, and the reason it needs it is that a make has no
+//     source element of its own, so without a set there would be no keys at
+//     all.
+//   - Without one it is the generic branch of Set_Prop_Plain_Task's process
+//     (set_prop.cc:341-361): the keys are the current element's own. This is
+//     the shape `convert` needs.
+//
+// In both, each key is written with the value the attached evaluator gives
+// when that key is in scope — evaluator.EvalContext's Key. With `::` as that
+// evaluator the value is the element's own tag, which is the plain tag copy
+// every convert case does; with `set(::)` it is the set-wide value of the key,
+// which is what make's generic-key cases ask for.
+//
+// The keys are sorted in both shapes: the C++ collects into a
+// std::set< std::string > in the first and calls std::sort in the second.
+//
+// A prop with no evaluator child writes nothing. The C++ guards that only in
+// the second shape (`if (!rhs) return;`) and would dereference a null task in
+// the first; the guard covers both here, since a Go nil call is a panic rather
+// than the crash a statically-invalid query never reaches anyway.
+func (s *Statement) applyGeneric(rman *resource.Manager, ctx *evaluator.EvalContext, into *datatypes.TagList, declaredKeys map[string]bool) {
+	if s.value == nil {
+		return
 	}
-	set := rman.GetSet(name)
+
+	var keys []string
+	if s.from != "" {
+		keys = setKeys(rman.GetSet(s.from))
+	} else {
+		keys = make([]string, 0, len(ctx.Tags()))
+		for k := range ctx.Tags() {
+			keys = append(keys, k)
+		}
+		slices.Sort(keys)
+	}
+
+	for _, key := range keys {
+		if declaredKeys[key] {
+			continue
+		}
+		into.Set(key, s.value.EvalString(rman, ctx.WithKey(&key)))
+	}
+}
+
+// setKeys is the eval_elems pair of set_prop.cc:225-281: every tag key of
+// every element of the set, deduplicated and sorted. A set that does not exist
+// has none, which is the C++'s null input_set.
+func setKeys(set *datatypes.Set) []string {
 	if set == nil {
 		return nil
 	}
 
-	if tags, ok := firstTags(set.Nodes, func(n datatypes.NodeSkeleton) map[string]string { return n.Tags }); ok {
-		return tags
-	}
-	if tags, ok := firstTags(set.Ways, func(w datatypes.WaySkeleton) map[string]string { return w.Tags }); ok {
-		return tags
-	}
-	if tags, ok := firstTags(set.Relations, func(r datatypes.RelationSkeleton) map[string]string { return r.Tags }); ok {
-		return tags
-	}
-	return nil
-}
-
-// firstTags returns the Tags map of the first element of m, visiting m's
-// indices in sorted order and taking the first element of the first
-// non-empty index's slice. ok is false only when m has no elements at all.
-func firstTags[T any](m map[datatypes.Index][]T, tagsOf func(T) map[string]string) (map[string]string, bool) {
-	indices := make([]datatypes.Index, 0, len(m))
-	for idx := range m {
-		indices = append(indices, idx)
-	}
-	slices.Sort(indices)
-
-	for _, idx := range indices {
-		if elems := m[idx]; len(elems) > 0 {
-			return tagsOf(elems[0]), true
+	seen := map[string]bool{}
+	collect := func(tags map[string]string) {
+		for k := range tags {
+			seen[k] = true
 		}
 	}
-	return nil, false
+	// The container order does not matter — the keys are sorted below — but
+	// it is the C++'s own, attic containers included (PLAN.md Phase 7).
+	collectKeys(set.Nodes, collect, func(n datatypes.NodeSkeleton) map[string]string { return n.Tags })
+	collectKeys(set.AtticNodes, collect, func(n datatypes.NodeSkeleton) map[string]string { return n.Tags })
+	collectKeys(set.Ways, collect, func(w datatypes.WaySkeleton) map[string]string { return w.Tags })
+	collectKeys(set.AtticWays, collect, func(w datatypes.WaySkeleton) map[string]string { return w.Tags })
+	collectKeys(set.Relations, collect, func(r datatypes.RelationSkeleton) map[string]string { return r.Tags })
+	collectKeys(set.AtticRelations, collect, func(r datatypes.RelationSkeleton) map[string]string { return r.Tags })
+	collectKeys(set.Areas, collect, func(a datatypes.Area) map[string]string { return a.Tags })
+	collectKeys(set.Deriveds, collect, func(d datatypes.Derived) map[string]string { return d.Tags.Map() })
+
+	keys := make([]string, 0, len(seen))
+	for k := range seen {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	return keys
+}
+
+// collectKeys hands the tag map of every element of one container to collect.
+func collectKeys[T any](elems map[datatypes.Index][]T, collect func(map[string]string), tagsOf func(T) map[string]string) {
+	for _, bucket := range elems {
+		for _, elem := range bucket {
+			collect(tagsOf(elem))
+		}
+	}
 }

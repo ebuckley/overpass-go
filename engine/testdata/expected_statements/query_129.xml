@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<osm>
+  <way id="1597">
+    <nd ref="1639"/>
+    <nd ref="1679"/>
+    <nd ref="1719"/>
+    <nd ref="1759"/>
+    <nd ref="1799"/>
+    <nd ref="1839"/>
+    <nd ref="1879"/>
+    <nd ref="1919"/>
+    <nd ref="1959"/>
+    <nd ref="1999"/>
+    <nd ref="2039"/>
+    <nd ref="2079"/>
+    <nd ref="2119"/>
+    <nd ref="2159"/>
+    <nd ref="2199"/>
+    <nd ref="2239"/>
+    <nd ref="2279"/>
+    <nd ref="2319"/>
+    <nd ref="2359"/>
+    <nd ref="2399"/>
+    <nd ref="2439"/>
+    <nd ref="2479"/>
+    <nd ref="2519"/>
+    <nd ref="2559"/>
+    <nd ref="2599"/>
+    <nd ref="2639"/>
+    <nd ref="2679"/>
+    <nd ref="2719"/>
+    <nd ref="2759"/>
+    <nd ref="2799"/>
+    <nd ref="2839"/>
+    <nd ref="2879"/>
+    <nd ref="2919"/>
+    <nd ref="2959"/>
+    <nd ref="2999"/>
+    <nd ref="3039"/>
+    <nd ref="3079"/>
+    <nd ref="3119"/>
+    <nd ref="3159"/>
+    <nd ref="3199"/>
+    <tag k="way_key_2/4" v="way_value_1"/>
+  </way>
+  <way id="1635">
+    <nd ref="3121"/>
+    <nd ref="1639"/>
+    <tag k="way_key_15" v="way_value_15"/>
+    <tag k="way_key_5" v="way_value_5"/>
+  </way>
+</osm>

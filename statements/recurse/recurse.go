@@ -904,6 +904,57 @@ func (c *constraint) Collect(rman *resource.Manager, into *datatypes.Set, ids []
 	return true
 }
 
+// FilterCheap ports Recurse_Constraint::filter (recurse.cc:686-820): when a
+// query holds more than one criterion, the ones that did not supply the
+// candidates have to cut them down, and for a recursion that means "keep only
+// what this recursion would have produced". The C++ writes one id list per
+// element type and per recurse type; here compute() already produces exactly
+// that set, so the filter is an id intersection against it.
+//
+// Two shapes of the C++ survive the reduction and are kept:
+//
+//   - "down" and "down-rel" filter nothing at all (recurse.cc:695-696), so a
+//     second one of those in a query widens nothing and narrows nothing.
+//   - "up" and "up-rel" filter the ways but leave the relations alone
+//     (recurse.cc:816-817). Their nodes still go, because the C++ runs the
+//     node filter with an empty id list for every type that produces no
+//     nodes.
+//
+// This is the cheap half. The C++ splits its filter the same way, and its
+// expensive half is the geometry work that this rewrite's recurse has no
+// counterpart for.
+func (c *constraint) FilterCheap(rman *resource.Manager, set *datatypes.Set) {
+	if c.stmt.typ == typeDown || c.stmt.typ == typeDownRel {
+		return
+	}
+	computed := c.stmt.compute(rman)
+
+	nodeIDs := idsOf(computed.Nodes[datatypes.UnindexedBucket], func(n datatypes.NodeSkeleton) datatypes.ObjectID { return n.ID })
+	set.Nodes = datatypes.FilterMap(set.Nodes, func(n datatypes.NodeSkeleton) bool { return nodeIDs[n.ID] })
+	set.AtticNodes = datatypes.FilterMap(set.AtticNodes, func(n datatypes.NodeSkeleton) bool { return nodeIDs[n.ID] })
+
+	wayIDs := idsOf(computed.Ways[datatypes.UnindexedBucket], func(w datatypes.WaySkeleton) datatypes.ObjectID { return w.ID })
+	set.Ways = datatypes.FilterMap(set.Ways, func(w datatypes.WaySkeleton) bool { return wayIDs[w.ID] })
+	set.AtticWays = datatypes.FilterMap(set.AtticWays, func(w datatypes.WaySkeleton) bool { return wayIDs[w.ID] })
+
+	if c.stmt.typ == typeUp || c.stmt.typ == typeUpRel {
+		return
+	}
+	relIDs := idsOf(computed.Relations[datatypes.UnindexedBucket], func(r datatypes.RelationSkeleton) datatypes.ObjectID { return r.ID })
+	set.Relations = datatypes.FilterMap(set.Relations, func(r datatypes.RelationSkeleton) bool { return relIDs[r.ID] })
+	set.AtticRelations = datatypes.FilterMap(set.AtticRelations, func(r datatypes.RelationSkeleton) bool { return relIDs[r.ID] })
+}
+
+// idsOf is the id set of one element container, the Id_Predicate the C++
+// builds for each of its filter steps.
+func idsOf[T any](elems []T, idOf func(T) datatypes.ObjectID) map[datatypes.ObjectID]bool {
+	ids := make(map[datatypes.ObjectID]bool, len(elems))
+	for _, e := range elems {
+		ids[idOf(e)] = true
+	}
+	return ids
+}
+
 func filterNodesByID(nodes []datatypes.NodeSkeleton, ids []datatypes.ObjectID, invert bool) []datatypes.NodeSkeleton {
 	want := toIDSet(ids)
 	var out []datatypes.NodeSkeleton

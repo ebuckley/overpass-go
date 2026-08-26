@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<osm>
+  <node id="110" lat="51.0625000" lon="7.7375000">
+    <tag k="node_key_11" v="node_value_11"/>
+    <tag k="node_key_5" v="node_value_5"/>
+  </node>
+  <node id="165" lat="51.1125000" lon="7.1125000">
+    <tag k="node_key_11" v="node_value_16"/>
+    <tag k="node_key_15" v="node_value_15"/>
+    <tag k="node_key_5" v="node_value_5"/>
+  </node>
+  <node id="220" lat="51.1375000" lon="7.4875000">
+    <tag k="node_key_11" v="node_value_21"/>
+    <tag k="node_key_5" v="node_value_5"/>
+  </node>
+  <node id="275" lat="51.1625000" lon="7.8625000">
+    <tag k="node_key_11" v="node_value_26"/>
+    <tag k="node_key_5" v="node_value_5"/>
+  </node>
+  <node id="330" lat="51.2125000" lon="7.2375000">
+    <tag k="node_key_11" v="node_value_31"/>
+    <tag k="node_key_15" v="node_value_15"/>
+    <tag k="node_key_5" v="node_value_5"/>
+  </node>
+  <node id="385" lat="51.2375000" lon="7.6125000">
+    <tag k="node_key_11" v="node_value_36"/>
+    <tag k="node_key_5" v="node_value_5"/>
+    <tag k="node_key_7" v="node_value_1"/>
+  </node>
+  <node id="440" lat="51.2625000" lon="7.9875000">
+    <tag k="node_key_11" v="node_value_41"/>
+    <tag k="node_key_5" v="node_value_5"/>
+  </node>
+  <node id="495" lat="51.3125000" lon="7.3625000">
+    <tag k="node_key_11" v="node_value_46"/>
+    <tag k="node_key_15" v="node_value_15"/>
+    <tag k="node_key_5" v="node_value_5"/>
+  </node>
+  <node id="550" lat="51.3375000" lon="7.7375000">
+    <tag k="node_key_11" v="node_value_51"/>
+    <tag k="node_key_5" v="node_value_5"/>
+  </node>
+  <node id="605" lat="51.3875000" lon="7.1125000">
+    <tag k="node_key_11" v="node_value_56"/>
+    <tag k="node_key_5" v="node_value_5"/>
+  </node>
+  <node id="660" lat="51.4125000" lon="7.4875000">
+    <tag k="node_key_11" v="node_value_61"/>
+    <tag k="node_key_15" v="node_value_15"/>
+    <tag k="node_key_5" v="node_value_5"/>
+  </node>
+  <node id="715" lat="51.4375000" lon="7.8625000">
+    <tag k="node_key_11" v="node_value_66"/>
+    <tag k="node_key_5" v="node_value_5"/>
+  </node>
+  <node id="770" lat="51.4875000" lon="7.2375000">
+    <tag k="node_key_11" v="node_value_71"/>
+    <tag k="node_key_5" v="node_value_5"/>
+    <tag k="node_key_7" v="node_value_2"/>
+  </node>
+</osm>

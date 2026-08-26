@@ -102,7 +102,7 @@ func TestSingleTagPropProducesOneDerivedElement(t *testing.T) {
 	if len(got) != 1 {
 		t.Fatalf("expected exactly 1 derived element, got %d", len(got))
 	}
-	if got[0].Type != "sample" || got[0].Tags["amenity"] != "cafe" {
+	if got[0].Type != "sample" || got[0].Tags.Map()["amenity"] != "cafe" {
 		t.Fatalf("unexpected derived element: %+v", got[0])
 	}
 }

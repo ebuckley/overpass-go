@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<osm>
+  <test-date id="1">
+    <tag k="year_only" v="2006"/>
+    <tag k="year_month_day" v="2012.587890625"/>
+    <tag k="full_iso" v="2013.0671679527"/>
+    <tag k="nonsense" v="NaD"/>
+    <tag k="is_year" v="1"/>
+    <tag k="is_year_month_day" v="1"/>
+    <tag k="is_full_iso" v="1"/>
+    <tag k="is_nonsense" v="0"/>
+    <tag k="empty_isnt_date" v="0"/>
+  </test-date>
+</osm>

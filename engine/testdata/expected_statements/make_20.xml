@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<osm>
+  <test-not id="1">
+    <tag k="not" v="1"/>
+  </test-not>
+</osm>

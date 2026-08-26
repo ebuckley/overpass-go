@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<osm>
+  <way id="1580">
+    <nd ref="1622"/>
+    <nd ref="1662"/>
+    <nd ref="1702"/>
+    <nd ref="1742"/>
+    <nd ref="1782"/>
+    <nd ref="1822"/>
+    <nd ref="1862"/>
+    <nd ref="1902"/>
+    <nd ref="1942"/>
+    <nd ref="1982"/>
+    <nd ref="2022"/>
+    <nd ref="2062"/>
+    <nd ref="2102"/>
+    <nd ref="2142"/>
+    <nd ref="2182"/>
+    <nd ref="2222"/>
+    <nd ref="2262"/>
+    <nd ref="2302"/>
+    <nd ref="2342"/>
+    <nd ref="2382"/>
+    <nd ref="2422"/>
+    <nd ref="2462"/>
+    <nd ref="2502"/>
+    <nd ref="2542"/>
+    <nd ref="2582"/>
+    <nd ref="2622"/>
+    <nd ref="2662"/>
+    <nd ref="2702"/>
+    <nd ref="2742"/>
+    <nd ref="2782"/>
+    <nd ref="2822"/>
+    <nd ref="2862"/>
+    <nd ref="2902"/>
+    <nd ref="2942"/>
+    <nd ref="2982"/>
+    <nd ref="3022"/>
+    <nd ref="3062"/>
+    <nd ref="3102"/>
+    <nd ref="3142"/>
+    <nd ref="3182"/>
+    <tag k="way_key_2/4" v="way_value_0"/>
+    <tag k="way_key_5" v="way_value_5"/>
+  </way>
+</osm>

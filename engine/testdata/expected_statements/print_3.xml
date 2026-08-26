@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<osm>
+  <way id="1000"/>
+  <way id="2000"/>
+  <relation id="4"/>
+  <relation id="8"/>
+  <relation id="12"/>
+  <relation id="16"/>
+  <relation id="20"/>
+  <relation id="24"/>
+  <relation id="28"/>
+  <relation id="32"/>
+</osm>

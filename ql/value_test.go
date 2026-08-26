@@ -149,9 +149,10 @@ func TestComputedTagKeyIsStaticError(t *testing.T) {
 
 // TestUnknownBinaryOperatorIsStaticError covers createEvaluator's trailing
 // diagnostics. Every operator the C++ registers now has a maker (Phase 11b),
-// so reaching this branch takes a token that is an operator in the token tree's
-// priority table but has no evaluator behind it — "::", whose evaluator form
-// (Evaluator_Generic) this rewrite does not port.
+// so reaching this branch takes a token that is in the token tree's priority
+// table and whose maker declines the node it is offered. "::" is that token:
+// Phase 18 gave it one (Evaluator_Generic), and that maker accepts only a
+// childless node, exactly as the C++'s does.
 func TestUnknownBinaryOperatorIsStaticError(t *testing.T) {
 	_, gs := parseQL(`if (t["a"] :: "b") {.a;}`)
 	requireStaticError(t, gs, `"::" cannot be used as binary operator`)

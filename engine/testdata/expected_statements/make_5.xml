@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<osm>
+  <with-tags id="1">
+    <tag k="not" v="in"/>
+    <tag k="alphabetic" v="order"/>
+  </with-tags>
+</osm>

@@ -55,6 +55,48 @@ func TestRunQLWrapsThePayloadInAWholeDocument(t *testing.T) {
 	}
 }
 
+// TestRunXMLIsTheSameRunThroughTheOtherFrontDoor pins that the two query
+// languages meet: the XML spelling of the query above produces the same
+// document, byte for byte. Everything after the parse is shared code, so this
+// is the whole of what RunXML adds.
+func TestRunXMLIsTheSameRunThroughTheOtherFrontDoor(t *testing.T) {
+	want, _, err := runQL(t, `node[amenity=cafe]; out ids;`)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var got strings.Builder
+	res, err := engine.RunXML(`<query type="node"><has-kv k="amenity" v="cafe"/></query>`+
+		`<print mode="ids_only"/>`,
+		smallStore(), &got, engine.Options{Timestamp: "test-stamp"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Errors.HasStaticError() {
+		t.Fatalf("static errors: %v", res.Errors.StaticErrors())
+	}
+	if got.String() != want {
+		t.Errorf("got:\n%s\nwant:\n%s", got.String(), want)
+	}
+}
+
+// TestRunXMLStaticErrorSuppressesTheWholeRun pins that the contract below
+// holds through the XML front door too — an unknown tag is a static error, and
+// a static error means nothing runs and nothing is written.
+func TestRunXMLStaticErrorSuppressesTheWholeRun(t *testing.T) {
+	var got strings.Builder
+	res, err := engine.RunXML(`<print/><nonesuch/>`, smallStore(), &got, engine.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.Errors.HasStaticError() {
+		t.Fatal("expected a static error")
+	}
+	if got.String() != "" {
+		t.Errorf("expected nothing to be written, got %q", got.String())
+	}
+}
+
 // TestStaticErrorSuppressesTheWholeRun pins §1.1's contract at the top
 // level: a query that failed to build executes nothing, and therefore writes
 // nothing at all — not even a header.
@@ -246,5 +288,167 @@ func TestRuntimeErrorBeatsAWriteError(t *testing.T) {
 	}
 	if strings.Contains(err.Error(), "write failed") {
 		t.Errorf("expected the quota error to win, got %v", err)
+	}
+}
+
+// --- geometry (Phase 16a) -------------------------------------------------
+
+// geometryStore is a way of three nodes and a relation over that way plus one
+// of the nodes: small enough that a whole `out geom` document fits in a test,
+// and enough to reach each of print_members' member forms.
+func geometryStore() *store.MemTransaction {
+	tx := store.NewMemTransaction()
+	tx.PutNode(datatypes.NodeSkeleton{ID: 1, Lat: 51.25, Lon: 7})
+	tx.PutNode(datatypes.NodeSkeleton{ID: 2, Lat: 51, Lon: 7.5})
+	tx.PutNode(datatypes.NodeSkeleton{ID: 3, Lat: 51.5, Lon: 7.25})
+	tx.PutWay(datatypes.WaySkeleton{ID: 10,
+		NodeRefs: []datatypes.ObjectID{1, 2, 3},
+		Tags:     map[string]string{"highway": "track"}})
+	tx.PutRelation(datatypes.RelationSkeleton{ID: 20, Members: []datatypes.RelationMember{
+		{Type: "way", Ref: 10, Role: "outer"},
+		{Type: "node", Ref: 1, Role: "label"},
+	}})
+	return tx
+}
+
+// runGeometryQL runs src against geometryStore and returns the payload alone:
+// what lies between the header's blank line and the footer's.
+func runGeometryQL(t *testing.T, src string) string {
+	t.Helper()
+	var b strings.Builder
+	if _, err := engine.RunQL(src, geometryStore(), &b,
+		engine.Options{Timestamp: "test-stamp"}); err != nil {
+		t.Fatal(err)
+	}
+	doc := b.String()
+	start := strings.Index(doc, "/>\n\n")
+	end := strings.LastIndex(doc, "\n</osm>\n")
+	if start < 0 || end < 0 {
+		t.Fatalf("not a whole document: %q", doc)
+	}
+	return doc[start+len("/>\n\n") : end]
+}
+
+// TestOutGeomEndToEnd is `out geom` all the way through: the QL modifier maps
+// onto print's geometry="full", which sets GEOMETRY and BOUNDS, so a way
+// carries a <bounds> element as well as its coordinates.
+func TestOutGeomEndToEnd(t *testing.T) {
+	got := runGeometryQL(t, `way(10); out geom;`)
+	want := `  <way id="10">
+    <bounds minlat="51.0000000" minlon="7.0000000" maxlat="51.5000000" maxlon="7.5000000"/>
+    <nd ref="1" lat="51.2500000" lon="7.0000000"/>
+    <nd ref="2" lat="51.0000000" lon="7.5000000"/>
+    <nd ref="3" lat="51.5000000" lon="7.2500000"/>
+    <tag k="highway" v="track"/>
+  </way>
+`
+	if got != want {
+		t.Errorf("got:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+// TestOutGeomOnARelationEndToEnd reaches the two member forms a relation's
+// geometry can produce: a way member opens and holds one <nd> per position,
+// and a node member carries lat/lon attributes.
+func TestOutGeomOnARelationEndToEnd(t *testing.T) {
+	got := runGeometryQL(t, `rel(20); out geom;`)
+	want := `  <relation id="20">
+    <bounds minlat="51.0000000" minlon="7.0000000" maxlat="51.5000000" maxlon="7.5000000"/>
+    <member type="way" ref="10" role="outer">
+      <nd lat="51.2500000" lon="7.0000000"/>
+      <nd lat="51.0000000" lon="7.5000000"/>
+      <nd lat="51.5000000" lon="7.2500000"/>
+    </member>
+    <member type="node" ref="1" role="label" lat="51.2500000" lon="7.0000000"/>
+  </relation>
+`
+	if got != want {
+		t.Errorf("got:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+// TestOutBbEndToEnd is `out bb`: a box and nothing else, so the <nd> elements
+// keep their references and gain no coordinates.
+func TestOutBbEndToEnd(t *testing.T) {
+	got := runGeometryQL(t, `way(10); out bb;`)
+	want := `  <way id="10">
+    <bounds minlat="51.0000000" minlon="7.0000000" maxlat="51.5000000" maxlon="7.5000000"/>
+    <nd ref="1"/>
+    <nd ref="2"/>
+    <nd ref="3"/>
+    <tag k="highway" v="track"/>
+  </way>
+`
+	if got != want {
+		t.Errorf("got:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+// TestOutCenterEndToEnd is `out center`: print_bounds falls through to its
+// second branch, because CENTER is set and BOUNDS is not.
+func TestOutCenterEndToEnd(t *testing.T) {
+	got := runGeometryQL(t, `way(10); out center;`)
+	want := `  <way id="10">
+    <center lat="51.2500000" lon="7.2500000"/>
+    <nd ref="1"/>
+    <nd ref="2"/>
+    <nd ref="3"/>
+    <tag k="highway" v="track"/>
+  </way>
+`
+	if got != want {
+		t.Errorf("got:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+// TestGeometryModifiersLeaveANodeAlone pins that a node needs neither
+// <bounds> nor <center>: print_node does not call print_bounds, because the
+// node's own lat/lon attributes already carry both answers.
+func TestGeometryModifiersLeaveANodeAlone(t *testing.T) {
+	for _, modifier := range []string{"", "geom", "bb", "center"} {
+		got := runGeometryQL(t, `node(1); out `+modifier+`;`)
+		want := "  <node id=\"1\" lat=\"51.2500000\" lon=\"7.0000000\"/>\n"
+		if got != want {
+			t.Errorf("out %s: got %q, want %q", modifier, got, want)
+		}
+	}
+}
+
+// TestOutWithoutAGeometryModifierIsUnchanged pins that Phase 16a left the
+// ordinary output alone.
+func TestOutWithoutAGeometryModifierIsUnchanged(t *testing.T) {
+	got := runGeometryQL(t, `way(10); out;`)
+	want := `  <way id="10">
+    <nd ref="1"/>
+    <nd ref="2"/>
+    <nd ref="3"/>
+    <tag k="highway" v="track"/>
+  </way>
+`
+	if got != want {
+		t.Errorf("got:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+// TestOutGeomWithABboxClipsTheGeometry pins `out geom (s,w,n,e)`, which is
+// not an output filter: the way is still printed whole, and only the
+// positions the box cannot see lose their coordinates.
+//
+// Only node 3 is inside the box. Node 2 is its neighbour and keeps its
+// coordinates so that the segment crossing the box's edge still has both
+// ends; node 1 is two steps away and loses them. The <bounds> is then
+// computed from what survived, not from the whole way.
+func TestOutGeomWithABboxClipsTheGeometry(t *testing.T) {
+	got := runGeometryQL(t, `way(10); out geom(51.4,7.2,51.6,7.3);`)
+	want := `  <way id="10">
+    <bounds minlat="51.0000000" minlon="7.2500000" maxlat="51.5000000" maxlon="7.5000000"/>
+    <nd ref="1"/>
+    <nd ref="2" lat="51.0000000" lon="7.5000000"/>
+    <nd ref="3" lat="51.5000000" lon="7.2500000"/>
+    <tag k="highway" v="track"/>
+  </way>
+`
+	if got != want {
+		t.Errorf("got:\n%s\nwant:\n%s", got, want)
 	}
 }

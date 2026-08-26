@@ -150,26 +150,31 @@ func parseSetup(lex *Lexer, gs *statement.GlobalSettings, attrs map[string]strin
 // parseOutput ports parse_output (map_ql_parser.cc:725-809): the `out`
 // statement and its space-separated modifier words.
 //
-// The C++ maps each modifier onto Print_Statement's XML attribute spelling
-// ("ids" -> mode="ids_only", "skel" -> mode="skeleton"); this rewrite's print
-// takes the QL spellings themselves as its mode values (see statements/print),
-// so the mapping is the identity for the six modes it has. "quirks" is passed
-// through unchanged and rejected by print's own mode validation -- this
-// rewrite has no quirks mode.
+// Each modifier word maps onto Print_Statement's attribute spelling exactly as
+// map_ql_parser.cc:742-755 maps it: "ids" -> mode="ids_only", "skel" ->
+// mode="skeleton", "asc" -> order="id", "qt" -> order="quadtile", and the
+// other four mode words onto themselves. "quirks" is passed through unchanged
+// and rejected by print's own mode validation -- this rewrite has no quirks
+// mode, and neither does the C++ statement.
+//
+// Until Phase 17 this rewrite skipped the translation and gave print the QL
+// words themselves. Nothing could tell the difference while QL was the only
+// front-end; the XML one can, because there the attribute value is written by
+// hand.
 //
 // "noids" maps onto print's ids="no" attribute, which clears the ID bit of
 // the output mode.
 //
-// The geometry modifiers ("geom"/"bb"/"center") still have no attribute to
-// map onto. They ask for geometry to be written out, and this rewrite has no
-// geometry subsystem to write (statements/print's and output's package
-// docs) -- unlike the serialization layer, which the output package closed.
-// They are reported here, once each, rather than silently accepted.
+// The geometry modifiers map onto print's `geometry` attribute exactly as
+// they do in the C++ (map_ql_parser.cc:761-766): "geom" -> "full",
+// "bb" -> "bounds", "center" -> "center". They were reported as a missing
+// subsystem until Phase 16a built one.
 func parseOutput(lex *Lexer, gs *statement.GlobalSettings, from string) statement.Statement {
 	lineNr := currentLine(lex)
 	lex.Next() // consume "out"
 
-	mode, order, limit, ids := "body", "asc", "", "yes"
+	mode, order, limit, ids := "body", "id", "", "yes"
+	geom := "skeleton"
 	south, west, north, east := "", "", "", ""
 
 	for {
@@ -179,19 +184,26 @@ func parseOutput(lex *Lexer, gs *statement.GlobalSettings, from string) statemen
 		}
 
 		switch tok.Text {
-		case "ids", "tags", "skel", "body", "meta", "quirks", "count":
+		case "ids":
+			mode = "ids_only"
+		case "skel":
+			mode = "skeleton"
+		case "tags", "body", "meta", "quirks", "count":
 			mode = tok.Text
 		case "qt":
-			order = "qt"
+			order = "quadtile"
 		case "asc":
-			order = "asc"
+			order = "id"
 		case "noids":
 			// ids="no" is a plain Print_Statement attribute (print.cc:127-129),
 			// and clearing the ID bit needs nothing this rewrite lacks.
 			ids = "no"
-		case "geom", "bb", "center":
-			gs.Errors.AddStaticError(`The output modifier "` + tok.Text +
-				`" needs a geometry subsystem, which this rewrite does not have.`)
+		case "geom":
+			geom = "full"
+		case "bb":
+			geom = "bounds"
+		case "center":
+			geom = "center"
 		case "(":
 			lex.Next()
 			south = readTextToken(lex, gs.Errors, "Number")
@@ -219,11 +231,12 @@ func parseOutput(lex *Lexer, gs *statement.GlobalSettings, from string) statemen
 	expectAfter(lex, gs.Errors, ";")
 
 	attrs := map[string]string{
-		"from":  defaultSet(from),
-		"ids":   ids,
-		"mode":  mode,
-		"order": order,
-		"limit": limit,
+		"from":     defaultSet(from),
+		"ids":      ids,
+		"mode":     mode,
+		"geometry": geom,
+		"order":    order,
+		"limit":    limit,
 	}
 	if south != "" || west != "" || north != "" || east != "" {
 		attrs["s"], attrs["w"], attrs["n"], attrs["e"] = south, west, north, east

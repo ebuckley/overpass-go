@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<osm>
+  <rewrite id="2">
+    <tag k="node_key_7" v="node_value_1"/>
+    <tag k="extra_key" v="extra_value"/>
+  </rewrite>
+  <rewrite id="3">
+    <tag k="node_key_7" v="node_value_2"/>
+    <tag k="extra_key" v="extra_value"/>
+  </rewrite>
+  <rewrite id="4">
+    <tag k="way_key" v="way_few"/>
+    <tag k="way_key_7" v="way_value_1"/>
+    <tag k="extra_key" v="extra_value"/>
+  </rewrite>
+  <rewrite id="5">
+    <tag k="relation_key" v="relation_few"/>
+    <tag k="relation_key_7" v="relation_value_1"/>
+    <tag k="extra_key" v="extra_value"/>
+  </rewrite>
+  <rewrite id="6">
+    <tag k="extra_key" v="extra_value"/>
+  </rewrite>
+</osm>

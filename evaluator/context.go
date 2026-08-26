@@ -13,8 +13,15 @@ import "overpass-go/datatypes"
 // Way_Geometry_Store, and a user-id-to-name map). In this rewrite tags and
 // metadata are fields of the skeleton itself and travel with the set (see
 // datatypes.WaySkeleton's doc comment, and PLAN.md's Phase 3 note on that
-// difference), and there is no geometry subsystem at all — so the whole
-// struct collapses to "which element, under which Index".
+// difference), so the whole struct collapses to "which element, under which
+// Index".
+//
+// The geometry pointer has no field here either, but for a different reason:
+// a geometry is built on demand rather than fetched in advance, so what the
+// C++ keeps as a prefetched pointer this rewrite computes when an evaluator
+// asks. ElementGeometry (geometry.go) is that computation, and it needs the
+// store.Transaction as well as the context, which is why it is a function
+// beside EvalContext rather than a method on it.
 //
 // A nil *EvalContext means "no current element". That is the state `if` and
 // `retro` evaluate in, and it matches if.cc:67 / retro.cc:62, which call
@@ -23,29 +30,51 @@ import "overpass-go/datatypes"
 // unconditionally, the way the C++ eval() overloads fall back to the
 // no-element form (evaluator.h:227-257).
 //
-// Two things the C++ context has that this one deliberately does not:
+// One thing the C++ context has that this one deliberately does not: an
+// attic/current distinction. C++ has separate Attic< Node_Skeleton >
+// overloads throughout; this rewrite's store holds only the current version of
+// an element (PLAN.md Phase 7), and no evaluator ported here reads a version
+// history, so an attic element would occupy the same Node field as a current
+// one.
 //
-//   - No attic/current distinction. C++ has separate Attic< Node_Skeleton >
-//     overloads throughout; this rewrite's store holds only the current
-//     version of an element (PLAN.md Phase 7), and no evaluator ported here
-//     reads a version history, so an attic element would occupy the same
-//     Node field as a current one.
-//   - No member position. The C++ Eval_Task has four extra
-//     eval(pos, data, key) overloads driving the per_member/per_vertex
-//     evaluators, which this rewrite does not port.
+// # The iterated key, which the C++ passes beside the context
+//
+// Every C++ eval() takes a `const std::string* key` beside the element. It
+// names the tag key a generic set-prop is at that moment iterating, and
+// exactly one evaluator reads it — Evaluator_Generic (tag_value.h:403-423).
+// Phase 18 added it as the Key field below rather than as a second parameter
+// of EvalString, because the C++ threads it through *every* evaluator without
+// exception: it is a parameter of get_string_task, so each evaluator hands it
+// to its children when it builds them, and it therefore behaves exactly like
+// the element does — ambient state that flows to the leaves.
+//
+// Key is independent of the element. A context with a key and no element is
+// the state make's generic set-prop evaluates in (set_prop.cc:434-438 calls
+// `rhs->eval(&key)`, the no-element overload), and every accessor below
+// answers for it the way it answers for a nil receiver. HasElement is the
+// predicate to use for "is there a current element", not `ctx != nil`.
+//
+// The member position, the C++'s other extra eval() parameter, is *not* here.
+// It has a different propagation rule — see MemberEvaluator in permember.go.
 type EvalContext struct {
 	// Index is the spatial bucket the element was found under. Always
 	// datatypes.UnindexedBucket in practice — there is no tile index.
 	Index datatypes.Index
 
-	// Exactly one of these is non-nil, which names both the element and its
+	// At most one of these is non-nil, which names both the element and its
 	// type. This replaces the C++'s eight per-type eval() overloads with one
-	// struct, since Go has no overload resolution to dispatch on.
+	// struct, since Go has no overload resolution to dispatch on. All of them
+	// nil means "no current element", which a context that carries only a Key
+	// is.
 	Node     *datatypes.NodeSkeleton
 	Way      *datatypes.WaySkeleton
 	Relation *datatypes.RelationSkeleton
 	Area     *datatypes.Area
 	Derived  *datatypes.Derived
+
+	// Key is the C++'s `const std::string* key`: the tag key a generic
+	// set-prop is iterating, or nil when none is. See the type doc comment.
+	Key *string
 }
 
 // NodeContext returns an EvalContext for a node.
@@ -71,6 +100,26 @@ func AreaContext(index datatypes.Index, a *datatypes.Area) *EvalContext {
 // DerivedContext returns an EvalContext for a derived element.
 func DerivedContext(index datatypes.Index, d *datatypes.Derived) *EvalContext {
 	return &EvalContext{Index: index, Derived: d}
+}
+
+// HasElement reports whether there is a current element to read. It is false
+// for a nil receiver and for a context that carries only a Key, which are the
+// two states the C++ answers with its no-element eval(key) overload.
+func (c *EvalContext) HasElement() bool {
+	return c != nil && (c.Node != nil || c.Way != nil || c.Relation != nil ||
+		c.Area != nil || c.Derived != nil)
+}
+
+// WithKey returns a copy of c carrying key as the iterated tag key. A nil
+// receiver gives a context with the key and no element, which is what make's
+// generic set-prop evaluates its value in (set_prop.cc:434-438).
+func (c *EvalContext) WithKey(key *string) *EvalContext {
+	var copied EvalContext
+	if c != nil {
+		copied = *c
+	}
+	copied.Key = key
+	return &copied
 }
 
 // TypeName is the element's OSM type name, and is "" when there is no current
@@ -110,9 +159,19 @@ func (c *EvalContext) Tags() map[string]string {
 	case c.Area != nil:
 		return c.Area.Tags
 	case c.Derived != nil:
-		return c.Derived.Tags
+		return c.Derived.Tags.Map()
 	}
 	return nil
+}
+
+// TagList is Tags in the order the output shows them: the written order for a
+// derived element, whose tags have no other order, and sorted by key for
+// every other element, which is the order the database yields them in.
+func (c *EvalContext) TagList() datatypes.TagList {
+	if c != nil && c.Derived != nil {
+		return c.Derived.Tags
+	}
+	return datatypes.NewTagList(c.Tags())
 }
 
 // ID is the current element's id, and ok is false when there is no current

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<osm>
+  <id-and-type id="1">
+    <tag k="id" v="1;1;2"/>
+    <tag k="type" v="node;relation;way"/>
+    <tag k="is_closed" v="0;NaW"/>
+  </id-and-type>
+</osm>

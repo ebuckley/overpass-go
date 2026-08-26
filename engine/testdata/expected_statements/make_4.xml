@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<osm>
+  <with-tags id="1">
+    <tag k="single" v="value"/>
+  </with-tags>
+</osm>

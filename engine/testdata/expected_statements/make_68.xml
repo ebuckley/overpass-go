@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<osm>
+  <union-value id="1">
+    <tag k="node_key" v="node_few"/>
+    <tag k="way_key" v="way_few"/>
+    <tag k="relation_key" v="relation_few"/>
+    <tag k="unused_key" v=""/>
+  </union-value>
+</osm>

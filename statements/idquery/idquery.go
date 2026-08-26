@@ -1,13 +1,15 @@
 // Package idquery ports Id_Query_Statement (id_query.cc/.h): a direct
-// id-list lookup, e.g. `node(id:1,2,3)`. See PLAN.md phase 2 for scope: the
-// area-DB half of the C++ statement (type="area" also flat-scanning the
-// areas DB and returning way-id-space area entries) isn't ported yet since
-// no area storage exists — type="area" is accepted but currently yields no
-// results, tracked for phase 6 (area subsystem).
+// id-list lookup, e.g. `node(id:1,2,3)`.
+//
+// type="area" is accepted and yields no results. The C++ answers it out of
+// the AREAS index of the area database, through a transaction of its own
+// (id_query.cc's rman.get_area_transaction()), and this rewrite has no such
+// index: an area here is a closed way of the element store, which has no area
+// id (PLAN.md Phase 19). With no area database prepared the C++ finds nothing
+// either, which is the configuration its own implicit-area corpus runs in.
 package idquery
 
 import (
-	"fmt"
 	"slices"
 	"strconv"
 	"strings"
@@ -46,8 +48,15 @@ func New(lineNumber int, attributes map[string]string, gs *statement.GlobalSetti
 
 	switch s.typ {
 	case "node", "way", "relation", "area":
+	case "":
+		// No type of its own, which id_query.cc:64-65 spells `type = 0`.
+		// The criterion maker produces this for the four combined element
+		// types (nwr/nw/wr/nr): there the enclosing query says what to
+		// fetch, and the id-query only contributes its ids. Execute
+		// produces nothing for it, as the C++'s own execute() does.
 	default:
-		gs.Errors.AddStaticError(fmt.Sprintf("id-query: type must be one of node/way/relation/area, got %q.", s.typ))
+		gs.Errors.AddStaticError(`For the attribute "type" of the element "id-query"` +
+			` the only allowed values are "node", "way", "relation", or "area".`)
 	}
 
 	ref, _ := strconv.ParseInt(full["ref"], 10, 64)

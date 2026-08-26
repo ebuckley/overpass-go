@@ -161,3 +161,45 @@ func TestQueryConstraintFilterCheapKeepsOnlyMatchingIDs(t *testing.T) {
 		t.Fatalf("expected only id 2 to survive the filter, got %+v", set.Nodes[datatypes.UnindexedBucket])
 	}
 }
+
+// An empty type is not an error: it is what the criterion maker produces for
+// the four combined element types (nwr/nw/wr/nr), where the enclosing query
+// says what to fetch and the id-query only contributes its ids
+// (id_query.cc:64-65). Execute produces nothing on its own for it.
+func TestEmptyTypeIsAcceptedAndProducesNothingOnItsOwn(t *testing.T) {
+	gs := newGS()
+	s := New(1, map[string]string{"ref": "1"}, gs)
+	if gs.Errors.HasStaticError() {
+		t.Fatalf("expected an empty type to be accepted, got %v", gs.Errors.StaticErrors())
+	}
+
+	tx := store.NewMemTransaction()
+	tx.PutNode(datatypes.NodeSkeleton{ID: 1})
+	rman := resource.NewManager(resource.Limits{}, gs.Errors, tx)
+	s.Execute(rman)
+
+	got := rman.GetSet("_")
+	if len(got.Nodes[datatypes.UnindexedBucket]) != 0 || len(got.Ways[datatypes.UnindexedBucket]) != 0 {
+		t.Fatalf("expected a typeless id-query to produce nothing, got %+v", got)
+	}
+	// Its ids are still what a query reads off the constraint.
+	if ids, ok := s.QueryConstraint().GetNodeIDs(rman); !ok || len(ids) != 1 || ids[0] != 1 {
+		t.Fatalf("expected the constraint to offer id 1, got %v, %v", ids, ok)
+	}
+}
+
+func TestUnknownTypeErrorMessageMatchesCPPVerbatim(t *testing.T) {
+	gs := newGS()
+	New(1, map[string]string{"type": "bogus", "ref": "1"}, gs)
+	want := `For the attribute "type" of the element "id-query"` +
+		` the only allowed values are "node", "way", "relation", or "area".`
+	found := false
+	for _, msg := range gs.Errors.StaticErrors() {
+		if msg == want {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("expected the C++'s exact message, got %v", gs.Errors.StaticErrors())
+	}
+}

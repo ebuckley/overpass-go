@@ -21,6 +21,7 @@ import (
 func init() {
 	ql.RegisterEvaluator("", fixedMaker{})
 	ql.RegisterEvaluator("[", valueMaker{})
+	ql.RegisterEvaluator("::", genericMaker{})
 
 	// One Operator_Eval_Maker< Evaluator_ > per operator, keyed by its token.
 	// "-" gets two makers, since binary minus and unary negate share the
@@ -49,6 +50,14 @@ func init() {
 		"count_distinct_members", "count_by_role", "count_distinct_by_role"} {
 		ql.RegisterEvaluatorFunction(funcName, propCountMaker{funcName: funcName})
 	}
+
+	// One Aggregator_Evaluator_Maker< Evaluator_ > per aggregator
+	// (aggregators.h:93-125). These are the only functions that may carry an
+	// input set, and the only reason ql/value.go has a "." branch at all.
+	for name, def := range aggregatorDefs {
+		ql.RegisterEvaluatorFunction(def.funcName, aggregatorMaker{name: name, funcName: def.funcName})
+	}
+	ql.RegisterEvaluatorFunction("count", setCountMaker{})
 }
 
 // fixedMaker is Evaluator_Fixed::Evaluator_Maker, registered under the ""
@@ -79,6 +88,25 @@ func (fixedMaker) CreateEvaluator(node ql.NodePtr, ctx ql.EvalContext, gs *state
 	return statement.Create("eval-literal", node.Get().Line, map[string]string{
 		"value": ql.DecodeJSON(token),
 	}, gs)
+}
+
+// genericMaker is Evaluator_Generic::Evaluator_Maker (tag_value.h:414-419,
+// tag_value.cc:432-440): the bare "::" that reads the value of the tag key a
+// generic set-prop is iterating.
+//
+// It is registered on the "::" token, which set-prop also reads — but only on
+// the *left* of the equal sign, where set-prop's own maker takes the node
+// apart itself and never dispatches it here. This maker therefore only ever
+// sees a right-hand "::", and declines a node with children exactly as the
+// C++ does, which leaves `x::y` to the "" catch-all and to createEvaluator's
+// trailing diagnostics.
+type genericMaker struct{}
+
+func (genericMaker) CreateEvaluator(node ql.NodePtr, ctx ql.EvalContext, gs *statement.GlobalSettings) statement.Statement {
+	if node.Get().Lhs != 0 || node.Get().Rhs != 0 {
+		return nil
+	}
+	return statement.Create(genericName, node.Get().Line, nil, gs)
 }
 
 // valueMaker is Evaluator_Value::Evaluator_Maker: the `t["key"]` tag lookup,
@@ -415,4 +443,100 @@ func (m endomorphismMaker) CreateEvaluator(node ql.NodePtr, ctx ql.EvalContext, 
 		gs.Errors.AddStaticError(`Function "` + m.funcName + `" needs an argument`)
 	}
 	return stmt
+}
+
+// ---------------------------------------------------------------------
+// Aggregator makers (Phase 14)
+// ---------------------------------------------------------------------
+
+// tryParseInputSet ports try_parse_input_set (aggregators.cc:151-189): read the
+// optional `setname.` prefix off a function-call node and say which of the two
+// shapes it is. ok is false for "this node is not an aggregator call at all",
+// which is a silent decline, and also for the two shapes that are malformed,
+// which record a message first.
+func tryParseInputSet(node ql.NodePtr, message string, gs *statement.GlobalSettings) (inputSet string, explicit, ok bool) {
+	if node.Get().Token == "(" {
+		// The bare `func(...)` form. No left child means no function name, so
+		// this is not a call and no other maker's business either.
+		if node.Get().Lhs == 0 {
+			return "", false, false
+		}
+		if node.Get().Rhs == 0 {
+			gs.Errors.AddStaticError(message)
+			return "", false, false
+		}
+		return "_", false, true
+	}
+
+	// The `setname.func(...)` form, where node is the ".".
+	if node.Get().Lhs == 0 {
+		return "", false, false
+	}
+	if node.Get().Rhs == 0 || node.Rhs().Get().Rhs == 0 {
+		gs.Errors.AddStaticError(message)
+		return "", false, false
+	}
+	if node.Rhs().Get().Lhs == 0 {
+		gs.Errors.AddStaticError("Input set required if dot is present")
+		return "", false, false
+	}
+	return node.Lhs().Get().Token, true, true
+}
+
+// aggregatorMaker is Aggregator_Evaluator_Maker< Evaluator_ >
+// (aggregators.h:93-125): an optional input set, then exactly one evaluator
+// argument, which becomes the single child.
+type aggregatorMaker struct{ name, funcName string }
+
+func (m aggregatorMaker) CreateEvaluator(node ql.NodePtr, ctx ql.EvalContext, gs *statement.GlobalSettings) statement.Statement {
+	message := m.funcName + "(...) needs an argument"
+	input, explicit, ok := tryParseInputSet(node, message, gs)
+	if !ok {
+		return nil
+	}
+
+	stmt := statement.Create(m.name, node.Get().Line, map[string]string{"from": input}, gs)
+	if stmt == nil {
+		return nil
+	}
+
+	// The argument hangs off the "(" node, which is the node itself in the
+	// bare form and its right child in the `setname.` one.
+	arg := node.Rhs()
+	if explicit {
+		arg = node.Rhs().Rhs()
+	}
+	if child := ql.CreateEvaluatorSubtree(arg, ctx, gs); child != nil {
+		stmt.AddStatement(child, "")
+	} else {
+		gs.Errors.AddStaticError(message)
+	}
+	return stmt
+}
+
+// setCountMaker ports Evaluator_Set_Count::Evaluator_Maker::create_evaluator
+// (aggregators.cc:402-433). count() takes a bare type word rather than an
+// evaluator, so it reads that word straight off the tree instead of recursing.
+type setCountMaker struct{}
+
+func (setCountMaker) CreateEvaluator(node ql.NodePtr, ctx ql.EvalContext, gs *statement.GlobalSettings) statement.Statement {
+	if !node.AssertIsFunction(gs.Errors) || !node.AssertHasArguments(gs.Errors, true) {
+		return nil
+	}
+
+	attrs := map[string]string{}
+	if node.Get().Token == "(" {
+		attrs["from"] = "_"
+		attrs["type"] = node.Rhs().Get().Token
+	} else {
+		attrs["from"] = node.Lhs().Get().Token
+		attrs["type"] = node.Rhs().Rhs().Get().Token
+	}
+
+	if !countableTypes[attrs["type"]] {
+		gs.Errors.AddStaticError(`"count" accepts only one of "nodes", "ways", "relations", "deriveds",` +
+			` "nwr", "nw", "wr", or "nr" as type argument.`)
+		return nil
+	}
+	return statement.Create(setCountName, node.Get().Line, attrs, gs)
 }

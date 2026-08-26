@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<osm>
+  <test-plus id="1">
+    <tag k="sum" v="11"/>
+  </test-plus>
+</osm>

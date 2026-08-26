@@ -1,0 +1,108 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<osm>
+  <way id="110">
+    <nd ref="250"/>
+    <nd ref="251"/>
+    <tag k="way_key_11" v="way_value_11"/>
+    <tag k="way_key_2/4" v="way_value_0"/>
+    <tag k="way_key_5" v="way_value_5"/>
+  </way>
+  <way id="220">
+    <nd ref="460"/>
+    <nd ref="461"/>
+    <tag k="way_key_11" v="way_value_21"/>
+    <tag k="way_key_2/4" v="way_value_0"/>
+    <tag k="way_key_5" v="way_value_5"/>
+  </way>
+  <way id="330">
+    <nd ref="690"/>
+    <nd ref="691"/>
+    <tag k="way_key_11" v="way_value_31"/>
+    <tag k="way_key_15" v="way_value_15"/>
+    <tag k="way_key_2/4" v="way_value_0"/>
+    <tag k="way_key_5" v="way_value_5"/>
+  </way>
+  <way id="440">
+    <nd ref="124"/>
+    <nd ref="164"/>
+    <tag k="way_key_11" v="way_value_41"/>
+    <tag k="way_key_2/4" v="way_value_0"/>
+    <tag k="way_key_5" v="way_value_5"/>
+  </way>
+  <way id="550">
+    <nd ref="339"/>
+    <nd ref="379"/>
+    <tag k="way_key_11" v="way_value_51"/>
+    <tag k="way_key_2/4" v="way_value_0"/>
+    <tag k="way_key_5" v="way_value_5"/>
+  </way>
+  <way id="660">
+    <nd ref="575"/>
+    <nd ref="615"/>
+    <tag k="way_key_11" v="way_value_61"/>
+    <tag k="way_key_15" v="way_value_15"/>
+    <tag k="way_key_2/4" v="way_value_0"/>
+    <tag k="way_key_5" v="way_value_5"/>
+  </way>
+  <way id="770">
+    <nd ref="30"/>
+    <nd ref="70"/>
+    <nd ref="110"/>
+    <nd ref="150"/>
+    <nd ref="190"/>
+    <nd ref="230"/>
+    <nd ref="270"/>
+    <nd ref="310"/>
+    <nd ref="350"/>
+    <nd ref="390"/>
+    <nd ref="430"/>
+    <nd ref="470"/>
+    <nd ref="510"/>
+    <nd ref="550"/>
+    <nd ref="590"/>
+    <nd ref="630"/>
+    <nd ref="670"/>
+    <nd ref="710"/>
+    <nd ref="750"/>
+    <nd ref="790"/>
+    <nd ref="830"/>
+    <nd ref="870"/>
+    <nd ref="910"/>
+    <nd ref="950"/>
+    <nd ref="990"/>
+    <nd ref="1030"/>
+    <nd ref="1070"/>
+    <nd ref="1110"/>
+    <nd ref="1150"/>
+    <nd ref="1190"/>
+    <nd ref="1230"/>
+    <nd ref="1270"/>
+    <nd ref="1310"/>
+    <nd ref="1350"/>
+    <nd ref="1390"/>
+    <nd ref="1430"/>
+    <nd ref="1470"/>
+    <nd ref="1510"/>
+    <nd ref="1550"/>
+    <nd ref="1590"/>
+    <tag k="way_key_11" v="way_value_71"/>
+    <tag k="way_key_2/4" v="way_value_0"/>
+    <tag k="way_key_5" v="way_value_5"/>
+    <tag k="way_key_7" v="way_value_2"/>
+  </way>
+  <way id="880">
+    <nd ref="1762"/>
+    <nd ref="1763"/>
+    <tag k="way_key_11" v="way_value_81"/>
+    <tag k="way_key_2/4" v="way_value_0"/>
+    <tag k="way_key_5" v="way_value_5"/>
+  </way>
+  <way id="990">
+    <nd ref="1972"/>
+    <nd ref="1973"/>
+    <tag k="way_key_11" v="way_value_91"/>
+    <tag k="way_key_15" v="way_value_15"/>
+    <tag k="way_key_2/4" v="way_value_0"/>
+    <tag k="way_key_5" v="way_value_5"/>
+  </way>
+</osm>

@@ -2,7 +2,12 @@
 // mirroring src/overpass_api/core/datatypes.h from the C++ engine.
 package datatypes
 
-import "overpass-go/geo"
+import (
+	"slices"
+
+	"overpass-go/geo"
+	"overpass-go/geometry"
+)
 
 // Index is a coarse spatial/temporal bucket key. The C++ engine computes
 // real tile indices (Uint32_Index for nodes from lat/lon, Uint31_Index
@@ -90,22 +95,116 @@ func (s RelationSkeleton) elementID() ObjectID { return s.ID }
 // implies: no true outer/inner ring role distinction, no multi-polygon
 // relation support beyond what falls out of this rule incidentally).
 // There is no persistent, by-id area index anywhere in this rewrite (see
-// Phase 6 in PLAN.md) — Areas only ever exist as contents of a named Set,
-// produced by make-area and consumed by area-query/coord-query/pivot/
+// Phases 6 and 19 in PLAN.md) — an Area only ever exists as the contents of a
+// named Set, produced by make-area and consumed by area-query/pivot/
 // map-to-area via ordinary named-set references.
+//
+// It is not the only kind of area, and since Phase 19 it is not the usual
+// one. A closed way is an area too, without any Area value existing: that is
+// the C++'s own implicit area, which area-query and coord-query answer from
+// (geo/tilewise.go, geomstore.Areas), and it is what the whole area corpus of
+// the C++ suite tests.
 type Area struct {
 	ID    ObjectID
 	Tags  map[string]string
 	Rings [][]geo.Point
 }
 
-// Derived is a synthetic element produced by make/convert. There is
-// deliberately no geometry field yet (see statements/make, statements/convert
-// package docs for the Phase 5 simplification this implies) — only tags.
+// Tag is one key/value pair of a TagList.
+type Tag struct {
+	K, V string
+}
+
+// TagList is the tags of a derived element, in the order they were written.
+// The C++ stores them the same way and for the same reason
+// (Derived_Structure::tags is a `std::vector< std::pair< std::string,
+// std::string > >`, datatypes.h:274): a derived element's tags have no
+// natural order, so the order the query wrote them in is the only one there
+// is, and it is what the output shows. Every other element's tags come out of
+// the database sorted by key and stay a map here.
+//
+// The operations are linear scans, as in the C++. A derived element holds a
+// handful of tags, and keeping insertion order is the whole point.
+type TagList []Tag
+
+// Get returns the value under k, and whether k is present.
+func (l TagList) Get(k string) (string, bool) {
+	for _, t := range l {
+		if t.K == k {
+			return t.V, true
+		}
+	}
+	return "", false
+}
+
+// Set writes k, in place if k is already present and appended otherwise.
+func (l *TagList) Set(k, v string) {
+	for i := range *l {
+		if (*l)[i].K == k {
+			(*l)[i].V = v
+			return
+		}
+	}
+	*l = append(*l, Tag{K: k, V: v})
+}
+
+// Delete removes k if present, and keeps the order of everything else.
+func (l *TagList) Delete(k string) {
+	for i := range *l {
+		if (*l)[i].K == k {
+			*l = append((*l)[:i], (*l)[i+1:]...)
+			return
+		}
+	}
+}
+
+// Map returns the pairs as a map, for the readers that only ask by key. A
+// later pair wins over an earlier one with the same key, which Set makes
+// impossible to build in the first place.
+func (l TagList) Map() map[string]string {
+	if len(l) == 0 {
+		return nil
+	}
+	m := make(map[string]string, len(l))
+	for _, t := range l {
+		m[t.K] = t.V
+	}
+	return m
+}
+
+// NewTagList returns m's pairs ordered by key, which is the order the
+// database yields an ordinary element's tags in and therefore the order a
+// generic copy of one starts from.
+func NewTagList(m map[string]string) TagList {
+	if len(m) == 0 {
+		return nil
+	}
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	l := make(TagList, 0, len(keys))
+	for _, k := range keys {
+		l = append(l, Tag{K: k, V: m[k]})
+	}
+	return l
+}
+
+// Derived is a synthetic element produced by make/convert: a type name, an
+// id, an ordered tag list, and a geometry.
+//
+// Geom is the one geometry this data model stores rather than computes, and
+// it is Derived_Structure::get_geometry (core/datatypes.h). A node's, a way's
+// or a relation's geometry is its coordinates and is derived data, so
+// geomstore builds it on demand; a derived element's geometry is not derived
+// from anything — it is what a `::geom=` property wrote. Its zero value is a
+// Null_Geometry, which is what a derived element with no such property has.
 type Derived struct {
 	Type string
 	ID   ObjectID
-	Tags map[string]string
+	Tags TagList
+	Geom geometry.Geometry
 }
 
 // Set is the plain aggregate every statement reads and writes: six

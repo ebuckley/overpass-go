@@ -6,6 +6,7 @@ import (
 	"overpass-go/datatypes"
 	"overpass-go/diagnostics"
 	"overpass-go/evaluator"
+	"overpass-go/geometry"
 	"overpass-go/resource"
 	"overpass-go/statement"
 )
@@ -155,14 +156,13 @@ func TestApplyModeTagSetsValue(t *testing.T) {
 	s.AddStatement(newLiteral(t, gs, "cafe"), "")
 
 	rman := resource.NewManager(resource.Limits{}, gs.Errors, nil)
-	into := map[string]string{}
-	var id datatypes.ObjectID
+	var result datatypes.Derived
 	idSet := false
 
-	s.Apply(rman, nil, "", into, &idSet, &id, nil)
+	s.Apply(rman, nil, &result, &idSet, nil)
 
-	if into["amenity"] != "cafe" {
-		t.Fatalf("expected into[\"amenity\"] == \"cafe\", got %q", into["amenity"])
+	if tagOf(result.Tags, "amenity") != "cafe" {
+		t.Fatalf("expected into[\"amenity\"] == \"cafe\", got %q", tagOf(result.Tags, "amenity"))
 	}
 	if idSet {
 		t.Fatalf("ModeTag must not touch idSet")
@@ -178,17 +178,16 @@ func TestApplyModeTagDeletesKeyWhenNoValue(t *testing.T) {
 	}
 
 	rman := resource.NewManager(resource.Limits{}, gs.Errors, nil)
-	into := map[string]string{"amenity": "cafe", "name": "Joe's"}
-	var id datatypes.ObjectID
+	result := datatypes.Derived{Tags: datatypes.TagList{{K: "amenity", V: "cafe"}, {K: "name", V: "Joe's"}}}
 	idSet := false
 
-	s.Apply(rman, nil, "", into, &idSet, &id, nil)
+	s.Apply(rman, nil, &result, &idSet, nil)
 
-	if _, ok := into["amenity"]; ok {
-		t.Fatalf("expected \"amenity\" to be deleted, got %v", into)
+	if _, ok := result.Tags.Get("amenity"); ok {
+		t.Fatalf("expected \"amenity\" to be deleted, got %v", result.Tags)
 	}
-	if into["name"] != "Joe's" {
-		t.Fatalf("expected unrelated key to survive, got %v", into)
+	if tagOf(result.Tags, "name") != "Joe's" {
+		t.Fatalf("expected unrelated key to survive, got %v", result.Tags)
 	}
 }
 
@@ -198,17 +197,16 @@ func TestApplyModeIDValidNumericString(t *testing.T) {
 	s.AddStatement(newLiteral(t, gs, "42"), "")
 
 	rman := resource.NewManager(resource.Limits{}, gs.Errors, nil)
-	into := map[string]string{}
-	var id datatypes.ObjectID
+	var result datatypes.Derived
 	idSet := false
 
-	s.Apply(rman, nil, "", into, &idSet, &id, nil)
+	s.Apply(rman, nil, &result, &idSet, nil)
 
 	if !idSet {
 		t.Fatalf("expected idSet == true")
 	}
-	if id != 42 {
-		t.Fatalf("expected id == 42, got %d", id)
+	if result.ID != 42 {
+		t.Fatalf("expected id == 42, got %d", result.ID)
 	}
 }
 
@@ -218,17 +216,16 @@ func TestApplyModeIDInvalidNumericStringLeavesIDUntouched(t *testing.T) {
 	s.AddStatement(newLiteral(t, gs, "not-a-number"), "")
 
 	rman := resource.NewManager(resource.Limits{}, gs.Errors, nil)
-	into := map[string]string{}
-	var id datatypes.ObjectID = 99
+	result := datatypes.Derived{ID: 99}
 	idSet := false
 
-	s.Apply(rman, nil, "", into, &idSet, &id, nil)
+	s.Apply(rman, nil, &result, &idSet, nil)
 
 	if idSet {
 		t.Fatalf("expected idSet to remain false on unparseable id")
 	}
-	if id != 99 {
-		t.Fatalf("expected id to remain untouched (99), got %d", id)
+	if result.ID != 99 {
+		t.Fatalf("expected id to remain untouched (99), got %d", result.ID)
 	}
 }
 
@@ -246,15 +243,14 @@ func TestApplyModeIDFirstWinsAgainstASecondEvaluator(t *testing.T) {
 	second.AddStatement(newLiteral(t, gs, "2"), "")
 
 	rman := resource.NewManager(resource.Limits{}, gs.Errors, nil)
-	into := map[string]string{}
-	var id datatypes.ObjectID
+	var result datatypes.Derived
 	idSet := false
 
-	first.Apply(rman, nil, "", into, &idSet, &id, nil)
-	second.Apply(rman, nil, "", into, &idSet, &id, nil)
+	first.Apply(rman, nil, &result, &idSet, nil)
+	second.Apply(rman, nil, &result, &idSet, nil)
 
-	if id != 1 {
-		t.Fatalf("expected the first evaluator's id (1) to win, got %d", id)
+	if result.ID != 1 {
+		t.Fatalf("expected the first evaluator's id (1) to win, got %d", result.ID)
 	}
 }
 
@@ -291,92 +287,188 @@ func TestApplyModeTagSkipsEmptyKey(t *testing.T) {
 	s.AddStatement(newLiteral(t, newGS(), "value"), "")
 
 	rman := resource.NewManager(resource.Limits{}, gs.Errors, nil)
-	into := map[string]string{}
-	var id datatypes.ObjectID
+	var result datatypes.Derived
 	idSet := false
 
-	s.Apply(rman, nil, "", into, &idSet, &id, nil)
+	s.Apply(rman, nil, &result, &idSet, nil)
 
-	if _, ok := into[""]; ok {
-		t.Fatalf("expected no empty-string key to leak into the result, got %+v", into)
+	if _, ok := result.Tags.Get(""); ok {
+		t.Fatalf("expected no empty-string key to leak into the result, got %+v", result.Tags)
 	}
-	if len(into) != 0 {
-		t.Fatalf("expected no keys at all to be set, got %+v", into)
+	if len(result.Tags) != 0 {
+		t.Fatalf("expected no keys at all to be set, got %+v", result.Tags)
 	}
 }
 
-func TestApplyModeGeometryIsNoop(t *testing.T) {
+// TestApplyModeGeometryIgnoresAStringChild pins the run-time half of the
+// choice evaluator/geometry.go documents: a set-prop in geometry mode whose
+// child has no geometry valuation writes nothing at all, where the C++
+// refuses the query while it parses.
+func TestApplyModeGeometryIgnoresAStringChild(t *testing.T) {
 	gs := newGS()
 	s := New(1, map[string]string{"keytype": "geometry"}, gs).(*Statement)
 	s.AddStatement(newLiteral(t, gs, "whatever"), "")
 
 	rman := resource.NewManager(resource.Limits{}, gs.Errors, nil)
-	into := map[string]string{"existing": "value"}
-	var id datatypes.ObjectID = 7
+	result := datatypes.Derived{ID: 7, Tags: datatypes.TagList{{K: "existing", V: "value"}}}
 	idSet := true
 
-	s.Apply(rman, nil, "", into, &idSet, &id, nil)
+	s.Apply(rman, nil, &result, &idSet, nil)
 
-	if len(into) != 1 || into["existing"] != "value" {
-		t.Fatalf("expected into untouched, got %v", into)
+	if len(result.Tags) != 1 || tagOf(result.Tags, "existing") != "value" {
+		t.Fatalf("expected the tag list untouched, got %v", result.Tags)
 	}
-	if !idSet || id != 7 {
-		t.Fatalf("expected id/idSet untouched, got id=%d idSet=%v", id, idSet)
+	if !idSet || result.ID != 7 {
+		t.Fatalf("expected id/idSet untouched, got id=%d idSet=%v", result.ID, idSet)
+	}
+	if result.Geom.Kind() != geometry.KindNull {
+		t.Fatalf("expected no geometry, got kind %v", result.Geom.Kind())
 	}
 }
 
-func TestApplyModeGenericCopiesFromExplicitFromSet(t *testing.T) {
+// TestApplyModeGeometryWritesAGeometry is the other half: a geometry-valued
+// child does write, which is what Set_Prop_Geometry_Task::process does and
+// what makes `make x(::geom=...)` produce anything at all.
+func TestApplyModeGeometryWritesAGeometry(t *testing.T) {
+	gs := newGS()
+	s := New(1, map[string]string{"keytype": "geometry"}, gs).(*Statement)
+
+	pt := statement.Create("eval-point", 1, nil, gs)
+	pt.AddStatement(newLiteral(t, gs, "51.5"), "")
+	pt.AddStatement(newLiteral(t, gs, "7.25"), "")
+	s.AddStatement(pt, "")
+	if gs.Errors.HasStaticError() {
+		t.Fatalf("unexpected static errors: %v", gs.Errors.StaticErrors())
+	}
+
+	rman := resource.NewManager(resource.Limits{}, gs.Errors, nil)
+	var result datatypes.Derived
+	idSet := false
+
+	s.Apply(rman, nil, &result, &idSet, nil)
+
+	if result.Geom.Kind() != geometry.KindPoint {
+		t.Fatalf("expected a point geometry, got kind %v", result.Geom.Kind())
+	}
+	if p, ok := result.Geom.Center(); !ok || p.Lat != 51.5 || p.Lon != 7.25 {
+		t.Errorf("Center() = %+v, want 51.5/7.25", p)
+	}
+	if len(result.Tags) != 0 || idSet {
+		t.Errorf("geometry mode must touch neither the tags nor the id")
+	}
+}
+
+// TestApplyModeGenericTakesTheKeysOfTheWholeFromSet is the shape `make` needs
+// (Set_Prop_Generic_Task): the keys are the union of every element's keys, and
+// the value of each is what the attached evaluator says with that key in
+// scope. Here that evaluator is a constant, which is make case 90.
+func TestApplyModeGenericTakesTheKeysOfTheWholeFromSet(t *testing.T) {
 	gs := newGS()
 	s := New(1, map[string]string{"keytype": "generic", "from": "other"}, gs).(*Statement)
+	s.AddStatement(newLiteral(t, gs, "..."), "")
 
 	rman := resource.NewManager(resource.Limits{}, gs.Errors, nil)
 	src := datatypes.NewSet()
 	src.Nodes[datatypes.UnindexedBucket] = []datatypes.NodeSkeleton{
 		{ID: 1, Tags: map[string]string{"amenity": "cafe", "name": "Joe's"}},
 	}
+	src.Ways[datatypes.UnindexedBucket] = []datatypes.WaySkeleton{
+		{ID: 1, Tags: map[string]string{"highway": "residential"}},
+	}
 	rman.SwapSet("other", src)
 
-	into := map[string]string{}
-	var id datatypes.ObjectID
+	var result datatypes.Derived
 	idSet := false
 	declared := map[string]bool{"name": true}
 
-	s.Apply(rman, nil, "irrelevant-current", into, &idSet, &id, declared)
+	// No element context at all, which is what make gives: the keys still
+	// come from the set, and only the values would need an element.
+	s.Apply(rman, nil, &result, &idSet, declared)
 
-	if into["amenity"] != "cafe" {
-		t.Fatalf("expected amenity copied, got %v", into)
+	want := datatypes.TagList{{K: "amenity", V: "..."}, {K: "highway", V: "..."}}
+	if len(result.Tags) != len(want) {
+		t.Fatalf("Tags = %v, want %v", result.Tags, want)
 	}
-	if _, ok := into["name"]; ok {
-		t.Fatalf("expected declared key \"name\" excluded, got %v", into)
+	for i, tag := range want {
+		if result.Tags[i] != tag {
+			t.Fatalf("Tags = %v, want %v (keys are sorted, declared ones dropped)", result.Tags, want)
+		}
 	}
 }
 
-func TestApplyModeGenericCopiesFromCurrentElementSetNameWhenFromEmpty(t *testing.T) {
+// TestApplyModeGenericTakesTheCurrentElementsKeysWithoutFrom is the shape
+// `convert` needs (Set_Prop_Plain_Task's generic branch): the keys are the
+// current element's own, and `::` reads that element's value for each — which
+// together is the plain tag copy every convert case makes.
+func TestApplyModeGenericTakesTheCurrentElementsKeysWithoutFrom(t *testing.T) {
 	gs := newGS()
 	s := New(1, map[string]string{"keytype": "generic"}, gs).(*Statement)
-	if s.From() != "" {
-		t.Fatalf("expected empty From()")
+	s.AddStatement(evaluator.NewGeneric(1, nil, gs), "")
+	if gs.Errors.HasStaticError() {
+		t.Fatalf("unexpected static errors: %v", gs.Errors.StaticErrors())
 	}
 
 	rman := resource.NewManager(resource.Limits{}, gs.Errors, nil)
-	src := datatypes.NewSet()
-	src.Ways[datatypes.UnindexedBucket] = []datatypes.WaySkeleton{
-		{ID: 1, Tags: map[string]string{"highway": "residential", "surface": "asphalt"}},
-	}
-	rman.SwapSet("current", src)
+	way := datatypes.WaySkeleton{ID: 1, Tags: map[string]string{
+		"highway": "residential", "surface": "asphalt",
+	}}
 
-	into := map[string]string{}
-	var id datatypes.ObjectID
+	var result datatypes.Derived
 	idSet := false
 	declared := map[string]bool{"surface": true}
 
-	s.Apply(rman, nil, "current", into, &idSet, &id, declared)
+	s.Apply(rman, evaluator.WayContext(datatypes.UnindexedBucket, &way), &result, &idSet, declared)
 
-	if into["highway"] != "residential" {
-		t.Fatalf("expected highway copied, got %v", into)
+	if tagOf(result.Tags, "highway") != "residential" {
+		t.Fatalf("expected highway copied, got %v", result.Tags)
 	}
-	if _, ok := into["surface"]; ok {
-		t.Fatalf("expected declared key \"surface\" excluded, got %v", into)
+	if _, ok := result.Tags.Get("surface"); ok {
+		t.Fatalf("expected declared key \"surface\" excluded, got %v", result.Tags)
+	}
+}
+
+// TestApplyModeGenericWithoutFromAndWithoutAnElementWritesNothing pins what a
+// generic set-prop on a `make` with no "from" does: there is no key set to
+// take, so it writes nothing. The C++ agrees — its get_task builds the generic
+// task out of the named set alone — and its parser refuses `::=` outside
+// convert for the same reason.
+func TestApplyModeGenericWithoutFromAndWithoutAnElementWritesNothing(t *testing.T) {
+	gs := newGS()
+	s := New(1, map[string]string{"keytype": "generic"}, gs).(*Statement)
+	s.AddStatement(evaluator.NewGeneric(1, nil, gs), "")
+
+	rman := resource.NewManager(resource.Limits{}, gs.Errors, nil)
+	var result datatypes.Derived
+	idSet := false
+
+	s.Apply(rman, nil, &result, &idSet, nil)
+
+	if len(result.Tags) != 0 {
+		t.Fatalf("expected no tags, got %v", result.Tags)
+	}
+}
+
+// TestApplyModeGenericWithoutAValueWritesNothing pins the C++'s `if (!rhs)
+// return;`: a generic set-prop with no evaluator child has no value to write,
+// whatever keys are in reach.
+func TestApplyModeGenericWithoutAValueWritesNothing(t *testing.T) {
+	gs := newGS()
+	s := New(1, map[string]string{"keytype": "generic", "from": "other"}, gs).(*Statement)
+
+	rman := resource.NewManager(resource.Limits{}, gs.Errors, nil)
+	src := datatypes.NewSet()
+	src.Nodes[datatypes.UnindexedBucket] = []datatypes.NodeSkeleton{
+		{ID: 1, Tags: map[string]string{"amenity": "cafe"}},
+	}
+	rman.SwapSet("other", src)
+
+	var result datatypes.Derived
+	idSet := false
+
+	s.Apply(rman, nil, &result, &idSet, nil)
+
+	if len(result.Tags) != 0 {
+		t.Fatalf("expected no tags, got %v", result.Tags)
 	}
 }
 
@@ -387,4 +479,11 @@ func containsString(haystack []string, needle string) bool {
 		}
 	}
 	return false
+}
+
+// tagOf is the value under k, or "" -- the reading half of what a
+// map[string]string gave these tests before Derived tags became ordered.
+func tagOf(l datatypes.TagList, k string) string {
+	v, _ := l.Get(k)
+	return v
 }

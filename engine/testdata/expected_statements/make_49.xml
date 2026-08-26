@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<osm>
+  <test-gr-equal id="1">
+    <tag k="greater-equal" v="0"/>
+  </test-gr-equal>
+</osm>

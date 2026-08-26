@@ -14,12 +14,14 @@
 // Not ported from these files: dump_xml/dump_compact_ql (there is no
 // serialization layer), get_operator_priority (used only by those dump methods
 // — the QL parser has its own priority table, ported in ql/tree.go), and
-// get_geometry_task/return_type (no geometry subsystem, and every evaluator
-// here is string-valued).
+// return_type, which this rewrite reads off the Go type instead (see
+// geometry.go). Of the fifteen operators only the ternary one has a geometry
+// valuation, in the C++ as here; Phase 17's corpus is what asked for it.
 
 package evaluator
 
 import (
+	"overpass-go/geometry"
 	"overpass-go/resource"
 	"overpass-go/statement"
 )
@@ -121,6 +123,21 @@ func (o *PairOperator) EvalString(rman *resource.Manager, ctx *EvalContext) stri
 	}
 	if o.rhs != nil {
 		rhs = o.rhs.EvalString(rman, ctx)
+	}
+	return o.process(lhs, rhs)
+}
+
+// EvalMember is the same combination made at one member position, and is
+// Binary_Eval_Task's four eval(pos, data, key) overloads (binary_operators.h:
+// 119-122). See permember.go's doc comment for which evaluators pass a member
+// position down and what it costs to forget one.
+func (o *PairOperator) EvalMember(rman *resource.Manager, ctx *EvalContext, pos int) string {
+	var lhs, rhs string
+	if o.lhs != nil {
+		lhs = EvalAt(rman, ctx, pos, o.lhs)
+	}
+	if o.rhs != nil {
+		rhs = EvalAt(rman, ctx, pos, o.rhs)
 	}
 	return o.process(lhs, rhs)
 }
@@ -344,6 +361,22 @@ func (o *PrefixOperator) EvalString(rman *resource.Manager, ctx *EvalContext) st
 	return o.process("", rhs)
 }
 
+// EvalMember is the same at one member position, and is Unary_Eval_Task's four
+// eval(pos, data, key) overloads (unary_functions.h:64-67,
+// unary_functions.cc:106-127). It covers more than the two prefix operators:
+// the string endomorphisms of endomorphisms.go and the two one-argument
+// members of the lrs_* family in setlist.go are all PrefixOperator, and the
+// C++ classes they port (Evaluator_String_Endom_Syntax,
+// Evaluator_Unary_Set_List_Operator_Syntax) all derive from
+// Evaluator_Unary_Function and inherit exactly this.
+func (o *PrefixOperator) EvalMember(rman *resource.Manager, ctx *EvalContext, pos int) string {
+	var rhs string
+	if o.rhs != nil {
+		rhs = EvalAt(rman, ctx, pos, o.rhs)
+	}
+	return o.process("", rhs)
+}
+
 // processNot ports Evaluator_Not::process (unary_operators.cc:52-55).
 func processNot(rhs string) string {
 	return boolResult(!StringRepresentsBooleanTrue(rhs))
@@ -429,4 +462,53 @@ func (t *Ternary) EvalString(rman *resource.Manager, ctx *EvalContext) string {
 		return ""
 	}
 	return t.rhs.EvalString(rman, ctx)
+}
+
+// EvalMember is the same choice made at one member position, and is
+// Ternary_Eval_Task's four eval(pos, data, key) overloads (ternary_operator.h:
+// 75-78). The condition is evaluated at the position too, which those
+// overloads do (ternary_operator.cc:170-215).
+func (t *Ternary) EvalMember(rman *resource.Manager, ctx *EvalContext, pos int) string {
+	if t.condition == nil {
+		return "0"
+	}
+	if StringRepresentsBooleanTrue(EvalAt(rman, ctx, pos, t.condition)) {
+		if t.lhs == nil {
+			return ""
+		}
+		return EvalAt(rman, ctx, pos, t.lhs)
+	}
+	if t.rhs == nil {
+		return ""
+	}
+	return EvalAt(rman, ctx, pos, t.rhs)
+}
+
+// EvalGeometry ports Ternary_Eval_Geometry_Task::eval (ternary_operator.cc:
+// 248-320): the same choice as EvalString, made over the two branches'
+// geometry valuations instead of their string ones. The condition keeps its
+// string valuation — get_geometry_task builds a *string* task for it
+// (ternary_operator.cc:240-246).
+//
+// This is the one evaluator in this rewrite whose kind depends on its
+// children: `?:` is geometry-valued when its branches are, and string-valued
+// otherwise, which the C++ records in return_type_ when it attaches the lhs
+// (ternary_operator.cc:32-35). A Go type assertion cannot ask that, so
+// Ternary implements GeometryEvaluator always and answers ok=false when the
+// selected branch has no geometry valuation — which is the same "no answer"
+// the C++'s null Eval_Geometry_Task gives, and which set-prop reads as
+// "leave the field alone". See geometry.go's file doc comment.
+func (t *Ternary) EvalGeometry(rman *resource.Manager, ctx *EvalContext) (geometry.Geometry, bool) {
+	branch := t.rhs
+	if t.condition == nil {
+		return geometry.Null(), false
+	}
+	if StringRepresentsBooleanTrue(t.condition.EvalString(rman, ctx)) {
+		branch = t.lhs
+	}
+	ge, ok := branch.(GeometryEvaluator)
+	if !ok {
+		return geometry.Null(), false
+	}
+	return ge.EvalGeometry(rman, ctx)
 }

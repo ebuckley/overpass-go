@@ -1,0 +1,291 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<osm>
+  <make-polygon id="1">
+    <linestring>
+      <vertex lat="51.0060000" lon="7.0025000"/>
+      <vertex lat="51.0050000" lon="7.0010000"/>
+      <vertex lat="51.0050000" lon="7.0020000"/>
+      <vertex lat="51.0060000" lon="7.0025000"/>
+    </linestring>
+    <linestring>
+      <vertex lat="51.0040000" lon="7.0025000"/>
+      <vertex lat="51.0050000" lon="7.0040000"/>
+      <vertex lat="51.0050000" lon="7.0030000"/>
+      <vertex lat="51.0040000" lon="7.0025000"/>
+    </linestring>
+  </make-polygon>
+  <make-polygon id="2">
+    <linestring>
+      <vertex lat="51.0060000" lon="7.0025000"/>
+      <vertex lat="51.0050000" lon="7.0010000"/>
+      <vertex lat="51.0050000" lon="7.0020000"/>
+      <vertex lat="51.0060000" lon="7.0025000"/>
+    </linestring>
+    <linestring>
+      <vertex lat="51.0040000" lon="7.0025000"/>
+      <vertex lat="51.0050000" lon="7.0040000"/>
+      <vertex lat="51.0050000" lon="7.0030000"/>
+      <vertex lat="51.0040000" lon="7.0025000"/>
+    </linestring>
+  </make-polygon>
+  <make-polygon id="3">
+    <linestring>
+      <vertex lat="51.0060000" lon="7.0025000"/>
+      <vertex lat="51.0050000" lon="7.0010000"/>
+      <vertex lat="51.0050000" lon="7.0020000"/>
+      <vertex lat="51.0040000" lon="7.0025000"/>
+      <vertex lat="51.0050000" lon="7.0040000"/>
+      <vertex lat="51.0050000" lon="7.0030000"/>
+      <vertex lat="51.0060000" lon="7.0025000"/>
+    </linestring>
+  </make-polygon>
+  <make-polygon id="4">
+    <linestring>
+      <vertex lat="51.0060000" lon="7.0025000"/>
+      <vertex lat="51.0050000" lon="7.0010000"/>
+      <vertex lat="51.0050000" lon="7.0020000"/>
+      <vertex lat="51.0040000" lon="7.0025000"/>
+      <vertex lat="51.0050000" lon="7.0040000"/>
+      <vertex lat="51.0050000" lon="7.0030000"/>
+      <vertex lat="51.0060000" lon="7.0025000"/>
+    </linestring>
+  </make-polygon>
+  <make-polygon id="5">
+    <linestring>
+      <vertex lat="51.0060000" lon="7.0025000"/>
+      <vertex lat="51.0050000" lon="7.0010000"/>
+      <vertex lat="51.0050000" lon="7.0020000"/>
+      <vertex lat="51.0040000" lon="7.0025000"/>
+      <vertex lat="51.0050000" lon="7.0030000"/>
+      <vertex lat="51.0050000" lon="7.0040000"/>
+      <vertex lat="51.0060000" lon="7.0025000"/>
+    </linestring>
+  </make-polygon>
+  <make-polygon id="6">
+    <linestring>
+      <vertex lat="51.0060000" lon="7.0025000"/>
+      <vertex lat="51.0050000" lon="7.0010000"/>
+      <vertex lat="51.0050000" lon="7.0020000"/>
+      <vertex lat="51.0040000" lon="7.0025000"/>
+      <vertex lat="51.0050000" lon="7.0030000"/>
+      <vertex lat="51.0050000" lon="7.0040000"/>
+      <vertex lat="51.0060000" lon="7.0025000"/>
+    </linestring>
+  </make-polygon>
+  <make-polygon id="7">
+    <linestring>
+      <vertex lat="51.0060000" lon="7.0025000"/>
+      <vertex lat="51.0050000" lon="7.0010000"/>
+      <vertex lat="51.0050000" lon="7.0020000"/>
+      <vertex lat="51.0060000" lon="7.0025000"/>
+    </linestring>
+    <linestring>
+      <vertex lat="51.0040000" lon="7.0025000"/>
+      <vertex lat="51.0050000" lon="7.0040000"/>
+      <vertex lat="51.0050000" lon="7.0030000"/>
+      <vertex lat="51.0040000" lon="7.0025000"/>
+    </linestring>
+  </make-polygon>
+  <make-polygon id="8">
+    <linestring>
+      <vertex lat="51.0060000" lon="7.0025000"/>
+      <vertex lat="51.0050000" lon="7.0010000"/>
+      <vertex lat="51.0050000" lon="7.0020000"/>
+      <vertex lat="51.0060000" lon="7.0025000"/>
+    </linestring>
+    <linestring>
+      <vertex lat="51.0040000" lon="7.0025000"/>
+      <vertex lat="51.0050000" lon="7.0040000"/>
+      <vertex lat="51.0050000" lon="7.0030000"/>
+      <vertex lat="51.0040000" lon="7.0025000"/>
+    </linestring>
+  </make-polygon>
+  <make-polygon id="9">
+    <linestring>
+      <vertex lat="51.0060000" lon="7.0025000"/>
+      <vertex lat="51.0050000" lon="7.0020000"/>
+      <vertex lat="51.0050000" lon="7.0010000"/>
+      <vertex lat="51.0040000" lon="7.0025000"/>
+      <vertex lat="51.0050000" lon="7.0040000"/>
+      <vertex lat="51.0050000" lon="7.0030000"/>
+      <vertex lat="51.0060000" lon="7.0025000"/>
+    </linestring>
+  </make-polygon>
+  <make-polygon id="10">
+    <linestring>
+      <vertex lat="51.0060000" lon="7.0025000"/>
+      <vertex lat="51.0050000" lon="7.0020000"/>
+      <vertex lat="51.0050000" lon="7.0010000"/>
+      <vertex lat="51.0040000" lon="7.0025000"/>
+      <vertex lat="51.0050000" lon="7.0040000"/>
+      <vertex lat="51.0050000" lon="7.0030000"/>
+      <vertex lat="51.0060000" lon="7.0025000"/>
+    </linestring>
+  </make-polygon>
+  <make-polygon id="11">
+    <linestring>
+      <vertex lat="51.0060000" lon="7.0025000"/>
+      <vertex lat="51.0050000" lon="7.0020000"/>
+      <vertex lat="51.0050000" lon="7.0010000"/>
+      <vertex lat="51.0040000" lon="7.0025000"/>
+      <vertex lat="51.0050000" lon="7.0030000"/>
+      <vertex lat="51.0050000" lon="7.0040000"/>
+      <vertex lat="51.0060000" lon="7.0025000"/>
+    </linestring>
+  </make-polygon>
+  <make-polygon id="12">
+    <linestring>
+      <vertex lat="51.0060000" lon="7.0025000"/>
+      <vertex lat="51.0050000" lon="7.0020000"/>
+      <vertex lat="51.0050000" lon="7.0010000"/>
+      <vertex lat="51.0040000" lon="7.0025000"/>
+      <vertex lat="51.0050000" lon="7.0030000"/>
+      <vertex lat="51.0050000" lon="7.0040000"/>
+      <vertex lat="51.0060000" lon="7.0025000"/>
+    </linestring>
+  </make-polygon>
+  <make-polygon id="13">
+    <linestring>
+      <vertex lat="51.0060000" lon="7.0025000"/>
+      <vertex lat="51.0050000" lon="7.0010000"/>
+      <vertex lat="51.0050000" lon="7.0020000"/>
+      <vertex lat="51.0040000" lon="7.0025000"/>
+      <vertex lat="51.0050000" lon="7.0040000"/>
+      <vertex lat="51.0050000" lon="7.0030000"/>
+      <vertex lat="51.0060000" lon="7.0025000"/>
+    </linestring>
+  </make-polygon>
+  <make-polygon id="14">
+    <linestring>
+      <vertex lat="51.0060000" lon="7.0025000"/>
+      <vertex lat="51.0050000" lon="7.0010000"/>
+      <vertex lat="51.0050000" lon="7.0020000"/>
+      <vertex lat="51.0040000" lon="7.0025000"/>
+      <vertex lat="51.0050000" lon="7.0040000"/>
+      <vertex lat="51.0050000" lon="7.0030000"/>
+      <vertex lat="51.0060000" lon="7.0025000"/>
+    </linestring>
+  </make-polygon>
+  <make-polygon id="15">
+    <linestring>
+      <vertex lat="51.0060000" lon="7.0025000"/>
+      <vertex lat="51.0050000" lon="7.0020000"/>
+      <vertex lat="51.0050000" lon="7.0010000"/>
+      <vertex lat="51.0040000" lon="7.0025000"/>
+      <vertex lat="51.0050000" lon="7.0040000"/>
+      <vertex lat="51.0050000" lon="7.0030000"/>
+      <vertex lat="51.0060000" lon="7.0025000"/>
+    </linestring>
+  </make-polygon>
+  <make-polygon id="16">
+    <linestring>
+      <vertex lat="51.0060000" lon="7.0025000"/>
+      <vertex lat="51.0050000" lon="7.0020000"/>
+      <vertex lat="51.0050000" lon="7.0010000"/>
+      <vertex lat="51.0040000" lon="7.0025000"/>
+      <vertex lat="51.0050000" lon="7.0040000"/>
+      <vertex lat="51.0050000" lon="7.0030000"/>
+      <vertex lat="51.0060000" lon="7.0025000"/>
+    </linestring>
+  </make-polygon>
+  <make-polygon id="17">
+    <linestring>
+      <vertex lat="51.0060000" lon="7.0025000"/>
+      <vertex lat="51.0050000" lon="7.0030000"/>
+      <vertex lat="51.0050000" lon="7.0040000"/>
+      <vertex lat="51.0060000" lon="7.0025000"/>
+    </linestring>
+    <linestring>
+      <vertex lat="51.0040000" lon="7.0025000"/>
+      <vertex lat="51.0050000" lon="7.0020000"/>
+      <vertex lat="51.0050000" lon="7.0010000"/>
+      <vertex lat="51.0040000" lon="7.0025000"/>
+    </linestring>
+  </make-polygon>
+  <make-polygon id="18">
+    <linestring>
+      <vertex lat="51.0060000" lon="7.0025000"/>
+      <vertex lat="51.0050000" lon="7.0030000"/>
+      <vertex lat="51.0050000" lon="7.0040000"/>
+      <vertex lat="51.0060000" lon="7.0025000"/>
+    </linestring>
+    <linestring>
+      <vertex lat="51.0040000" lon="7.0025000"/>
+      <vertex lat="51.0050000" lon="7.0020000"/>
+      <vertex lat="51.0050000" lon="7.0010000"/>
+      <vertex lat="51.0040000" lon="7.0025000"/>
+    </linestring>
+  </make-polygon>
+  <make-polygon id="19">
+    <linestring>
+      <vertex lat="51.0060000" lon="7.0025000"/>
+      <vertex lat="51.0050000" lon="7.0010000"/>
+      <vertex lat="51.0050000" lon="7.0020000"/>
+      <vertex lat="51.0040000" lon="7.0025000"/>
+      <vertex lat="51.0050000" lon="7.0030000"/>
+      <vertex lat="51.0050000" lon="7.0040000"/>
+      <vertex lat="51.0060000" lon="7.0025000"/>
+    </linestring>
+  </make-polygon>
+  <make-polygon id="20">
+    <linestring>
+      <vertex lat="51.0060000" lon="7.0025000"/>
+      <vertex lat="51.0050000" lon="7.0010000"/>
+      <vertex lat="51.0050000" lon="7.0020000"/>
+      <vertex lat="51.0040000" lon="7.0025000"/>
+      <vertex lat="51.0050000" lon="7.0030000"/>
+      <vertex lat="51.0050000" lon="7.0040000"/>
+      <vertex lat="51.0060000" lon="7.0025000"/>
+    </linestring>
+  </make-polygon>
+  <make-polygon id="21">
+    <linestring>
+      <vertex lat="51.0060000" lon="7.0025000"/>
+      <vertex lat="51.0050000" lon="7.0020000"/>
+      <vertex lat="51.0050000" lon="7.0010000"/>
+      <vertex lat="51.0040000" lon="7.0025000"/>
+      <vertex lat="51.0050000" lon="7.0030000"/>
+      <vertex lat="51.0050000" lon="7.0040000"/>
+      <vertex lat="51.0060000" lon="7.0025000"/>
+    </linestring>
+  </make-polygon>
+  <make-polygon id="22">
+    <linestring>
+      <vertex lat="51.0060000" lon="7.0025000"/>
+      <vertex lat="51.0050000" lon="7.0020000"/>
+      <vertex lat="51.0050000" lon="7.0010000"/>
+      <vertex lat="51.0040000" lon="7.0025000"/>
+      <vertex lat="51.0050000" lon="7.0030000"/>
+      <vertex lat="51.0050000" lon="7.0040000"/>
+      <vertex lat="51.0060000" lon="7.0025000"/>
+    </linestring>
+  </make-polygon>
+  <make-polygon id="23">
+    <linestring>
+      <vertex lat="51.0060000" lon="7.0025000"/>
+      <vertex lat="51.0050000" lon="7.0030000"/>
+      <vertex lat="51.0050000" lon="7.0040000"/>
+      <vertex lat="51.0060000" lon="7.0025000"/>
+    </linestring>
+    <linestring>
+      <vertex lat="51.0040000" lon="7.0025000"/>
+      <vertex lat="51.0050000" lon="7.0020000"/>
+      <vertex lat="51.0050000" lon="7.0010000"/>
+      <vertex lat="51.0040000" lon="7.0025000"/>
+    </linestring>
+  </make-polygon>
+  <make-polygon id="24">
+    <linestring>
+      <vertex lat="51.0060000" lon="7.0025000"/>
+      <vertex lat="51.0050000" lon="7.0030000"/>
+      <vertex lat="51.0050000" lon="7.0040000"/>
+      <vertex lat="51.0060000" lon="7.0025000"/>
+    </linestring>
+    <linestring>
+      <vertex lat="51.0040000" lon="7.0025000"/>
+      <vertex lat="51.0050000" lon="7.0020000"/>
+      <vertex lat="51.0050000" lon="7.0010000"/>
+      <vertex lat="51.0040000" lon="7.0025000"/>
+    </linestring>
+  </make-polygon>
+</osm>

@@ -40,7 +40,7 @@ func setWith(nodes ...datatypes.NodeSkeleton) *datatypes.Set {
 }
 
 func TestExecuteSerializesTheInputSet(t *testing.T) {
-	got := run(t, map[string]string{"mode": "ids"},
+	got := run(t, map[string]string{"mode": "ids_only"},
 		setWith(datatypes.NodeSkeleton{ID: 1}, datatypes.NodeSkeleton{ID: 2}))
 	want := "  <node id=\"1\"/>\n  <node id=\"2\"/>\n"
 	if got != want {
@@ -60,7 +60,7 @@ func TestOrderIsByIDAcrossIndexBuckets(t *testing.T) {
 
 	// Repeat, so a run that happened to hash favorably cannot pass by luck.
 	for i := 0; i < 20; i++ {
-		got := run(t, map[string]string{"mode": "ids"}, set)
+		got := run(t, map[string]string{"mode": "ids_only"}, set)
 		want := "  <node id=\"5\"/>\n  <node id=\"10\"/>\n  <node id=\"20\"/>\n  <node id=\"30\"/>\n"
 		if got != want {
 			t.Fatalf("got %q, want %q", got, want)
@@ -79,7 +79,7 @@ func TestContainerOrder(t *testing.T) {
 	set.Areas[datatypes.UnindexedBucket] = []datatypes.Area{{ID: 5}}
 	set.Deriveds[datatypes.UnindexedBucket] = []datatypes.Derived{{Type: "thing", ID: 1}}
 
-	got := run(t, map[string]string{"mode": "ids"}, set)
+	got := run(t, map[string]string{"mode": "ids_only"}, set)
 	want := "  <node id=\"90\"/>\n  <way id=\"50\"/>\n  <relation id=\"10\"/>\n" +
 		"  <area id=\"5\"/>\n  <thing id=\"1\"/>\n"
 	if got != want {
@@ -107,7 +107,7 @@ func TestAreasArePrintedAsDerivedStructures(t *testing.T) {
 func TestLimitCapsTheOutput(t *testing.T) {
 	set := setWith(datatypes.NodeSkeleton{ID: 1}, datatypes.NodeSkeleton{ID: 2},
 		datatypes.NodeSkeleton{ID: 3})
-	got := run(t, map[string]string{"mode": "ids", "limit": "2"}, set)
+	got := run(t, map[string]string{"mode": "ids_only", "limit": "2"}, set)
 	if got != "  <node id=\"1\"/>\n  <node id=\"2\"/>\n" {
 		t.Errorf("got %q", got)
 	}
@@ -122,7 +122,7 @@ func TestLimitIsSharedAcrossContainers(t *testing.T) {
 	set.Nodes[datatypes.UnindexedBucket] = []datatypes.NodeSkeleton{{ID: 1}, {ID: 2}}
 	set.Ways[datatypes.UnindexedBucket] = []datatypes.WaySkeleton{{ID: 3}}
 
-	got := run(t, map[string]string{"mode": "ids", "limit": "2"}, set)
+	got := run(t, map[string]string{"mode": "ids_only", "limit": "2"}, set)
 	if strings.Contains(got, "<way") {
 		t.Errorf("the shared limit should have stopped before the ways: %q", got)
 	}
@@ -134,10 +134,10 @@ func TestLimitIsSharedAcrossContainers(t *testing.T) {
 func TestLimitZeroPrintsNothingButNoLimitPrintsEverything(t *testing.T) {
 	set := setWith(datatypes.NodeSkeleton{ID: 1})
 
-	if got := run(t, map[string]string{"mode": "ids", "limit": "0"}, set); got != "" {
+	if got := run(t, map[string]string{"mode": "ids_only", "limit": "0"}, set); got != "" {
 		t.Errorf("limit=0 should print nothing, got %q", got)
 	}
-	if got := run(t, map[string]string{"mode": "ids"}, set); got == "" {
+	if got := run(t, map[string]string{"mode": "ids_only"}, set); got == "" {
 		t.Error("no limit at all should print everything")
 	}
 }
@@ -149,8 +149,8 @@ func TestModeBitmasks(t *testing.T) {
 		Tags: map[string]string{"k": "v"}, Version: 2, Timestamp: 1500000000, User: "u"}
 
 	for _, tc := range []struct{ mode, want string }{
-		{"ids", "  <node id=\"1\"/>\n"},
-		{"skel", "  <node id=\"1\" lat=\"1.5000000\" lon=\"2.5000000\"/>\n"},
+		{"ids_only", "  <node id=\"1\"/>\n"},
+		{"skeleton", "  <node id=\"1\" lat=\"1.5000000\" lon=\"2.5000000\"/>\n"},
 		{"tags", "  <node id=\"1\">\n    <tag k=\"k\" v=\"v\"/>\n  </node>\n"},
 		{"body", "  <node id=\"1\" lat=\"1.5000000\" lon=\"2.5000000\">\n" +
 			"    <tag k=\"k\" v=\"v\"/>\n  </node>\n"},
@@ -170,7 +170,7 @@ func TestModeBitmasks(t *testing.T) {
 // was chosen rather than selecting a mode of its own.
 func TestIDsNoClearsTheIDBit(t *testing.T) {
 	node := datatypes.NodeSkeleton{ID: 1, Lat: 1, Lon: 2}
-	got := run(t, map[string]string{"mode": "skel", "ids": "no"}, setWith(node))
+	got := run(t, map[string]string{"mode": "skeleton", "ids": "no"}, setWith(node))
 	if got != "  <node lat=\"1.0000000\" lon=\"2.0000000\"/>\n" {
 		t.Errorf("got %q", got)
 	}
@@ -277,7 +277,7 @@ func TestWithoutAHandlerNothingIsWrittenButCountingStillHappens(t *testing.T) {
 // TestMissingSetInANonCountModePrintsNothing pins print.cc:808-812's early
 // return.
 func TestMissingSetInANonCountModePrintsNothing(t *testing.T) {
-	if got := run(t, map[string]string{"mode": "ids", "from": "nonexistent"}, nil); got != "" {
+	if got := run(t, map[string]string{"mode": "ids_only", "from": "nonexistent"}, nil); got != "" {
 		t.Errorf("expected no output at all, got %q", got)
 	}
 }

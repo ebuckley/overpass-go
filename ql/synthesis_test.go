@@ -27,7 +27,7 @@ func derivedTags(t *testing.T, rman *resource.Manager, name string) map[string]s
 	if len(deriveds) != 1 {
 		t.Fatalf("expected exactly one derived element under %q, got %+v", name, deriveds)
 	}
-	return deriveds[0].Tags
+	return deriveds[0].Tags.Map()
 }
 
 // --- make -----------------------------------------------------------------
@@ -220,6 +220,75 @@ func TestGenericPropertyWithAnExplicitSource(t *testing.T) {
 
 	if tags := derivedTags(t, rman, "result"); tags["amenity"] != "cafe" {
 		t.Fatalf("expected the tags copied from the named set, got %+v", tags)
+	}
+}
+
+// TestGenericPropertyOnAMakeAggregatesOverTheWholeSet is the Phase 18 shape,
+// and the one a `make` needs: the keys come from every element of the named
+// set, and the value of each is what the expression says with that key in
+// scope. `set(::)` therefore joins the values the set holds for that key,
+// which is what the C++'s generic-key cases (make 87 to 90) ask for.
+func TestGenericPropertyOnAMakeAggregatesOverTheWholeSet(t *testing.T) {
+	tx := store.NewMemTransaction()
+
+	stmt, gs := parseQL(`make stat src::=src.set(::)->.result;`)
+	requireNoStaticErrors(t, gs)
+
+	rman := resource.NewManager(resource.Limits{}, gs.Errors, tx)
+	src := datatypes.NewSet()
+	src.Nodes[datatypes.UnindexedBucket] = []datatypes.NodeSkeleton{
+		{ID: 1, Tags: map[string]string{"name": "first", "only_here": "yes"}},
+		{ID: 2, Tags: map[string]string{"name": "second"}},
+	}
+	rman.SwapSet("src", src)
+
+	stmt.Execute(rman)
+
+	tags := derivedTags(t, rman, "result")
+	if tags["name"] != "first;second" {
+		t.Errorf("name = %q; want the set-wide value %q", tags["name"], "first;second")
+	}
+	if tags["only_here"] != "yes" {
+		t.Errorf("only_here = %q; want %q", tags["only_here"], "yes")
+	}
+	if len(tags) != 2 {
+		t.Errorf("tags = %+v; want exactly the two keys of the set", tags)
+	}
+}
+
+// TestPerMemberEvaluatorsFromQL covers the Phase 18 function spellings end to
+// end: per_member(...) and per_vertex(...) with pos(), mtype(), ref() and
+// role() inside them.
+func TestPerMemberEvaluatorsFromQL(t *testing.T) {
+	tx := store.NewMemTransaction()
+
+	stmt, gs := parseQL(`.src convert stat ` +
+		`refs=per_member(ref()), full=per_member(mtype() + "/" + role()), ` +
+		`inner=per_vertex(pos())->.result;`)
+	requireNoStaticErrors(t, gs)
+
+	rman := resource.NewManager(resource.Limits{}, gs.Errors, tx)
+	src := datatypes.NewSet()
+	src.Relations[datatypes.UnindexedBucket] = []datatypes.RelationSkeleton{
+		{ID: 1, Members: []datatypes.RelationMember{
+			{Type: "node", Ref: 11, Role: "one"},
+			{Type: "way", Ref: 22, Role: "two"},
+		}},
+	}
+	rman.SwapSet("src", src)
+
+	stmt.Execute(rman)
+
+	tags := derivedTags(t, rman, "result")
+	if tags["refs"] != "11;22" {
+		t.Errorf("refs = %q; want %q", tags["refs"], "11;22")
+	}
+	if tags["full"] != "node/one;way/two" {
+		t.Errorf("full = %q; want %q", tags["full"], "node/one;way/two")
+	}
+	// per_vertex has no relation overload at all.
+	if tags["inner"] != "" {
+		t.Errorf("inner = %q; want empty for a relation", tags["inner"])
 	}
 }
 
