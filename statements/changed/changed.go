@@ -47,6 +47,7 @@ import (
 	"overpass-go/datatypes"
 	"overpass-go/resource"
 	"overpass-go/statement"
+	"overpass-go/store"
 )
 
 func init() {
@@ -124,19 +125,19 @@ func (s *Statement) Execute(rman *resource.Manager) {
 	into := datatypes.NewSet()
 	var total uint64
 	if txn := rman.Transaction(); txn != nil {
-		for _, n := range txn.AllNodes() {
+		for n := range txn.Nodes(store.All()) {
 			if matches(n.Timestamp, s.sinceUnix, s.untilUnix) {
 				into.Nodes[datatypes.UnindexedBucket] = append(into.Nodes[datatypes.UnindexedBucket], n)
 				total++
 			}
 		}
-		for _, w := range txn.AllWays() {
+		for w := range txn.Ways(store.All()) {
 			if matches(w.Timestamp, s.sinceUnix, s.untilUnix) {
 				into.Ways[datatypes.UnindexedBucket] = append(into.Ways[datatypes.UnindexedBucket], w)
 				total++
 			}
 		}
-		for _, r := range txn.AllRelations() {
+		for r := range txn.Relations(store.All()) {
 			if matches(r.Timestamp, s.sinceUnix, s.untilUnix) {
 				into.Relations[datatypes.UnindexedBucket] = append(into.Relations[datatypes.UnindexedBucket], r)
 				total++

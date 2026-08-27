@@ -33,6 +33,7 @@
 package coordquery
 
 import (
+	"slices"
 	"sort"
 
 	"overpass-go/datatypes"
@@ -40,6 +41,7 @@ import (
 	"overpass-go/geomstore"
 	"overpass-go/resource"
 	"overpass-go/statement"
+	"overpass-go/store"
 )
 
 func init() {
@@ -96,7 +98,7 @@ func (s *Statement) Execute(rman *resource.Manager) {
 
 	txn := rman.Transaction()
 	if txn != nil && len(points) > 0 {
-		candidates := txn.AllWays()
+		candidates := slices.Collect(txn.Ways(store.All()))
 		tiles := geomstore.Areas(candidates, txn)
 
 		covering := map[int]bool{}

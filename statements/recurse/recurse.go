@@ -552,7 +552,7 @@ func parentRelations(txn store.Transaction, memberType string, ids []datatypes.O
 	}
 	want := toIDSet(ids)
 	var out []datatypes.RelationSkeleton
-	for _, r := range txn.AllRelations() {
+	for r := range txn.Relations(store.All()) {
 		for _, m := range r.Members {
 			if m.Type != memberType || !want[m.Ref] {
 				continue
@@ -578,7 +578,7 @@ func parentWays(txn store.Transaction, nodeIDs []datatypes.ObjectID, pos []int) 
 	}
 	want := toIDSet(nodeIDs)
 	var out []datatypes.WaySkeleton
-	for _, w := range txn.AllWays() {
+	for w := range txn.Ways(store.All()) {
 		refs := w.NodeRefs
 		if len(pos) > 0 {
 			refs = wayNodesAtPositions(w, pos)

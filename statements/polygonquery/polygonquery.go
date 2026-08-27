@@ -368,7 +368,7 @@ func (s *Statement) relationFilter(set *datatypes.Set, txn store.Transaction) fu
 func (s *Statement) Execute(rman *resource.Manager) {
 	into := datatypes.NewSet()
 	if txn := rman.Transaction(); txn != nil {
-		for _, n := range txn.AllNodes() {
+		for n := range txn.Nodes(store.All()) {
 			if s.nodeInside(n.Lat, n.Lon, true) {
 				into.Nodes[datatypes.UnindexedBucket] = append(into.Nodes[datatypes.UnindexedBucket], n)
 			}

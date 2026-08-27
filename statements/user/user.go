@@ -43,6 +43,7 @@ import (
 	"overpass-go/datatypes"
 	"overpass-go/resource"
 	"overpass-go/statement"
+	"overpass-go/store"
 )
 
 func init() {
@@ -160,7 +161,7 @@ func (s *Statement) Execute(rman *resource.Manager) {
 	txn := rman.Transaction()
 	if txn != nil {
 		if s.typ&Node != 0 {
-			for _, n := range txn.AllNodes() {
+			for n := range txn.Nodes(store.All()) {
 				if s.match[n.User] {
 					into.Nodes[datatypes.UnindexedBucket] = append(into.Nodes[datatypes.UnindexedBucket], n)
 					total++
@@ -168,7 +169,7 @@ func (s *Statement) Execute(rman *resource.Manager) {
 			}
 		}
 		if s.typ&Way != 0 {
-			for _, w := range txn.AllWays() {
+			for w := range txn.Ways(store.All()) {
 				if s.match[w.User] {
 					into.Ways[datatypes.UnindexedBucket] = append(into.Ways[datatypes.UnindexedBucket], w)
 					total++
@@ -176,7 +177,7 @@ func (s *Statement) Execute(rman *resource.Manager) {
 			}
 		}
 		if s.typ&Relation != 0 {
-			for _, r := range txn.AllRelations() {
+			for r := range txn.Relations(store.All()) {
 				if s.match[r.User] {
 					into.Relations[datatypes.UnindexedBucket] = append(into.Relations[datatypes.UnindexedBucket], r)
 					total++

@@ -146,7 +146,7 @@ func (s *Statement) Execute(rman *resource.Manager) {
 	into := datatypes.NewSet()
 	if txn := rman.Transaction(); txn != nil {
 		tester := s.testerFor(rman)
-		for _, n := range txn.AllNodes() {
+		for n := range txn.Nodes(store.All()) {
 			if tester.nodeInside(n.Lat, n.Lon, true) {
 				into.Nodes[datatypes.UnindexedBucket] = append(into.Nodes[datatypes.UnindexedBucket], n)
 			}

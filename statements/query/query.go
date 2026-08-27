@@ -63,6 +63,7 @@ package query
 
 import (
 	"regexp"
+	"slices"
 
 	"overpass-go/datatypes"
 	"overpass-go/resource"
@@ -604,15 +605,15 @@ func (s *Statement) fetchByIDs(txn store.Transaction, elemType int, ids []dataty
 func (s *Statement) fullScan(txn store.Transaction, elemType int, set *datatypes.Set) {
 	switch elemType {
 	case Node:
-		if all := txn.AllNodes(); len(all) > 0 {
+		if all := slices.Collect(txn.Nodes(store.All())); len(all) > 0 {
 			set.Nodes[datatypes.UnindexedBucket] = all
 		}
 	case Way:
-		if all := txn.AllWays(); len(all) > 0 {
+		if all := slices.Collect(txn.Ways(store.All())); len(all) > 0 {
 			set.Ways[datatypes.UnindexedBucket] = all
 		}
 	case Relation:
-		if all := txn.AllRelations(); len(all) > 0 {
+		if all := slices.Collect(txn.Relations(store.All())); len(all) > 0 {
 			set.Relations[datatypes.UnindexedBucket] = all
 		}
 	}

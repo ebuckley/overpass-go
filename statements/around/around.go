@@ -367,7 +367,7 @@ func (s *Statement) Execute(rman *resource.Manager) {
 	into := datatypes.NewSet()
 	src := s.geometry(rman)
 	if txn := rman.Transaction(); txn != nil && !src.empty() {
-		for _, n := range txn.AllNodes() {
+		for n := range txn.Nodes(store.All()) {
 			p := geo.Point{Lat: n.Lat, Lon: n.Lon}
 			if s.inExpandedBBox(p, src) && s.isInside(p, src) {
 				into.Nodes[datatypes.UnindexedBucket] = append(into.Nodes[datatypes.UnindexedBucket], n)

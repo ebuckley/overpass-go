@@ -18,6 +18,7 @@ import (
 
 	"overpass-go/datatypes"
 	"overpass-go/geo"
+	"overpass-go/geometry"
 	"overpass-go/resource"
 	"overpass-go/statement"
 	"overpass-go/store"
@@ -89,6 +90,20 @@ func (s *Statement) matches(lat, lon float64) bool {
 	return geo.BboxMatches(lat, lon, s.south, s.north, s.west, s.east)
 }
 
+// selection is the store-level hint this statement's own box gives. It is
+// the Go stand-in for get_ranges_32 (bbox_query.cc:211-217), which turns the
+// same four numbers into the tile intervals Block_Backend range-scans. No
+// backend honors it yet — store.MemTransaction ignores Selection.Bbox — and
+// under the "may return more, never less" rule of package store it cannot
+// move an answer either way. matches below is still what decides.
+func (s *Statement) selection() store.Selection {
+	if !s.valid {
+		return store.All()
+	}
+	box := geometry.Bbox{South: s.south, West: s.west, North: s.north, East: s.east}
+	return store.Selection{Bbox: &box}
+}
+
 // Execute fetches every node from the current Transaction and keeps only
 // those inside the bbox. Only nodes are touched here — way/relation
 // filtering is exposed solely through QueryConstraint, matching the C++
@@ -96,7 +111,7 @@ func (s *Statement) matches(lat, lon float64) bool {
 func (s *Statement) Execute(rman *resource.Manager) {
 	into := datatypes.NewSet()
 	if txn := rman.Transaction(); txn != nil {
-		for _, n := range txn.AllNodes() {
+		for n := range txn.Nodes(s.selection()) {
 			if s.matches(n.Lat, n.Lon) {
 				into.Nodes[datatypes.UnindexedBucket] = append(into.Nodes[datatypes.UnindexedBucket], n)
 			}

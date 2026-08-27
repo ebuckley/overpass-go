@@ -2938,3 +2938,226 @@ written wrong.
 `gofmt` / `go build ./...` / `go vet ./...` / `go test ./...` clean. `engine`
 runs 503 comparisons against C++ output: 21 whole documents run twice (42), the
 34 whole documents of the implicit-area corpus, and 427 payloads.
+
+## The real-data slice — `cmd/overpass` — done (2026-08-26)
+
+`cmd/overpass/main.go`, the repository's only `main` package. It is not a
+phase: no library code changed, and no test's answer moved. It exists so that
+a query can run over an extract of the live planet instead of over a checked-in
+fixture.
+
+The pipeline is one line. `curl` the map call of a public instance into a
+file (or into stdin), and give the query as the argument:
+
+```sh
+curl -o area.osm 'https://overpass.kumi.systems/api/map?bbox=13.40,52.515,13.41,52.52'
+overpass -data area.osm 'node[amenity=cafe]; out;'
+```
+
+The command is flag parsing, `store.LoadOSMXML` and `engine.RunQL`. It is the
+analogue of `dispatch/osm3s_query.cc`'s `main` with the whole database,
+dispatcher and CGI half absent, and it adds no behavior of its own on purpose:
+a difference between its document and a live instance's document is then a
+difference in the engine and nowhere else.
+
+Two small decisions are worth recording. The `<meta osm_base>` stamp defaults
+to the one the extract itself carries, read with a `bufio.Reader.Peek` over the
+head of the stream before `LoadOSMXML` (which ignores the element) sees it —
+an extract a live instance served knows the stamp of the database it came from,
+and reusing it is what makes the two documents comparable. And a static error
+is reported on stderr with exit status 2, because the contract is that nothing
+executed, and an empty document otherwise reads as "no element matched".
+
+### What the first real query found
+
+A `[bbox:...]` settings header is parsed and then silently ignored, so a query
+that carries one answers over the whole extract and prints no top-level
+`<bounds>`. That is the global-bbox-injection seam `statements/query` and
+`ql/parser.go:257` already record as missing; what is new is knowing its
+failure mode is a wrong answer rather than an error, which matters now that
+the extract and the bbox are no longer the same region by construction.
+
+Against a live instance, `node[amenity=cafe]` over one Berlin block agreed
+element for element and tag for tag, with two lines of difference: the
+`<bounds>` above, and one tag whose value had changed between the mirror the
+extract came from and the instance answering live.
+
+### The costs, which decide the size of the box
+
+Every statement scans the whole extract and `MemTransaction` holds it all in
+memory, because there is no tile index (Phase 1). Both grow with the extract
+and not with the answer. 8,500 nodes load in 0.2 s and query in 1 ms; a few
+hundred thousand elements are comfortable; ten million will not fit. The next
+step, when the extract size is what hurts, is a second implementation of
+`store.Transaction` — the seam exists for exactly this, and no statement
+changes when it is replaced.
+
+Real data also reaches three documented absences quickly: `uid` and
+`changeset` are dropped by the loader, so `out meta` differs from a live
+answer on those two attributes; there is no version history, so `newer` and
+`changed` differ; and with no prepared area database the common
+`area[name="…"]` idiom finds nothing, though closed ways still work as
+implicit areas.
+
+## The storage seam — `Selection`, `iter.Seq`, and the conformance suite — done (2026-08-27)
+
+Not a phase either: no statement's answer moved, and all 554 `engine` cases
+pass unchanged. It is the preparation for a second `store.Transaction`, which
+`cmd/overpass` made urgent — every statement scans the whole extract and
+`MemTransaction` holds it all in memory, so both costs grow with the extract
+and not with the answer.
+
+### What changed in the interface
+
+`AllNodes()`, `AllWays()` and `AllRelations()` are gone. In their place:
+
+```go
+Nodes(sel Selection) iter.Seq[datatypes.NodeSkeleton]
+Ways(sel Selection) iter.Seq[datatypes.WaySkeleton]
+Relations(sel Selection) iter.Seq[datatypes.RelationSkeleton]
+```
+
+Three things follow from that one change.
+
+**A scan no longer materializes.** `AllNodes` built a slice of the whole
+store on every call, so `cmd/overpass` held the extract twice for a moment
+and a file-backed backend could not have honored the method at all. The two
+call sites that genuinely want a slice (`query.fullScan`, `coordquery`, which
+indexes its candidates by position) say `slices.Collect` and are explicit
+about it. The rest — `around`, `bboxquery`, `polygonquery`, `areaquery`,
+`changed`, `user`, `recurse` — became `for n := range txn.Nodes(store.All())`
+and now stop the scan when they break out of it.
+
+**A caller can say what it wants.** `Selection` carries an id list and a
+bounding box, and its zero value is "everything". The load-bearing rule is
+written into the package doc: *a backend may return more than a Selection
+asks for, but never less*. That is what lets `MemTransaction` ignore
+`Selection.Bbox` entirely and stay correct, and what let `bbox-query` fill
+one in today (`selection()`, the stand-in for `get_ranges_32`,
+`bbox_query.cc:211-217`) with no test's answer moving.
+
+**Order is now a contract.** A scan yields ascending id order. Before this,
+`AllNodes` returned Go map order, so every statement that keeps first-match
+order was silently run-to-run unstable — `print` sorts, which hid it. The
+C++ delivers in (index, id) order for free from its block layout;
+`MemTransaction` sorts its key list once per load and caches it, and each
+`Put` drops the cache.
+
+### What was deliberately left out: `Ranges< Index >`
+
+The C++'s `template_db/ranges.h` is a sorted list of tile-index intervals,
+and it is the argument its range iterator takes. It is tempting to put it in
+`Selection`, and wrong: `Ranges` is the *encoded* form of a spatial
+restriction and `Bbox` is the semantic one, so carrying both puts the same
+fact in two places and only a quadtile backend can read one of them.
+
+The encoding belongs to the backend. `core/index_computations.h:1074`
+(`calc_ranges`) and `:1022` (`calc_parents`) are where the C++ does it; only
+four statements ever feed it (`bbox-query`, `around`, `polygon-query`,
+`area-query`, via `Statement::get_ranges`, which defaults to
+`Ranges::global()`); and `query.cc:1074-1095` is the only consumer, which
+intersects what each attached constraint gives, per element type. In Go that
+intersection becomes a bbox intersection in `query`, and the backend encodes
+the result once. The `store` package doc records this, with those line
+numbers.
+
+The one thing it gives up is `around`'s shape: a union of disks is not a
+rectangle, and the C++ reads less than a bounding box would. That is a cost
+of reading too much, not a wrong answer, and it is recoverable by widening
+`Bbox *geometry.Bbox` to a small region interface later.
+
+### The conformance suite — `store/storetest`
+
+A package, not a `_test.go` file, because a backend lives in its own package
+and must import it. `storetest.Run(t, loader)` is one table of assertions
+that any `Transaction` must satisfy; `store/conformance_test.go` runs it
+against `MemTransaction`, and a second backend adds a file just like it.
+
+It exists for localization. Without it the only check on a new backend is the
+554 `engine` cases, which say "the document differs" and never say which of
+the six methods is wrong. It pins nine things, of which four are the ones
+likely to break first: a by-id miss is `ok=false` and not an error (including
+the id of an element of *another type*, which catches a backend that keys one
+bucket by id alone); a scan is ascending; `Selection.IDs` yields every named
+and present element, tolerating an absent id, a repeat and an unsorted list;
+and a `Selection.Bbox` scan loses nothing a full scan returns, which is the
+failure mode — silently dropping an element at a tile border — that would
+otherwise show up as three mysterious diffs in the engine corpus.
+
+It also pins two things the current implementation could not have failed but
+a file-backed one can: a scan is repeatable, and two scans may be live at
+once (`query` runs one per element type, `recurse` nests one inside another).
+
+### The intended backend: bbolt
+
+Recorded here so the next step is not re-argued. The workload is unusual —
+**the store is written once and then only read** — which removes most of what
+a general database is for.
+
+Four access patterns, from the call sites: point lookup by id (hottest —
+`geomstore` does one per node reference of every way it draws); ordered scan
+of one type; tile-restricted scan, once `Selection.Bbox` is honored; and
+reverse membership (`recurse.parentWays`, `parentRelations`), which is a full
+scan today and which no storage *format* fixes — only a built index does.
+
+The candidates weighed were gob+gzip, BadgerDB, SQLite, Parquet/Avro on S3,
+and bbolt.
+
+- **gob+gzip** is a snapshot format, not a backend: neither seekable nor
+  random-access, so it can only rebuild `MemTransaction`. Worth having anyway
+  as a load-time cache and a fixture format, since parsing OSM XML dominates
+  `cmd/overpass`'s startup.
+- **BadgerDB** has the right data model (sorted keys, range iterators) and
+  the wrong write model: an LSM pays compaction, write amplification and a
+  value log for a workload that writes once.
+- **SQLite** (`modernc.org/sqlite`, pure Go) is the pragmatic choice, and its
+  real advantages are the reverse-membership index for free (`CREATE INDEX`
+  on `way_nodes(node_id)`), an optimizer, and being inspectable when an
+  answer is wrong. Its cost is per-row `Scan` through `database/sql` in the
+  innermost loop, which is exactly `geomstore`'s hot path.
+- **Parquet/Avro on S3** matches write-once perfectly and matches the C++'s
+  compressed blocks closely (row groups ≈ blocks, column chunks ≈ the
+  per-file split of `NODES` and `NODE_TAGS_LOCAL`), and is useless for the
+  point lookup — tens of milliseconds per node reference. It serves a
+  different goal: a remote planet-sized corpus, not a bigger local extract.
+- **bbolt** is a memory-mapped copy-on-write B+tree. Bulk load in one write
+  transaction with `FillPercent = 1.0` and ascending keys; reads are a tree
+  descent into a page the kernel already holds, with no row decode; a read
+  transaction *is* a snapshot, which is `Nonsynced_Transaction` plus the
+  dispatcher's copy-on-write read token in one call; and a cursor `Seek` over
+  big-endian keys is the C++'s range iterator, spelled in Go. One module, one
+  transitive import.
+
+**bbolt is the choice**, because it is the honest analogue of `template_db`
+and because the per-node-reference lookup is the hot path of every `out geom`.
+The schema follows the C++'s own file list: buckets `nodes`, `ways`,
+`relations` keyed by 8-byte big-endian id; `nodes_by_tile` &c. keyed
+`tile(4)‖id(8)`; plus two buckets with no C++ analogue, `way_by_node`
+(`node id‖way id`) and `rel_by_member` (`type(1)‖ref(8)‖rel id(8)`), which
+turn `recurse`'s parent lookups from a full scan into a prefix seek.
+
+Its three costs are named now so they are not a surprise. You write the
+codec, by hand, about 300 lines — which is what the C++ does too. A value
+from bbolt is only valid inside its transaction and our skeletons outlive
+every call, so **every decode must copy**, and getting that wrong gives
+silent corruption rather than a panic. And it forces the `Open`/`Begin`/
+`Close` lifecycle that `store.Transaction` does not have yet — probably
+`engine.RunQL` owning one transaction for the length of one query, which is
+right anyway.
+
+### The remaining steps
+
+1. `store.Save`/`store.Load`, a gob snapshot beside `LoadOSMXML`, to cut
+   `cmd/overpass`'s startup and to pin the encoding of the data model before
+   anything harder depends on it.
+2. Fill `Selection` in at the remaining spatial filters and the id paths.
+   Still no behavior change, which is what the engine corpus proves.
+3. `store/boltstore`, with the reverse-membership buckets from the start.
+   Its acceptance test is `storetest.Run` plus the whole `engine` corpus,
+   unchanged.
+4. Parquet, only when the goal changes from "a bigger extract" to "a remote
+   corpus".
+
+The dependency rule for step 3: the bbolt import goes in `store/boltstore`
+alone, so `go build ./...` of the engine proper stays dependency-free and the
+repository still has no `go.sum` for anything the engine itself needs.
