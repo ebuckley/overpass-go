@@ -2,7 +2,7 @@
 id: 010
 title: "Map: the New Zealand slice"
 labels: [wayfinder:map]
-status: open
+status: closed
 ---
 
 # Map: the New Zealand slice
@@ -92,7 +92,13 @@ extract in memory, and when the cost of reading the result is written down.
   unsupported compression and the fields this data model cannot hold are
   recorded in `PLAN.md` and the package doc.
 
-- [One command turns an extract into a database](tickets/016-command-streams-every-input.md): ## Completed
+- [One command turns an extract into a database](tickets/016-command-streams-every-input.md):
+  `cmd/overpass` detects XML, snapshot, database, and PBF input by content. An
+  index build sends the reader directly to a temporary `boltstore.Writer` and
+  atomically replaces the destination only after success, so ingest memory does
+  not grow with the extract and a failed ingest cannot leave a partial store.
+  `-v` reports counts and elapsed time, and the resulting database uses the
+  existing query command and flags.
 
 ## Not yet specified
 
