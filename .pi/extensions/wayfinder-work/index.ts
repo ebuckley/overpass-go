@@ -337,6 +337,7 @@ async function runDecisionTicket(
 		systemPrompt,
 		model: options.model,
 		signal,
+		redirectOnBlocked: kind === "grilling",
 		onProgress: (text) => onProgress(kind, text),
 	});
 	steps.push({

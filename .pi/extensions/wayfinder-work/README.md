@@ -48,11 +48,10 @@ as `WF 002 research`, `WF 004 grilling`, `WF 015 implement`, and
 `WF 015 review`. The extension starts a named, interactive Pi agent in each tab
 and waits for Herdr to report `idle` or `done`.
 
-The wait does not accept `blocked`. If an agent asks a question or requests
-approval, it stays blocked and the extension keeps waiting. For a grilling
-ticket, this is the normal flow: open its tab in Herdr, answer each question,
-and let it continue. A build or research agent that becomes blocked also needs
-attention in its tab.
+For a grilling ticket, when the agent asks a question or requests approval,
+the extension focuses its Herdr tab. Answer there and let it continue. It
+refocuses the tab for each later question until the agent completes. A build or
+research agent that becomes blocked also needs attention in its tab.
 
 The tabs stay open after the run. This lets a person inspect the full agent
 transcript, session, and tool calls. Close the tabs in Herdr when they are no

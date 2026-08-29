@@ -59,6 +59,10 @@ at the public instance over the same data.
   adds the matching `bbox-query` constraint. The bbox limits only `query`, as
   in C++, and does not add top-level `<bounds>` output.
 
+- [What is /api/interpreter's wire contract?](tickets/002-interpreter-http-contract.md): This report uses sibling checkout commit `a0db4f392f744d5e1304331edbf542ef6d6ce2fa` as the authority. I read all sources named by ticket 002. I also traced request decoding and each registered output handler because the named CGI entry point delegates those parts. Live checks used `https://overpass-api.de/api/interpreter` on 2026-08-29; that instance identified itself as Overpass API `0.7.62.11 87bfad18`. Live behavior is corroboration, not authority.
+
+- [What does the C++ JSON output format actually emit?](tickets/003-json-output-format.md): This report uses sibling checkout commit `a0db4f392f744d5e1304331edbf542ef6d6ce2fa`. The C++ source is the authority. I read all files named by ticket 003, the linked ticket 002, the JSON escaping helper, the output interface, `print.cc`, and the interpreter suite generator and runner. I also inspected the current Go `Handler`, XML port, print path, and data-model divergences. I did not change the repository.
+
 ## Not yet specified
 
 - **`/api/status`, `/api/kill_my_queries`, `/api/timestamp`, `/api/map`.**

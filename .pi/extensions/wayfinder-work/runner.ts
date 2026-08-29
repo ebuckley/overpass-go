@@ -23,6 +23,8 @@ export interface RunOptions {
 	signal?: AbortSignal;
 	/** Called when Herdr completes an orchestration step. */
 	onProgress?: (line: string) => void;
+	/** Focus the agent tab whenever it stops at a question or approval. */
+	redirectOnBlocked?: boolean;
 }
 
 export interface RunResult {
@@ -119,6 +121,37 @@ function stopAgent(agentName: string, cwd: string): void {
 	proc.unref();
 }
 
+async function getAgentState(agentName: string, cwd: string, signal?: AbortSignal): Promise<string> {
+	const result = await runCommand(herdrBin, ["agent", "get", agentName], cwd, signal);
+	if (result.exitCode !== 0 || result.aborted) {
+		throw new Error(`Could not get Herdr agent state: ${result.stderr.trim() || "command failed"}`);
+	}
+	const payload = parseResult(result.stdout);
+	const state = payload?.result?.agent?.state ?? payload?.result?.state;
+	if (typeof state !== "string") throw new Error("Herdr did not return an agent state.");
+	return state;
+}
+
+/**
+ * Keep a grilling agent visible whenever it needs the person. Herdr's normal
+ * wait returns at both a question and final completion, so repeat the wait
+ * after each question until the agent has finished its report.
+ */
+async function waitForGrillingCompletion(agentName: string, cwd: string, signal: AbortSignal | undefined, onProgress?: (line: string) => void): Promise<CommandResult> {
+	while (true) {
+		const state = await getAgentState(agentName, cwd, signal);
+		if (state === "idle" || state === "done") return { exitCode: 0, stdout: "", stderr: "", aborted: false };
+		if (state === "blocked") {
+			const focused = await runCommand(herdrBin, ["agent", "focus", agentName], cwd, signal);
+			if (focused.exitCode !== 0 || focused.aborted) return focused;
+			onProgress?.("The grilling agent needs your input. Its Herdr tab is now focused.");
+		}
+
+		const waited = await runCommand(herdrBin, ["agent", "wait", agentName], cwd, signal);
+		if (waited.exitCode !== 0 || waited.aborted) return waited;
+	}
+}
+
 /**
  * Create a Herdr tab, start an interactive Pi agent, submit one task, and
  * wait until the agent is idle or done. The tab stays open so a person can
@@ -198,12 +231,9 @@ export async function runHerdrPi(task: string, opts: RunOptions): Promise<RunRes
 		opts.onProgress?.(`Started Herdr agent ${agentName}.`);
 
 		const prompt = `${task}\n\nBefore you finish, write your complete final report to this exact file with the write tool:\n${reportFile}\n\nThe report file is the result contract. Create it only after you complete all work and checks.`;
-		const completed = await runCommand(
-			herdrBin,
-			["agent", "prompt", agentName, prompt, "--wait", "--until", "idle", "--until", "done"],
-			opts.cwd,
-			opts.signal,
-		);
+		const promptArgs = ["agent", "prompt", agentName, prompt, "--wait"];
+		if (!opts.redirectOnBlocked) promptArgs.push("--until", "idle", "--until", "done");
+		let completed = await runCommand(herdrBin, promptArgs, opts.cwd, opts.signal);
 		stderr += completed.stderr;
 		if (completed.aborted) stopAgent(agentName, opts.cwd);
 		if (completed.exitCode !== 0 || completed.aborted) {
@@ -217,6 +247,23 @@ export async function runHerdrPi(task: string, opts: RunOptions): Promise<RunRes
 				paneId,
 				tabId,
 			};
+		}
+		if (opts.redirectOnBlocked) {
+			completed = await waitForGrillingCompletion(agentName, opts.cwd, opts.signal, opts.onProgress);
+			stderr += completed.stderr;
+			if (completed.aborted) stopAgent(agentName, opts.cwd);
+			if (completed.exitCode !== 0 || completed.aborted) {
+				return {
+					exitCode: completed.exitCode || 1,
+					finalText: "",
+					transcript: [],
+					stderr,
+					aborted: completed.aborted,
+					agentName,
+					paneId,
+					tabId,
+				};
+			}
 		}
 
 		let finalText = "";

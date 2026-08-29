@@ -4,7 +4,7 @@ title: "How does a running query get stopped, and how many run at once?"
 labels: [wayfinder:grilling]
 parent: 001
 status: open
-assignee:
+assignee: wayfinder-work
 blocked-by: []
 ---
 
