@@ -1,6 +1,7 @@
 package pbf
 
 import (
+	"bufio"
 	"bytes"
 	"compress/zlib"
 	"encoding/binary"
@@ -292,6 +293,24 @@ func putBytesField(b []byte, num int, data []byte) []byte {
 // zigzag encodes a signed value as an unsigned zigzag varint.
 func zigzag(v int64) uint64 {
 	return uint64(v<<1) ^ uint64(v>>63)
+}
+
+func TestIsDetectsPBFWithoutConsumingInput(t *testing.T) {
+	data := fixturePBF()
+	buffered := bufio.NewReaderSize(bytes.NewReader(data), maxHeaderSize+4)
+	if !Is(buffered) {
+		t.Fatal("Is did not detect the PBF header")
+	}
+	got, err := buffered.Peek(len(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, data) {
+		t.Fatal("Is consumed or changed the input")
+	}
+	if Is(bufio.NewReader(strings.NewReader(`<osm/>`))) {
+		t.Fatal("Is detected XML as PBF")
+	}
 }
 
 // TestReadMatchesXML is the acceptance test: the hand-encoded PBF and the

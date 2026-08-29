@@ -1,5 +1,5 @@
-// Command overpass runs one Overpass query over an OSM XML extract and
-// writes the result document to stdout.
+// Command overpass converts an OSM extract to a database or runs one
+// Overpass query and writes the result document to stdout.
 //
 // It is the thin vertical slice over real data: the pipeline is a curl of
 // the public instance's map call into this command's stdin, with the query
@@ -10,17 +10,14 @@
 //
 //	curl -s 'https://overpass-api.de/api/map?bbox=...' | overpass 'node[amenity=cafe]; out;'
 //
-// The data is read into a store.MemTransaction, which holds every element in
-// memory and which every statement scans in full, because this rewrite has
-// no tile index (PLAN.md, Phase 1). Both costs grow with the size of the
-// extract and not with the size of the answer, so keep the bounding box
-// small. A few hundred thousand elements is comfortable; ten million will
-// not fit.
+// -data reads OSM interchange XML, OSM PBF, the snapshot -save writes, or
+// the database -index writes. The input format is detected from its content.
+// Each extract reader sends one element at a time to one sink. The sink is
+// an in-memory store for an immediate query or the streaming database writer
+// for -index.
 //
-// -data reads any of three forms: OSM interchange XML, the snapshot -save
-// writes, or the database -index writes. Parsing XML dominates the start of
-// every run over one extract, and the other two are the same store without
-// the parser:
+// A snapshot is read back into memory in full when it is queried directly,
+// so it saves the XML parse and nothing else:
 //
 //	overpass -data area.osm -save area.snap        # convert once
 //	overpass -data area.snap 'node[amenity=cafe]; out;'
@@ -30,16 +27,15 @@
 // and nothing else. A database is memory-mapped and read as the query asks
 // for elements, so the extract never has to fit in memory at once:
 //
-//	overpass -data area.osm -index area.db         # build once
-//	overpass -data area.db 'node[amenity=cafe]; out;'
+//	overpass -data new-zealand-latest.osm.pbf -index nz.db
+//	overpass -data nz.db 'node[amenity=cafe](-41.30,174.76,-41.28,174.79); out;'
 //
 // -index also builds the reverse-membership indexes, which make recurse's
 // `<`, `<<` and `w(bn)` a seek instead of a scan of every way or relation.
 //
-// This is the only main package in the repository. It adds no behavior: it
-// is flag parsing, store.LoadOSMXML and engine.RunQL, so that a difference
-// between this command's output and the real instance's output is a
-// difference in the engine and nowhere else.
+// This is the only main package in the repository. It selects a reader and
+// sink, then gives the resulting transaction and query to the engine. Query
+// behavior stays in the engine and not in this command.
 package main
 
 import (
@@ -55,9 +51,11 @@ import (
 	"strings"
 	"time"
 
+	"overpass-go/datatypes"
 	"overpass-go/engine"
 	"overpass-go/store"
 	"overpass-go/store/boltstore"
+	"overpass-go/store/pbf"
 )
 
 func main() {
@@ -93,6 +91,9 @@ func run(dataPath, queryPath, savePath, indexPath string, args []string, lang, t
 	if lang != "ql" && lang != "xml" {
 		return fmt.Errorf("unknown query language %q: use \"ql\" or \"xml\"", lang)
 	}
+	if savePath != "" && indexPath != "" {
+		return fmt.Errorf("use -save or -index, not both")
+	}
 
 	// With -save or -index the query is optional: converting an extract is
 	// a whole job of its own, and demanding a query to do it would be a lie.
@@ -110,13 +111,25 @@ func run(dataPath, queryPath, savePath, indexPath string, args []string, lang, t
 	// it takes a path of its own through the whole function.
 	if isDatabase(dataPath) {
 		if converting {
-			return fmt.Errorf("%s is already a database: -save and -index convert from XML or a snapshot", dataPath)
+			return fmt.Errorf("%s is already a database: -save and -index convert from an extract", dataPath)
 		}
 		return runOverDatabase(dataPath, query, lang, timestamp, verbose)
 	}
 
+	if indexPath != "" {
+		if err := indexData(dataPath, indexPath, timestamp, verbose); err != nil {
+			return err
+		}
+		if query == "" {
+			return nil
+		}
+		return runOverDatabase(indexPath, query, lang, timestamp, verbose)
+	}
+
 	start := time.Now()
-	txn, base, err := loadData(dataPath)
+	txn := store.NewMemTransaction()
+	counts := &countingSink{sink: txn}
+	base, err := readData(dataPath, counts)
 	if err != nil {
 		return err
 	}
@@ -124,21 +137,13 @@ func run(dataPath, queryPath, savePath, indexPath string, args []string, lang, t
 		timestamp = base
 	}
 	if verbose {
-		nodes, ways, relations := txn.Counts()
-		fmt.Fprintf(os.Stderr, "loaded %d nodes, %d ways, %d relations in %s\n",
-			nodes, ways, relations, time.Since(start).Round(time.Millisecond))
+		counts.report("loaded", start)
 	}
 
-	// The stamp travels into whichever form is written, so that a document
-	// made from it carries the same <meta osm_base> as one made from the
-	// XML it came from.
+	// The stamp travels into the snapshot, so that a document made from it
+	// carries the same <meta osm_base> as one made from the extract.
 	if savePath != "" {
 		if err := saveSnapshot(savePath, txn, timestamp, verbose); err != nil {
-			return err
-		}
-	}
-	if indexPath != "" {
-		if err := saveDatabase(indexPath, txn, timestamp, verbose); err != nil {
 			return err
 		}
 	}
@@ -251,50 +256,110 @@ func readQuery(queryPath string, args []string, dataIsStdin bool) (string, error
 	return string(text), nil
 }
 
-// loadData reads the extract in whichever of the two forms it arrives in,
-// and reports the osm_base stamp it carries.
-func loadData(path string) (*store.MemTransaction, string, error) {
+// readData detects one extract format from its content and runs its one
+// streaming reader into sink. A PBF needs a named file; databases also need
+// a path because both formats require file-level access.
+func readData(path string, sink store.Sink) (string, error) {
 	var in io.Reader = os.Stdin
 	if path != "-" {
 		f, err := os.Open(path)
 		if err != nil {
-			return nil, "", err
+			return "", err
 		}
 		defer f.Close()
 		in = f
 	}
 
-	buffered := bufio.NewReader(in)
-	if isSnapshot(buffered) {
-		txn, base, err := store.Load(buffered)
-		if err != nil {
-			return nil, "", fmt.Errorf("reading %s: %w", path, err)
+	// A PBF BlobHeader can be at most 64 KiB. Keep enough look-ahead to
+	// identify the format without consuming any of the reader's input.
+	buffered := bufio.NewReaderSize(in, (64<<10)+4)
+	var base string
+	var err error
+	switch {
+	case isSnapshot(buffered):
+		base, err = store.ReadSnapshot(buffered, sink)
+	case pbf.Is(buffered):
+		if path == "-" {
+			return "", fmt.Errorf("PBF input must be a file named by -data")
 		}
-		return txn, base, nil
+		base, err = pbf.Read(buffered, sink)
+	default:
+		base = peekOSMBase(buffered)
+		err = store.ReadOSMXML(buffered, sink)
 	}
-
-	base := peekOSMBase(buffered)
-	txn, err := store.LoadOSMXML(buffered)
 	if err != nil {
-		return nil, "", fmt.Errorf("reading %s: %w", path, err)
+		return "", fmt.Errorf("reading %s: %w", path, err)
 	}
-	return txn, base, nil
+	return base, nil
 }
 
-// saveDatabase writes the store to path as a bbolt database. Unlike
-// saveSnapshot it does not write through a temporary file: boltstore.Create
-// replaces the contents of whatever is at the path inside one transaction,
-// so a failed run leaves a database that is either the old one or the new
-// one and never a half of either.
-func saveDatabase(path string, txn *store.MemTransaction, osmBase string, verbose bool) error {
+// indexData streams one extract to a temporary database and renames it only
+// after both the reader and the writer succeed. A failed run therefore
+// leaves the old database or no database, never a partial replacement.
+func indexData(dataPath, indexPath, timestamp string, verbose bool) error {
 	start := time.Now()
-	if err := boltstore.Create(path, txn, osmBase); err != nil {
+	f, err := os.CreateTemp(filepath.Dir(indexPath), ".overpass-index-*")
+	if err != nil {
 		return err
 	}
+	tmp := f.Name()
+	if err := f.Close(); err != nil {
+		os.Remove(tmp)
+		return err
+	}
+	defer os.Remove(tmp)
+
+	writer, err := boltstore.NewWriter(tmp, "")
+	if err != nil {
+		return err
+	}
+	counts := &countingSink{sink: writer}
+	base, readErr := readData(dataPath, counts)
+	if readErr != nil {
+		writer.Abort()
+		return readErr
+	}
+	if timestamp == "" {
+		timestamp = base
+	}
+	writer.SetOSMBase(timestamp)
+	if closeErr := writer.Close(); closeErr != nil {
+		return closeErr
+	}
+	if err := os.Rename(tmp, indexPath); err != nil {
+		return fmt.Errorf("writing %s: %w", indexPath, err)
+	}
 	if verbose {
-		fmt.Fprintf(os.Stderr, "wrote %s in %s\n", path, time.Since(start).Round(time.Millisecond))
+		counts.report("indexed", start)
 	}
 	return nil
+}
+
+// countingSink adds progress totals without retaining an element. The
+// reader still sees one sink, and the wrapped sink decides where data lives.
+type countingSink struct {
+	sink                   store.Sink
+	nodes, ways, relations uint64
+}
+
+func (s *countingSink) PutNode(n datatypes.NodeSkeleton) {
+	s.nodes++
+	s.sink.PutNode(n)
+}
+
+func (s *countingSink) PutWay(w datatypes.WaySkeleton) {
+	s.ways++
+	s.sink.PutWay(w)
+}
+
+func (s *countingSink) PutRelation(r datatypes.RelationSkeleton) {
+	s.relations++
+	s.sink.PutRelation(r)
+}
+
+func (s *countingSink) report(verb string, start time.Time) {
+	fmt.Fprintf(os.Stderr, "%s %d nodes, %d ways, %d relations in %s\n", verb,
+		s.nodes, s.ways, s.relations, time.Since(start).Round(time.Millisecond))
 }
 
 // isDatabase reports whether path names a bbolt database, by the magic

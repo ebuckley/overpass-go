@@ -74,6 +74,25 @@ const (
 // field. It is distinct from io.EOF, which ends a message cleanly.
 var errTruncated = errors.New("pbf: truncated message")
 
+// Is reports whether r starts with a valid OSM PBF BlobHeader. It does not
+// consume input. The first blob of an OSM PBF file must be OSMHeader.
+func Is(r *bufio.Reader) bool {
+	sizeBytes, err := r.Peek(4)
+	if err != nil {
+		return false
+	}
+	size := binary.BigEndian.Uint32(sizeBytes)
+	if size == 0 || size > maxHeaderSize {
+		return false
+	}
+	head, err := r.Peek(4 + int(size))
+	if err != nil {
+		return false
+	}
+	blobType, _, err := readBlobHeader(bufio.NewReader(bytes.NewReader(head)))
+	return err == nil && blobType == "OSMHeader"
+}
+
 // Read reads an OSM PBF file from r into sink, one element at a time, and
 // returns the header's osmosis_replication_timestamp as the <meta osm_base>
 // stamp ("" when the header carries none). The file is the sequence of

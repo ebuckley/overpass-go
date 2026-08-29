@@ -3,9 +3,9 @@ id: 016
 title: "One command turns an extract into a database"
 labels: [wayfinder:build]
 parent: 010
-status: open
-assignee:
+status: closed
 blocked-by: [015]
+assignee: ersin
 ---
 
 ## What to build
@@ -65,3 +65,60 @@ Source: `SPEC-nz-ingest.md`, "The command". User stories 22, 25, 26, 27, 28,
 ## Blocked by
 
 - [An OSM PBF file can be read into a sink](015-pbf-reader.md)
+
+## Resolution
+
+Implemented and reviewed by `wayfinder-work` in isolated subprocesses.
+
+### Implementer report
+
+## Completed
+
+Implemented content-detected streaming ingest for XML, PBF, and snapshot inputs. `-index` now writes through a temporary database and atomically replaces the destination. Added verbose counts, elapsed time, and command integration tests.
+
+## Files Changed
+
+- `cmd/overpass/main.go` - Added unified reader/sink ingest, PBF detection, streaming indexing, and atomic replacement.
+- `cmd/overpass/main_test.go` - Added command-level ingest, query, verbose output, and partial-failure tests.
+- `store/pbf/pbf.go` - Added non-consuming PBF content detection.
+- `store/pbf/pbf_test.go` - Tested PBF detection.
+- `store/boltstore/writer.go` - Added late metadata updates and writer abort support.
+- `store/boltstore/writer_test.go` - Tested late `osm_base` updates.
+- `PLAN.md` - Recorded completion, real New Zealand counts, and known country-scale absences.
+
+## Acceptance Criteria
+
+- [x] Every input form goes through one reader and one sink; the read-everything-then-write path is gone and not bypassed
+- [x] `-index` never holds the extract in memory, for XML, PBF and snapshot input alike
+- [x] A PBF file is detected by its content, with no flag
+- [x] An extract is converted with no query given
+- [x] The database is queried by the same command and the same flags
+- [x] `-v` reports element counts and elapsed time on stderr
+- [x] A failed ingest leaves no half-written database, and a test pins it by failing part-way through
+- [x] The `cmd/overpass` doc comment shows the two commands of the destination
+- [x] `go build ./...`, `go vet ./...`, `go test ./...` clean
+- [x] A `PLAN.md` status entry which records the real counts of the extract as a baseline, and the absences a country-sized store reaches first
+
+## Notes
+
+PBF input requires a file named by `-data`; stdin PBF input returns an error. Existing tracker and `.pi` worktree changes were not modified as part of the implementation.
+
+### Reviewer verdict
+
+VERDICT: PASS
+
+## Spec
+All criteria satisfied.
+
+## Standards
+No standards violations found.
+
+## Build and Test
+Passed:
+
+- `go build ./...`
+- `go vet ./...`
+- `go test -count=1 ./...`
+- `go test ./ql/ -run TestColonShape`
+- `go test ./engine/`
+- `git diff --check`

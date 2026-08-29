@@ -3740,3 +3740,27 @@ The package holds the compressed blob and its decoded primitive block only for
 that block. It releases them before it reads the next one, so source memory
 never grows with the file. `go build ./...`, `go vet ./...`, and
 `go test ./...` are clean, including the 503 C++ engine cases.
+
+## The country extract is one command — done (2026-08-30)
+
+Ticket 016 of `.wayfinder/map-010-nz-ingest.md`. `cmd/overpass` now detects
+XML, snapshot and PBF extracts by content and sends each format's streaming
+reader to one sink. With `-index`, that sink is a `boltstore.Writer` on a
+temporary path, so no `MemTransaction` holds the extract; the completed file
+replaces the destination only after the reader and writer both succeed. With
+an immediate query, the same readers instead fill one in-memory transaction.
+A query over the completed database still uses `-data` and the same query
+argument. `-v` reports the three element counts and the elapsed ingest time.
+
+The real baseline remains the complete 2026-08-27 Geofabrik New Zealand
+extract, not an estimate: **55,977,205 nodes, 4,657,659 ways and 49,523
+relations, 60,684,387 elements total**. It is 402,091,726 PBF bytes over 7,588
+data blocks.
+
+A country-sized store reaches the known absences in this order. A settings
+`[bbox:...]` is ignored and can first give a country-wide wrong answer; the
+prepared area database is then the most visible missing feature because
+`area[name=...]` finds nothing; and the full scan under every statement is the
+floor that decides broad-query usability. The four data and output absences
+also remain: no `uid` or `changeset`, no version history, no prepared area
+database, and no JSON or CSV output. This ingest closes none of them.

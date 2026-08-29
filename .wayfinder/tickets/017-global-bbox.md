@@ -4,7 +4,7 @@ title: "The settings bbox is parsed and then ignored"
 labels: [wayfinder:build]
 parent: 001
 status: open
-assignee:
+assignee: ersin
 blocked-by: []
 ---
 

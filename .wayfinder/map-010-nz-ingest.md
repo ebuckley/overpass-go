@@ -92,6 +92,8 @@ extract in memory, and when the cost of reading the result is written down.
   unsupported compression and the fields this data model cannot hold are
   recorded in `PLAN.md` and the package doc.
 
+- [One command turns an extract into a database](tickets/016-command-streams-every-input.md): ## Completed
+
 ## Not yet specified
 
 - **A tile index, and any change to how a statement scans.** Every statement

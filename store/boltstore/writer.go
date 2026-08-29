@@ -157,7 +157,8 @@ const (
 // NewWriter opens path for writing and drops whatever database was there,
 // so that the result is the elements which are put into this writer and not
 // a merge of two extracts. osmBase is the extract's own <meta osm_base>
-// stamp, which DB.OSMBase gives back; it may be "".
+// stamp, which DB.OSMBase gives back; it may be "". A streaming reader which
+// learns the stamp from its header after this call uses SetOSMBase.
 //
 // A failed write leaves the file in whatever state the last commit left it,
 // which is *not* the old database: the writer commits as it goes, so an
@@ -191,6 +192,18 @@ func NewWriter(path string, osmBase string) (*Writer, error) {
 		return nil, fmt.Errorf("writing %s: %w", path, err)
 	}
 	return w, nil
+}
+
+// SetOSMBase replaces the database stamp before Close. A streaming reader
+// can learn the stamp from its header only after the writer exists. Like a
+// Put method, this method defers a write fault to Close.
+func (w *Writer) SetOSMBase(osmBase string) {
+	if w.err != nil || w.meta == nil {
+		return
+	}
+	if err := w.meta.Put(metaOSMBase, []byte(osmBase)); err != nil {
+		w.fail(err)
+	}
 }
 
 // bucketNames is the whole schema, in the order Open checks it.
@@ -334,6 +347,17 @@ func (w *Writer) PutRelation(r datatypes.RelationSkeleton) {
 		w.relByMbr.add(k)
 	}
 	w.wrote(1)
+}
+
+// Abort stops the writer without building indexes or committing its current
+// batch. Earlier batches can remain in the file, so callers must use Abort
+// only for a temporary database that they will remove.
+func (w *Writer) Abort() {
+	if w.db == nil {
+		return
+	}
+	w.abort()
+	w.db = nil
 }
 
 // Close writes the three indexes, finishes the database, and reports the

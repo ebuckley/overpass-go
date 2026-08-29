@@ -74,6 +74,26 @@ func TestWriterConformance(t *testing.T) {
 	})
 }
 
+func TestWriterSetOSMBaseAfterOpen(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "base.db")
+	w, err := boltstore.NewWriter(path, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.SetOSMBase("2026-08-27T20:21:06Z")
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	db, err := boltstore.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if got := db.OSMBase(); got != "2026-08-27T20:21:06Z" {
+		t.Fatalf("OSMBase = %q", got)
+	}
+}
+
 // TestWriterAndCreateAgree pins the sentence "the database it makes is the
 // database Create makes": no reader can tell which one wrote it.
 func TestWriterAndCreateAgree(t *testing.T) {
