@@ -18,7 +18,6 @@ import (
 
 	"overpass-go/datatypes"
 	"overpass-go/geo"
-	"overpass-go/geometry"
 	"overpass-go/resource"
 	"overpass-go/statement"
 	"overpass-go/store"
@@ -100,8 +99,7 @@ func (s *Statement) selection() store.Selection {
 	if !s.valid {
 		return store.All()
 	}
-	box := geometry.Bbox{South: s.south, West: s.west, North: s.north, East: s.east}
-	return store.Selection{Bbox: &box}
+	return store.WithinBbox(s.south, s.west, s.north, s.east)
 }
 
 // Execute fetches every node from the current Transaction and keeps only

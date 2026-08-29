@@ -146,7 +146,7 @@ func (s *Statement) Execute(rman *resource.Manager) {
 	into := datatypes.NewSet()
 	if txn := rman.Transaction(); txn != nil {
 		tester := s.testerFor(rman)
-		for n := range txn.Nodes(store.All()) {
+		for n := range txn.Nodes(tester.selection()) {
 			if tester.nodeInside(n.Lat, n.Lon, true) {
 				into.Nodes[datatypes.UnindexedBucket] = append(into.Nodes[datatypes.UnindexedBucket], n)
 			}
@@ -216,6 +216,43 @@ func (c *constraint) FilterExpensive(stmt statement.Statement, rman *resource.Ma
 type tester struct {
 	tiles *geo.TileIndex
 	rings []datatypes.Area
+
+	// ways and txn are what selection() reads the hint box out of, kept
+	// here rather than turned into a box at once; see selection().
+	ways []datatypes.WaySkeleton
+	txn  store.Transaction
+}
+
+// selection is the store-level hint the areas of this run give: the bounding
+// box of every coordinate they are built from. It is the Go stand-in for
+// Area_Query_Statement::get_ranges (area_query.cc:503-535), which turns the
+// same areas into the tile set a scan is restricted to.
+//
+// An area is not a rectangle, so this reads more than that tile set does.
+// nodeInside is still what decides.
+//
+// Only Execute builds it, and it is a method and not a field for that
+// reason: the constraint path (FilterExpensive) reads the tiles and the
+// rings and never asks for a hint, because it filters a set it was given
+// and does not scan the store. Building it there would read every
+// coordinate of every source way a second time — one NodeByID per node
+// reference, which is one tree descent per node against a file-backed
+// store — for a value that is then dropped.
+func (t *tester) selection() store.Selection {
+	var points []geo.Point
+	for _, w := range t.ways {
+		points = append(points, geomstore.Polyline(w, t.txn)...)
+	}
+	for _, area := range t.rings {
+		for _, ring := range area.Rings {
+			points = append(points, ring...)
+		}
+	}
+	south, north, west, east, ok := geo.BoundsOf(points)
+	if !ok {
+		return store.All()
+	}
+	return store.WithinBbox(south, west, north, east)
 }
 
 // testerFor builds the tester for one run, which is get_ranges
@@ -233,11 +270,11 @@ func (s *Statement) testerFor(rman *resource.Manager) *tester {
 	if input == nil {
 		return t
 	}
-	var ways []datatypes.WaySkeleton
+	t.txn = rman.Transaction()
 	for _, list := range input.Ways {
-		ways = append(ways, list...)
+		t.ways = append(t.ways, list...)
 	}
-	t.tiles = geomstore.Areas(ways, rman.Transaction())
+	t.tiles = geomstore.Areas(t.ways, t.txn)
 	for _, areas := range input.Areas {
 		t.rings = append(t.rings, areas...)
 	}

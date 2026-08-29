@@ -267,6 +267,61 @@ func expandedBBoxContains(p geo.Point, south, north, west, east, radius float64)
 		p.Lon >= west-lonDelta && p.Lon <= east+lonDelta
 }
 
+// selection is the store-level hint this statement's source geometry gives:
+// the bounding box of every source point and segment end, expanded by the
+// radius. It is the Go stand-in for Around_Constraint::get_ranges
+// (around.cc:146-155), which turns the same geometry into tile intervals.
+//
+// The expansion is expandBBox, and it is deliberately not the one
+// expandedBBoxContains does: the two scale the longitude at opposite
+// latitudes of the box, so the hint is always at least as wide as the
+// filter. See the comment in expandBBox for why that direction is the
+// necessary one.
+//
+// It reads more than the C++ does, and PLAN.md names the cost: a union of
+// disks is not a rectangle, so a `from` set with two far-apart nodes gives
+// one box that spans the gap between them. Reading too much is allowed; the
+// two tests below are still what decide.
+//
+// The expansion runs once over the whole box rather than per point, which
+// widens it a little further near a pole, where a single scale latitude for
+// the whole span is more generous than each point's own. Wider is safe.
+func (s *Statement) selection(src source) store.Selection {
+	// A copy, not src.points itself: when the source is the statement's own
+	// fixed geometry, src.points *is* s.points, and appending to it would
+	// write into the statement.
+	points := make([]geo.Point, 0, len(src.points)+2*len(src.segments))
+	points = append(points, src.points...)
+	for _, seg := range src.segments {
+		points = append(points, seg.First, seg.Second)
+	}
+	south, north, west, east, ok := geo.BoundsOf(points)
+	if !ok {
+		return store.All()
+	}
+	south, north, west, east = expandBBox(south, north, west, east, s.radius)
+	return store.WithinBbox(south, west, north, east)
+}
+
+// expandBBox widens a box by radius meters, with the same
+// degrees-per-meter approximation expandedBBoxContains uses.
+func expandBBox(south, north, west, east, radius float64) (float64, float64, float64, float64) {
+	const degPerMeterLat = 90.0 / (10 * 1000 * 1000)
+	latDelta := radius * degPerMeterLat
+
+	// The scale latitude is the one furthest from the equator, where a
+	// degree of longitude is shortest and the expansion therefore widest.
+	scaleLat := math.Max(math.Abs(south), math.Abs(north))
+	if scaleLat > 89.9 {
+		scaleLat = 89.9
+	}
+	lonDelta := latDelta
+	if lonFactor := math.Cos(scaleLat * math.Pi / 180); lonFactor > 0 {
+		lonDelta = latDelta / lonFactor
+	}
+	return south - latDelta, north + latDelta, west - lonDelta, east + lonDelta
+}
+
 // inExpandedBBox is the cheap prefilter: true if p falls within the
 // radius-expanded bbox of any center point, or of any segment's bounding
 // box (covering points near the segment's middle, not just its endpoints).
@@ -367,7 +422,7 @@ func (s *Statement) Execute(rman *resource.Manager) {
 	into := datatypes.NewSet()
 	src := s.geometry(rman)
 	if txn := rman.Transaction(); txn != nil && !src.empty() {
-		for n := range txn.Nodes(store.All()) {
+		for n := range txn.Nodes(s.selection(src)) {
 			p := geo.Point{Lat: n.Lat, Lon: n.Lon}
 			if s.inExpandedBBox(p, src) && s.isInside(p, src) {
 				into.Nodes[datatypes.UnindexedBucket] = append(into.Nodes[datatypes.UnindexedBucket], n)

@@ -576,28 +576,27 @@ func intersectIDs(a, b []datatypes.ObjectID) []datatypes.ObjectID {
 	return result
 }
 
+// fetchByIDs is step 2's read half: one id-restricted scan per element type,
+// which is the discrete range read the C++ does here
+// (query.cc:1141-1160). Every id list that reaches this point came from
+// id-query's constraint and is therefore already ascending, so a scan
+// delivers them in the order the per-id loop before it did.
 func (s *Statement) fetchByIDs(txn store.Transaction, elemType int, ids []datatypes.ObjectID, set *datatypes.Set) {
 	if txn == nil {
 		return
 	}
 	switch elemType {
 	case Node:
-		for _, id := range ids {
-			if n, ok := txn.NodeByID(id); ok {
-				set.Nodes[datatypes.UnindexedBucket] = append(set.Nodes[datatypes.UnindexedBucket], n)
-			}
+		for n := range store.NodesByIDs(txn, ids) {
+			set.Nodes[datatypes.UnindexedBucket] = append(set.Nodes[datatypes.UnindexedBucket], n)
 		}
 	case Way:
-		for _, id := range ids {
-			if w, ok := txn.WayByID(id); ok {
-				set.Ways[datatypes.UnindexedBucket] = append(set.Ways[datatypes.UnindexedBucket], w)
-			}
+		for w := range store.WaysByIDs(txn, ids) {
+			set.Ways[datatypes.UnindexedBucket] = append(set.Ways[datatypes.UnindexedBucket], w)
 		}
 	case Relation:
-		for _, id := range ids {
-			if r, ok := txn.RelationByID(id); ok {
-				set.Relations[datatypes.UnindexedBucket] = append(set.Relations[datatypes.UnindexedBucket], r)
-			}
+		for r := range store.RelationsByIDs(txn, ids) {
+			set.Relations[datatypes.UnindexedBucket] = append(set.Relations[datatypes.UnindexedBucket], r)
 		}
 	}
 }

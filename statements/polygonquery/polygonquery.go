@@ -360,6 +360,24 @@ func (s *Statement) relationFilter(set *datatypes.Set, txn store.Transaction) fu
 	}
 }
 
+// selection is the store-level hint the polygon's own outline gives: the
+// bounding box of its edge points. It is the Go stand-in for
+// Polygon_Constraint::get_ranges (polygon_query.cc:61-66), which asks the
+// statement for the tiles its blocks occupy.
+//
+// A polygon is not a rectangle, so this reads more than the tile list does —
+// which is allowed, and which the tile-by-tile test in nodeInside still
+// narrows to the right answer. store.WithinBbox declines the box of a
+// polygon that crosses the antimeridian, so such a query reads everything,
+// which is the same conservative choice around makes.
+func (s *Statement) selection() store.Selection {
+	south, north, west, east, ok := geo.BoundsOf(s.edges)
+	if !ok {
+		return store.All()
+	}
+	return store.WithinBbox(south, west, north, east)
+}
+
 // Execute fetches every node from the current Transaction and keeps only
 // those inside the polygon, with the border counted as inside. Only nodes are
 // touched here, which is what the C++'s own execute does too
@@ -368,7 +386,7 @@ func (s *Statement) relationFilter(set *datatypes.Set, txn store.Transaction) fu
 func (s *Statement) Execute(rman *resource.Manager) {
 	into := datatypes.NewSet()
 	if txn := rman.Transaction(); txn != nil {
-		for n := range txn.Nodes(store.All()) {
+		for n := range txn.Nodes(s.selection()) {
 			if s.nodeInside(n.Lat, n.Lon, true) {
 				into.Nodes[datatypes.UnindexedBucket] = append(into.Nodes[datatypes.UnindexedBucket], n)
 			}

@@ -1,7 +1,10 @@
 package areaquery
 
 import (
+	"iter"
 	"testing"
+
+	"overpass-go/geomstore"
 
 	"overpass-go/datatypes"
 	"overpass-go/diagnostics"
@@ -225,4 +228,75 @@ func TestRefMustBePositive(t *testing.T) {
 		}
 	}
 	t.Fatalf("expected %q, got %v", want, gs.Errors.StaticErrors())
+}
+
+// --- the cost of the constraint path (the storage-seam follow-up) ---------
+
+// countingTxn counts the by-id node reads that go through it. It is a
+// store.Transaction and nothing else: it delegates every method.
+type countingTxn struct {
+	inner store.Transaction
+	nodes int
+}
+
+func (c *countingTxn) NodeByID(id datatypes.ObjectID) (datatypes.NodeSkeleton, bool) {
+	c.nodes++
+	return c.inner.NodeByID(id)
+}
+
+func (c *countingTxn) WayByID(id datatypes.ObjectID) (datatypes.WaySkeleton, bool) {
+	return c.inner.WayByID(id)
+}
+
+func (c *countingTxn) RelationByID(id datatypes.ObjectID) (datatypes.RelationSkeleton, bool) {
+	return c.inner.RelationByID(id)
+}
+
+func (c *countingTxn) Nodes(sel store.Selection) iter.Seq[datatypes.NodeSkeleton] {
+	return c.inner.Nodes(sel)
+}
+
+func (c *countingTxn) Ways(sel store.Selection) iter.Seq[datatypes.WaySkeleton] {
+	return c.inner.Ways(sel)
+}
+
+func (c *countingTxn) Relations(sel store.Selection) iter.Seq[datatypes.RelationSkeleton] {
+	return c.inner.Relations(sel)
+}
+
+// TestFilterExpensiveReadsEachCoordinateOnce pins that the constraint path
+// does not build the store-level hint box, which it never reads: an earlier
+// draft built it in testerFor, which read every coordinate of every source
+// way a second time, one NodeByID each. Against a file-backed store that is
+// one tree descent per node reference, paid for a value that is dropped.
+func TestFilterExpensiveReadsEachCoordinateOnce(t *testing.T) {
+	tx := store.NewMemTransaction()
+	source := putSquare(tx, 1, 50.5, 50.6, 7.5, 7.6)
+	candidate := putSquare(tx, 2, 50.51, 50.52, 7.51, 7.52)
+
+	// What the two tile builds cost on their own, measured the same way.
+	areaCounter := &countingTxn{inner: tx}
+	geomstore.Areas([]datatypes.WaySkeleton{source}, areaCounter)
+	wayCounter := &countingTxn{inner: tx}
+	geomstore.Ways([]datatypes.WaySkeleton{candidate}, wayCounter)
+	want := areaCounter.nodes + wayCounter.nodes
+
+	counter := &countingTxn{inner: tx}
+	gs := newGS()
+	rman := resource.NewManager(resource.Limits{}, gs.Errors, counter)
+	zone := datatypes.NewSet()
+	zone.Ways[datatypes.UnindexedBucket] = []datatypes.WaySkeleton{source}
+	rman.SwapSet("zone", zone)
+
+	s := New(1, map[string]string{"from": "zone"}, gs).(*Statement)
+	set := datatypes.NewSet()
+	set.Ways[datatypes.UnindexedBucket] = []datatypes.WaySkeleton{candidate}
+	s.QueryConstraint().FilterExpensive(s, rman, set)
+
+	if ways := set.Ways[datatypes.UnindexedBucket]; len(ways) != 1 {
+		t.Fatalf("the candidate way is inside the source square, got %+v", ways)
+	}
+	if counter.nodes > want {
+		t.Errorf("FilterExpensive read %d nodes by id, want no more than %d: it is reading the source coordinates twice", counter.nodes, want)
+	}
 }

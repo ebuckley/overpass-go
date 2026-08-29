@@ -543,16 +543,19 @@ func membersOfType(rels []datatypes.RelationSkeleton, memberType string, role *s
 	return out
 }
 
-// parentRelations full-scans every relation in txn and returns those with
-// at least one member of type memberType whose Ref is in ids (optionally
-// role-restricted) — the reverse of membersOfType.
+// parentRelations returns the relations with at least one member of type
+// memberType whose Ref is in ids (optionally role-restricted) — the reverse
+// of membersOfType.
+//
+// store.RelationsByMember is the reverse-membership read, which a backend
+// with a built index answers with a prefix seek and every other backend
+// answers with the full scan this function used to do itself. The role test
+// stays here either way: it is not part of the index, and a backend is
+// allowed to deliver more than was asked for.
 func parentRelations(txn store.Transaction, memberType string, ids []datatypes.ObjectID, role *string) []datatypes.RelationSkeleton {
-	if txn == nil || len(ids) == 0 {
-		return nil
-	}
-	want := toIDSet(ids)
 	var out []datatypes.RelationSkeleton
-	for r := range txn.Relations(store.All()) {
+	want := toIDSet(ids)
+	for r := range store.RelationsByMember(txn, memberType, ids) {
 		for _, m := range r.Members {
 			if m.Type != memberType || !want[m.Ref] {
 				continue
@@ -567,18 +570,19 @@ func parentRelations(txn store.Transaction, memberType string, ids []datatypes.O
 	return out
 }
 
-// parentWays full-scans every way in txn and returns those referencing any
-// of nodeIDs, optionally restricted to only consider node refs at the given
-// 1-based (or negative, from-the-end) positions — the reverse of
-// wayNodeRefs, reusing the same position semantics (see
-// wayNodesAtPositions).
+// parentWays returns the ways referencing any of nodeIDs, optionally
+// restricted to only consider node refs at the given 1-based (or negative,
+// from-the-end) positions — the reverse of wayNodeRefs, reusing the same
+// position semantics (see wayNodesAtPositions).
+//
+// store.WaysByNode is the reverse-membership read; see parentRelations for
+// why the test below stays here. The position restriction is the reason it
+// especially has to: a way that holds the node at the wrong position is a
+// parent to the index and not to this statement.
 func parentWays(txn store.Transaction, nodeIDs []datatypes.ObjectID, pos []int) []datatypes.WaySkeleton {
-	if txn == nil || len(nodeIDs) == 0 {
-		return nil
-	}
 	want := toIDSet(nodeIDs)
 	var out []datatypes.WaySkeleton
-	for w := range txn.Ways(store.All()) {
+	for w := range store.WaysByNode(txn, nodeIDs) {
 		refs := w.NodeRefs
 		if len(pos) > 0 {
 			refs = wayNodesAtPositions(w, pos)
@@ -712,15 +716,15 @@ func unionWaysByID(a, b []datatypes.WaySkeleton) []datatypes.WaySkeleton {
 	return out
 }
 
+// fetchWays reads the named ways in one id-restricted scan, so the result is
+// in ascending id order and not in the order of ids. Every caller either
+// hands the list to the accumulator, which keys by id, or to unionWaysByID,
+// whose own result is only ever read for its node references — so no answer
+// depends on this order.
 func fetchWays(txn store.Transaction, ids []datatypes.ObjectID) []datatypes.WaySkeleton {
-	if txn == nil {
-		return nil
-	}
 	var out []datatypes.WaySkeleton
-	for _, id := range ids {
-		if w, ok := txn.WayByID(id); ok {
-			out = append(out, w)
-		}
+	for w := range store.WaysByIDs(txn, ids) {
+		out = append(out, w)
 	}
 	return out
 }
@@ -784,14 +788,13 @@ func newAccumulator() *accumulator {
 	}
 }
 
+// addNodeIDs, addWayIDs and addRelationIDs each read one id-restricted scan
+// rather than one lookup per id, which is the discrete range read the C++
+// does here. The order a scan delivers in is not the order of ids, and it
+// does not matter: the accumulator keys by element id and toSet sorts.
 func (a *accumulator) addNodeIDs(txn store.Transaction, ids []datatypes.ObjectID) {
-	if txn == nil {
-		return
-	}
-	for _, id := range ids {
-		if n, ok := txn.NodeByID(id); ok {
-			a.nodes[n.ID] = n
-		}
+	for n := range store.NodesByIDs(txn, ids) {
+		a.nodes[n.ID] = n
 	}
 }
 
@@ -800,13 +803,8 @@ func (a *accumulator) addWayIDs(txn store.Transaction, ids []datatypes.ObjectID)
 }
 
 func (a *accumulator) addRelationIDs(txn store.Transaction, ids []datatypes.ObjectID) {
-	if txn == nil {
-		return
-	}
-	for _, id := range ids {
-		if r, ok := txn.RelationByID(id); ok {
-			a.rels[r.ID] = r
-		}
+	for r := range store.RelationsByIDs(txn, ids) {
+		a.rels[r.ID] = r
 	}
 }
 

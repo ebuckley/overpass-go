@@ -84,19 +84,22 @@ func (s *Statement) Execute(rman *resource.Manager) {
 
 // collectPivots is the collect_elems trio of pivot.cc:315-319: every area id
 // of base, decoded back to the element it names and read out of txn.
+//
+// The read is one id-restricted scan per element type, so the result is in
+// ascending id order and not in the order the ids were collected in. That
+// is a change of order and not of answer, and it is an improvement: the old
+// order followed the iteration of base.Areas, which is a Go map and is
+// therefore a different order on every run. No answer depends on either
+// one, because `print` sorts by id.
 func collectPivots(base *datatypes.Set, txn store.Transaction, into *datatypes.Set) {
 	if base == nil || txn == nil {
 		return
 	}
-	for _, id := range wayPivotIDs(base) {
-		if w, ok := txn.WayByID(id); ok {
-			into.Ways[datatypes.UnindexedBucket] = append(into.Ways[datatypes.UnindexedBucket], w)
-		}
+	for w := range store.WaysByIDs(txn, wayPivotIDs(base)) {
+		into.Ways[datatypes.UnindexedBucket] = append(into.Ways[datatypes.UnindexedBucket], w)
 	}
-	for _, id := range relationPivotIDs(base) {
-		if r, ok := txn.RelationByID(id); ok {
-			into.Relations[datatypes.UnindexedBucket] = append(into.Relations[datatypes.UnindexedBucket], r)
-		}
+	for r := range store.RelationsByIDs(txn, relationPivotIDs(base)) {
+		into.Relations[datatypes.UnindexedBucket] = append(into.Relations[datatypes.UnindexedBucket], r)
 	}
 }
 

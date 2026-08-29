@@ -17,6 +17,7 @@ import (
 	"overpass-go/datatypes"
 	"overpass-go/resource"
 	"overpass-go/statement"
+	"overpass-go/store"
 )
 
 func init() {
@@ -114,27 +115,26 @@ func (s *Statement) ResultName() string { return s.into }
 
 // Execute fetches every id in s.refs of s.typ from the current Transaction
 // and publishes the matches as into.
+//
+// The read is one id-restricted scan, not one lookup per id, which is what
+// the C++ does too: its Id_Query reads a discrete range of the `.bin` file in
+// one pass. The order does not move either way — New already sorted and
+// deduplicated s.refs, and a scan is ascending.
 func (s *Statement) Execute(rman *resource.Manager) {
 	into := datatypes.NewSet()
 	if txn := rman.Transaction(); txn != nil {
 		switch s.typ {
 		case "node":
-			for _, id := range s.refs {
-				if n, ok := txn.NodeByID(id); ok {
-					into.Nodes[datatypes.UnindexedBucket] = append(into.Nodes[datatypes.UnindexedBucket], n)
-				}
+			for n := range store.NodesByIDs(txn, s.refs) {
+				into.Nodes[datatypes.UnindexedBucket] = append(into.Nodes[datatypes.UnindexedBucket], n)
 			}
 		case "way":
-			for _, id := range s.refs {
-				if w, ok := txn.WayByID(id); ok {
-					into.Ways[datatypes.UnindexedBucket] = append(into.Ways[datatypes.UnindexedBucket], w)
-				}
+			for w := range store.WaysByIDs(txn, s.refs) {
+				into.Ways[datatypes.UnindexedBucket] = append(into.Ways[datatypes.UnindexedBucket], w)
 			}
 		case "relation":
-			for _, id := range s.refs {
-				if r, ok := txn.RelationByID(id); ok {
-					into.Relations[datatypes.UnindexedBucket] = append(into.Relations[datatypes.UnindexedBucket], r)
-				}
+			for r := range store.RelationsByIDs(txn, s.refs) {
+				into.Relations[datatypes.UnindexedBucket] = append(into.Relations[datatypes.UnindexedBucket], r)
 			}
 		case "area":
 			// No area-DB backend yet; see package doc.

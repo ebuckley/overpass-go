@@ -227,6 +227,11 @@ func testSelectionIDsOdd(t *testing.T, load Loader) {
 	}
 }
 
+// testSelectionBbox builds its boxes with store.Selection{Bbox: ...} and
+// not with store.WithinBbox, which is the constructor every caller of the
+// seam uses. That is deliberate, and store.WithinBbox's own doc comment
+// says so: this suite tests what a *backend* does with a box, so it must be
+// able to hand one over that the constructor would have refused or widened.
 func testSelectionBbox(t *testing.T, load Loader) {
 	txn := sample(t, load)
 	full := nodeIDs(txn.Nodes(store.All()))

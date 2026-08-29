@@ -3161,3 +3161,213 @@ right anyway.
 The dependency rule for step 3: the bbolt import goes in `store/boltstore`
 alone, so `go build ./...` of the engine proper stays dependency-free and the
 repository still has no `go.sum` for anything the engine itself needs.
+
+## The storage seam, steps 1-3 — snapshot, `Selection`, `store/boltstore` — done (2026-08-28)
+
+The three remaining steps of the entry above, carried out. No statement's
+answer moved: all 554 `engine` cases pass unchanged, and 536 of them now run
+a second time against the new backend as well.
+
+### Step 1 — `store.Save`/`store.Load`
+
+A gzip-compressed gob stream beside `LoadOSMXML` (`store/snapshot.go`): a
+header (magic, version, the three counts, the `osm_base` stamp) and then one
+gob value per element. The wire types are *not* the `datatypes` structs but a
+separate declaration, so that adding a field to a skeleton is a decision
+about the file format rather than a silent change of it, and a tag list is a
+sorted flat slice because a map has no order.
+
+`Load` sniffs the gzip magic, so an uncompressed snapshot loads too, and it
+checks the header counts, because a truncated file is the failure this format
+is most likely to meet and would otherwise load as a smaller extract and give
+a wrong answer quietly. `store/conformance_test.go` runs `storetest.Run` a
+second time over a store that came back from a round trip — a snapshot is not
+a backend, so that suite cannot fail on its own; it fails when the format
+loses something.
+
+`cmd/overpass` gained `-save`, and the query became optional with it.
+
+### Step 2 — filling `Selection` in
+
+`store.WithinBbox(south, west, north, east)` is now the only sanctioned way
+to build a `Selection.Bbox`, and it holds the whole refusal rule in one
+place: NaN or an infinity, an empty box, a box across the antimeridian or one
+whose longitude left the valid range all give `All()`. Latitude is clamped
+rather than refused, because that is what an expansion near a pole produces
+and clamping only widens. The direction is the load-bearing part — reading
+too much is always correct, and a hint that is wrong loses elements silently.
+
+Filled in at `around` (the radius expansion, with cos-latitude scaling capped
+at 89.9°), `polygon-query` (`geo.BoundsOf` of its edges) and `area-query`
+(the bounding box of every coordinate its areas are built from, the Go
+stand-in for `get_ranges`, `area_query.cc:503-535`), beside `bbox-query`,
+which had it already.
+
+The id paths went through `store.NodesByIDs`/`WaysByIDs`/`RelationsByIDs`,
+which are one id-restricted scan rather than one lookup per id — the discrete
+range read the C++ does — and which re-check the ids, because a backend may
+return more than a `Selection` asks for and a caller that forgets publishes
+elements the query never asked for. `id-query`, `query.fetchByIDs`, `pivot`
+and `recurse`'s three accumulator helpers now use them.
+
+The remaining `store.All()` call sites are genuine full scans: `changed`,
+`user`, `query.fullScan` and `coordquery`.
+
+### Step 3 — `store/boltstore`
+
+647 lines of backend, 351 of codec, both with the C++'s own file list as the
+schema: buckets `nodes`, `ways`, `relations` keyed by 8-byte big-endian id
+(so bbolt's byte order over keys *is* numeric order over ids, which is what
+makes a bucket scan satisfy the ascending-id contract without sorting),
+`nodes_by_cell`, and the two reverse-membership buckets `way_by_node` and
+`rel_by_member` that PLAN.md asked for from the start.
+
+The lifecycle `store.Transaction` does not have lives on two new types:
+`DB` (`Create`, `Open`, `Read`, `View`, `Close`) and `Tx`, which is the
+`store.Transaction`. One read transaction for the length of one query is the
+intended shape, and it is what `cmd/overpass -data <db>` does.
+
+**The must-copy rule bit twice, and only one of the two was the one PLAN.md
+named.** The read side is handled structurally rather than by care: the
+decoder never returns a sub-slice of its input, only numbers and strings
+built by conversion, and there is no `unsafe` anywhere in the package — so
+the rule is checkable by reading the imports. The write side was the surprise.
+bbolt does not copy what `Put` is given either, so the scratch buffer an
+earlier draft reused across elements wrote the last element's bytes under
+every key. It failed loudly here only because the conformance suite and the
+round-trip test were written first; against the engine corpus alone it would
+have looked like nonsense coordinates. `writeAll` now allocates per element
+and says why.
+
+Two things are new beside the six interface methods:
+
+- **`store.ParentIndex`**, an optional interface: `WaysByNode` and
+  `RelationsByMember`. It is separate from `Transaction` because it is the
+  one capability no storage *format* gives — only an index built at load time
+  does. `store.WaysByNode`/`RelationsByMember` are the type assertion written
+  once, with the full scan as the fallback, and `recurse.parentWays` and
+  `parentRelations` call them. The role test and the position test stay in
+  `recurse`: they are not part of the index, and a backend may deliver more.
+- **`Tx.Err`**, because a corrupt value has nowhere to go. `store.Transaction`
+  has no error anywhere in it, by design — a missing element is ordinary — so
+  a value that does not decode is dropped as a deleted one would be, and the
+  fault is kept for a caller that asks. `cmd/overpass` asks.
+
+`nodes_by_cell` is deliberately *not* the C++'s quadtile: a 0.1-degree grid,
+read whole at the border. The quadtile machinery is in `geo/areablock.go`
+already, but it encodes a *polygon's* tiles, and using it here would put the
+border arithmetic of the answer in two places. The cost is read amplification
+within about 11 km of the border; the alternative risks losing an element
+silently, which is what the whole seam is arranged against.
+
+`Selection.Bbox` is not answered for ways or relations: a way's coordinates
+are its nodes', so a way index would be the C++'s parent-tile computation,
+which this rewrite does not have.
+
+### The acceptance test, both halves
+
+`store/boltstore/boltstore_test.go` runs `storetest.Run` plus 25 cases of its
+own for what the interface cannot see: the round trip field by field
+(including a closed way's repeated ref, a negative timestamp, and exact
+coordinates — every lossy encoding moves an answer somewhere), the
+Create/Open/Read lifecycle, the cell index at the poles and the antimeridian,
+and the parent index checked twice — against what it should find, and against
+what a full scan of the same data finds.
+
+`engine/boltstore_test.go` is the other half: 536 cases, every one of the
+three corpora run again with the data in a bbolt file and nothing else
+changed. Not one expected file differs, which is the point — the backend is
+not supposed to be visible from `engine` at all. The import is in a `_test.go`
+file, so `go build ./...` of the engine proper is still dependency-free,
+which is the dependency rule the entry above sets.
+
+`cmd/overpass` gained `-index` beside `-save`, and `-data` now reads all
+three forms. Over the C++ generator's 6400-node extract, startup goes from
+14–27 ms to nothing measurable, and seventeen queries — spatial, recursive,
+geometric, by id — give byte-identical documents from all three.
+
+## The storage-seam follow-up — the index bail-out and five records — done (2026-08-29)
+
+Six items out of the review of the two entries above. One is a performance
+cliff; the rest are correctness of the *record* and not of the answer. No
+expected file moved, and no statement gives a different answer.
+
+**Item 1 — the cell index made a broad query slower than no index at all.**
+`boltstore.nodesInBbox` returned an id per node for a wide box, and `byIDs`
+then paid a root-to-leaf tree descent for each of them, where a scan is one
+cursor walk that takes every element of a leaf page from the leaf it is
+already on. Measured over 200 000 nodes in one file, walked to exhaustion:
+
+| selection | elements | before | after |
+|---|---|---|---|
+| `All()` | 200 000 | 7.6 ms | 7.6 ms |
+| bbox, the whole world | 200 000 | 58 ms | 12 ms |
+| bbox, 20 by 20 degrees | 0 | 0.004 ms | 0.004 ms |
+
+The crossover is near 30 percent of the store, so `nodesInBbox` now gives up
+when the id list is more than a quarter of the node count — one quarter is on
+the safe side of it — and `ok=false` means "read everything", which is always
+permitted. What is left of the 12 ms is the walk of the cell index that the
+bail-out then throws away.
+
+The node count comes out of the `meta` bucket, written by `writeAll` and read
+by `Open`, and *not* out of `Bucket.Stats()`, which walks the whole bucket and
+would put back the cost this removes. The store is written once and then only
+read, so the count cannot go stale. That is a format-version bump, 1 to 2, and
+the bump is the point: an older database now fails at `Open` as itself.
+
+The better fix is not taken: let the wide case walk the `nodes` bucket with a
+cursor and skip the ids it does not want, instead of one seek per id. It gets
+back the 4 ms the index walk still costs, but it is a second read path with
+its own correctness argument and its own measurement, and the four-line
+bail-out gets almost all of the win. It is work for whoever needs it.
+
+`store/boltstore/selectivity_test.go` is the acceptance test, and it is the
+package's only internal test, because the thing it pins is invisible through
+`store.Transaction`: "the index gave up" and "the index answered" are the same
+answer from outside, and only the cost is different. It asserts no absolute
+time — that a whole-world box is not more than three times the cost of `All()`
+over the same data, which fails at about eight times if the cliff comes back.
+
+**Item 2 — `areaquery` computed a hint the filter path never read.**
+`testerFor` built `tester.sel` for both of its callers, which is one
+`geomstore.Polyline` per source way — one `NodeByID`, and therefore one tree
+descent, per node reference — while `FilterExpensive` reads only the tiles and
+the rings. `tester.sel` is now the method `tester.selection()`, which only
+`Execute` calls, and the doc comment says which path builds it and which does
+not. `TestFilterExpensiveReadsEachCoordinateOnce` counts the by-id node reads
+through a counting `store.Transaction` and fails if the second read comes
+back.
+
+**Item 3 — `boltstore.Tx` promises one goroutine at a time.** `fail` writes
+`t.err` with no synchronization from inside three iterators, and `Err` reads
+it with none. A bbolt read transaction is itself safe for several goroutines,
+so the silence read as though this type were too. The doc comment now says it,
+and `engine/boltstore_test.go`'s shared fixture — the caller that depends on
+it — says that no case there may call `t.Parallel` while it shares one `Tx`.
+No mutex: no caller needs one, and the promise is what was missing.
+
+**Item 4 — `Create` still syncs, because turning it off changed nothing.**
+`bbolt.Options{NoSync: true}` with one `tx.DB().Sync()` at the end, measured
+over a 200 000-node store, three runs each: 421-479 ms with syncing, 459-672
+ms without. The difference is under the noise, so the change was not made.
+The cost of a bulk load here is the tree build and not the fsync.
+
+**Item 5 — three comments.** `around.selection`'s doc comment said the box is
+expanded "the same way `expandedBBoxContains` expands one", which is wrong and
+which a reader who stopped there would believe: the two scale the longitude at
+opposite latitudes of the box, and that is what makes the hint at least as
+wide as the filter. `store.WithinBbox` said it is "the only way this
+repository builds one", which `store/storetest` contradicts; both comments now
+name each other, and the code stays as it is, because a conformance suite has
+to hand a backend a box the constructor would have refused. `boltstore.Open`
+says why it checks the three element buckets and not the three index buckets.
+
+**Item 6 — `pivot`'s order change is written down.** `collectPivots` on
+`store.WaysByIDs`/`RelationsByIDs` gives ascending id order where before it
+followed the iteration of `base.Areas`, a Go map and therefore a different
+order on every run. The answer does not move, because `print` sorts by id.
+`recurse.fetchWays` already carried this note; `pivot.collectPivots` has it
+now. The other two call sites that moved, `idquery.Execute` and
+`query.fetchByIDs`, already say that their id lists were sorted before they
+arrived, so no order changed there.
