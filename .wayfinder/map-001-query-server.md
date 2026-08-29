@@ -63,6 +63,13 @@ at the public instance over the same data.
 
 - [What does the C++ JSON output format actually emit?](tickets/003-json-output-format.md): This report uses sibling checkout commit `a0db4f392f744d5e1304331edbf542ef6d6ce2fa`. The C++ source is the authority. I read all files named by ticket 003, the linked ticket 002, the JSON escaping helper, the output interface, `print.cc`, and the interpreter suite generator and runner. I also inspected the current Go `Handler`, XML port, print path, and data-model divergences. I did not change the repository.
 
+- [Where does the HTTP seam go?](tickets/005-http-seam.md): add a top-level
+  `interpreter` package whose `New` function returns an `http.Handler`. The
+  binary owns one database, and each admitted request owns one read
+  transaction. Add an immutable prepared-query seam to `engine` and a request
+  context to `engine.Options`. Validate before admission, then stream the
+  selected format without buffering the complete response.
+
 ## Not yet specified
 
 - **`/api/status`, `/api/kill_my_queries`, `/api/timestamp`, `/api/map`.**
