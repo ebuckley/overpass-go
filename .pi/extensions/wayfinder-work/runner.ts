@@ -1,157 +1,232 @@
 /**
- * Run one wayfinder step — implement or review — as a separate `pi`
- * process with a fresh context window.
+ * Run one wayfinder step in a separate Pi agent managed by Herdr.
  *
- * A subprocess is the isolation this module buys: the parent session's
- * history, its half-explored dead ends, and its token budget do not leak
- * into the child. The child sees only the prompt this module writes and the
- * repository on disk. `--mode json` gives one JSON event per line on
- * stdout, which this module folds down to the assistant's final text.
+ * Herdr gives the agent its own visible tab, terminal, session, and context
+ * window. The parent can wait for lifecycle state without reading terminal
+ * escape sequences. The agent writes its final report to a temporary file so
+ * this module does not need to scrape the Pi TUI.
  */
 
 import { type ChildProcess, spawn } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { withFileMutationQueue } from "@earendil-works/pi-coding-agent";
 
 export interface RunOptions {
 	cwd: string;
+	label: "implement" | "review";
+	ticketId: string;
 	systemPrompt?: string;
 	model?: string;
-	tools?: string[];
 	signal?: AbortSignal;
-	/** Called with each streamed assistant-text chunk, for progress display. */
+	/** Called when Herdr completes an orchestration step. */
 	onProgress?: (line: string) => void;
 }
 
 export interface RunResult {
 	exitCode: number;
-	/** The last assistant text message, i.e. the child's final answer. */
+	/** The report that the agent wrote before it finished. */
 	finalText: string;
-	/** Every assistant text chunk, in order — the full narration. */
 	transcript: string[];
 	stderr: string;
 	aborted: boolean;
+	agentName?: string;
+	paneId?: string;
+	tabId?: string;
 }
 
-async function writePromptFile(label: string, prompt: string): Promise<{ dir: string; file: string }> {
-	const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), `pi-wayfinder-${label}-`));
-	const file = path.join(dir, "prompt.md");
-	await withFileMutationQueue(file, async () => {
-		await fs.promises.writeFile(file, prompt, { encoding: "utf-8", mode: 0o600 });
+type CommandResult = {
+	exitCode: number;
+	stdout: string;
+	stderr: string;
+	aborted: boolean;
+};
+
+const herdrBin = process.env.HERDR_BIN_PATH || "herdr";
+
+async function writePrivateFile(dir: string, name: string, content: string): Promise<string> {
+	const file = path.join(dir, name);
+	await fs.promises.writeFile(file, content, { encoding: "utf-8", mode: 0o600 });
+	return file;
+}
+
+function runCommand(command: string, args: string[], cwd: string, signal?: AbortSignal): Promise<CommandResult> {
+	return new Promise((resolve, reject) => {
+		let stdout = "";
+		let stderr = "";
+		let aborted = false;
+		const proc: ChildProcess = spawn(command, args, {
+			cwd,
+			shell: false,
+			stdio: ["ignore", "pipe", "pipe"],
+		});
+
+		proc.stdout?.on("data", (data) => {
+			stdout += data.toString();
+		});
+		proc.stderr?.on("data", (data) => {
+			stderr += data.toString();
+		});
+
+		const abort = () => {
+			aborted = true;
+			proc.kill("SIGTERM");
+		};
+		if (signal) {
+			if (signal.aborted) abort();
+			else signal.addEventListener("abort", abort, { once: true });
+		}
+
+		proc.on("close", (code) => {
+			signal?.removeEventListener("abort", abort);
+			resolve({ exitCode: code ?? (aborted ? 1 : 0), stdout, stderr, aborted });
+		});
+		proc.on("error", (error) => {
+			signal?.removeEventListener("abort", abort);
+			reject(error);
+		});
 	});
-	return { dir, file };
+}
+
+function parseResult(stdout: string): any {
+	const lines = stdout.split("\n").filter((line) => line.trim() !== "");
+	for (let i = lines.length - 1; i >= 0; i--) {
+		try {
+			return JSON.parse(lines[i]);
+		} catch {
+			// Try an earlier line. Herdr commands normally print one JSON line.
+		}
+	}
+	throw new Error(`Herdr returned no JSON result: ${stdout.trim() || "(no output)"}`);
+}
+
+function safeAgentName(ticketId: string, label: string): string {
+	const suffix = Math.random().toString(36).slice(2, 8);
+	return `wf-${ticketId}-${label.slice(0, 4)}-${suffix}`
+		.toLowerCase()
+		.replace(/[^a-z0-9_-]/g, "-")
+		.slice(0, 32);
+}
+
+function stopAgent(agentName: string, cwd: string): void {
+	const proc = spawn(herdrBin, ["agent", "send-keys", agentName, "ctrl+c"], {
+		cwd,
+		shell: false,
+		stdio: "ignore",
+	});
+	proc.unref();
 }
 
 /**
- * Spawn a fresh `pi -p --mode json --no-session` process, feed it `task`,
- * and collect its output. The child never touches the parent's session
- * file: `--no-session` is what makes the isolation real, not just the new
- * process.
+ * Create a Herdr tab, start an interactive Pi agent, submit one task, and
+ * wait until the agent is idle or done. The tab stays open so a person can
+ * inspect the agent during and after the run.
  */
-export function runFreshPi(task: string, opts: RunOptions): Promise<RunResult> {
-	return new Promise((resolve, reject) => {
-		const args = ["--mode", "json", "-p", "--no-session"];
-		if (opts.model) args.push("--model", opts.model);
-		if (opts.tools && opts.tools.length > 0) args.push("--tools", opts.tools.join(","));
+export async function runHerdrPi(task: string, opts: RunOptions): Promise<RunResult> {
+	if (process.env.HERDR_ENV !== "1") {
+		throw new Error("wayfinder-work must run inside Herdr.");
+	}
+	const workspaceId = process.env.HERDR_WORKSPACE_ID;
+	if (!workspaceId) {
+		throw new Error("Herdr did not provide HERDR_WORKSPACE_ID.");
+	}
 
-		let promptDir: string | null = null;
-		let promptFile: string | null = null;
+	const tempDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), `pi-wayfinder-${opts.label}-`));
+	const reportFile = path.join(tempDir, "report.md");
+	let promptFile: string | undefined;
+	let agentName: string | undefined;
+	let paneId: string | undefined;
+	let tabId: string | undefined;
+	let stderr = "";
 
-		const cleanup = () => {
-			if (promptFile) {
-				try {
-					fs.unlinkSync(promptFile);
-				} catch {
-					/* ignore */
-				}
-			}
-			if (promptDir) {
-				try {
-					fs.rmdirSync(promptDir);
-				} catch {
-					/* ignore */
-				}
-			}
-		};
+	try {
+		if (opts.systemPrompt?.trim()) {
+			promptFile = await writePrivateFile(tempDir, "system-prompt.md", opts.systemPrompt);
+		}
 
-		const start = async () => {
-			if (opts.systemPrompt && opts.systemPrompt.trim()) {
-				const p = await writePromptFile("sys", opts.systemPrompt);
-				promptDir = p.dir;
-				promptFile = p.file;
-				args.push("--append-system-prompt", promptFile);
-			}
-			args.push(task);
+		const created = await runCommand(
+			herdrBin,
+			[
+				"tab",
+				"create",
+				"--workspace",
+				workspaceId,
+				"--cwd",
+				opts.cwd,
+				"--label",
+				`WF ${opts.ticketId} ${opts.label}`,
+				"--no-focus",
+			],
+			opts.cwd,
+			opts.signal,
+		);
+		stderr += created.stderr;
+		if (created.exitCode !== 0 || created.aborted) {
+			return { exitCode: created.exitCode || 1, finalText: "", transcript: [], stderr, aborted: created.aborted };
+		}
+		const creation = parseResult(created.stdout);
+		paneId = creation?.result?.root_pane?.pane_id;
+		tabId = creation?.result?.tab?.tab_id;
+		if (!paneId) throw new Error("Herdr did not return a root pane ID for the new tab.");
+		opts.onProgress?.(`Created Herdr tab ${tabId ?? "(unknown)"}.`);
 
-			let stderr = "";
-			const transcript: string[] = [];
-			let finalText = "";
-			let aborted = false;
-			let buffer = "";
-
-			const proc: ChildProcess = spawn("pi", args, {
-				cwd: opts.cwd,
-				shell: false,
-				stdio: ["ignore", "pipe", "pipe"],
-			});
-
-			const processLine = (line: string) => {
-				if (!line.trim()) return;
-				let event: any;
-				try {
-					event = JSON.parse(line);
-				} catch {
-					return;
-				}
-				if (event.type === "message_end" && event.message?.role === "assistant") {
-					for (const part of event.message.content ?? []) {
-						if (part.type === "text" && part.text) {
-							transcript.push(part.text);
-							finalText = part.text;
-							opts.onProgress?.(part.text);
-						}
-					}
-				}
+		agentName = safeAgentName(opts.ticketId, opts.label);
+		const piArgs = ["--name", `Wayfinder ${opts.ticketId} ${opts.label}`, "--exclude-tools", "wayfinder_work"];
+		if (opts.model) piArgs.push("--model", opts.model);
+		if (promptFile) piArgs.push("--append-system-prompt", promptFile);
+		const started = await runCommand(
+			herdrBin,
+			["agent", "start", agentName, "--kind", "pi", "--pane", paneId, "--timeout", "300000", "--", ...piArgs],
+			opts.cwd,
+			opts.signal,
+		);
+		stderr += started.stderr;
+		if (started.exitCode !== 0 || started.aborted) {
+			return {
+				exitCode: started.exitCode || 1,
+				finalText: "",
+				transcript: [],
+				stderr,
+				aborted: started.aborted,
+				agentName,
+				paneId,
+				tabId,
 			};
+		}
+		opts.onProgress?.(`Started Herdr agent ${agentName}.`);
 
-			proc.stdout?.on("data", (data) => {
-				buffer += data.toString();
-				const lines = buffer.split("\n");
-				buffer = lines.pop() ?? "";
-				for (const line of lines) processLine(line);
-			});
-			proc.stderr?.on("data", (data) => {
-				stderr += data.toString();
-			});
-
-			const killProc = () => {
-				aborted = true;
-				proc.kill("SIGTERM");
-				setTimeout(() => {
-					if (!proc.killed) proc.kill("SIGKILL");
-				}, 5000);
+		const prompt = `${task}\n\nBefore you finish, write your complete final report to this exact file with the write tool:\n${reportFile}\n\nThe report file is the result contract. Create it only after you complete all work and checks.`;
+		const completed = await runCommand(
+			herdrBin,
+			["agent", "prompt", agentName, prompt, "--wait", "--until", "idle", "--until", "done"],
+			opts.cwd,
+			opts.signal,
+		);
+		stderr += completed.stderr;
+		if (completed.aborted) stopAgent(agentName, opts.cwd);
+		if (completed.exitCode !== 0 || completed.aborted) {
+			return {
+				exitCode: completed.exitCode || 1,
+				finalText: "",
+				transcript: [],
+				stderr,
+				aborted: completed.aborted,
+				agentName,
+				paneId,
+				tabId,
 			};
-			if (opts.signal) {
-				if (opts.signal.aborted) killProc();
-				else opts.signal.addEventListener("abort", killProc, { once: true });
-			}
+		}
 
-			proc.on("close", (code) => {
-				if (buffer.trim()) processLine(buffer);
-				cleanup();
-				resolve({ exitCode: code ?? 0, finalText, transcript, stderr, aborted });
-			});
-			proc.on("error", (err) => {
-				cleanup();
-				reject(err);
-			});
-		};
-
-		start().catch((err) => {
-			cleanup();
-			reject(err);
-		});
-	});
+		let finalText = "";
+		try {
+			finalText = await fs.promises.readFile(reportFile, "utf-8");
+		} catch (error) {
+			stderr += `\nHerdr agent ${agentName} finished without writing ${reportFile}: ${String(error)}`;
+			return { exitCode: 1, finalText: "", transcript: [], stderr, aborted: false, agentName, paneId, tabId };
+		}
+		opts.onProgress?.(`Herdr agent ${agentName} finished.`);
+		return { exitCode: 0, finalText, transcript: [finalText], stderr, aborted: false, agentName, paneId, tabId };
+	} finally {
+		await fs.promises.rm(tempDir, { recursive: true, force: true });
+	}
 }

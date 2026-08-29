@@ -1,7 +1,7 @@
 /**
  * Work a wayfinder build ticket end to end: claim it, implement it in a
- * fresh `pi` process, review that implementation in a second fresh `pi`
- * process, and resolve the ticket only when review passes.
+ * fresh Herdr-managed Pi agent, review that implementation in a second
+ * Herdr-managed Pi agent, and resolve the ticket only when review passes.
  *
  * This extension is for the map-010 kind of wayfinder map, the one whose
  * `## Notes` says "this map builds" (see `.wayfinder/README.md`). Its
@@ -9,14 +9,11 @@
  * not a question to answer, so "work the ticket" here means write code, not
  * hold a conversation.
  *
- * Why two subprocesses and not one call with two turns: a worker that also
- * reviews its own diff marks its own homework. A fresh process has no
- * memory of the decisions it made under time pressure, no sunk cost in the
- * approach it chose, and reads the diff the way a stranger would. It is the
- * same argument `code-review` makes for running Standards and Spec as
- * separate sub-agents, one level up: here the two agents are separated by a
- * process boundary instead of a context boundary, because "isolated
- * context" is exactly what a spawned `pi -p --no-session` gives for free.
+ * Why two agents and not one agent with two turns: a worker that also
+ * reviews its own diff marks its own homework. A fresh agent has no memory
+ * of the decisions the implementer made under time pressure. Each agent has
+ * a separate Herdr tab and Pi session, so a person can inspect and interact
+ * with it while the extension waits for the work to finish.
  *
  * The command is HITL by default (`/wayfinder-work <ticket>` prints what it
  * is about to do and asks for confirmation before writing anything), and
@@ -28,7 +25,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import { runFreshPi } from "./runner.ts";
+import { runHerdrPi } from "./runner.ts";
 import {
 	appendMapDecision,
 	appendResolution,
@@ -77,8 +74,8 @@ ticket text and why, follow-up work you spotted but did not do.
 Do not commit. The calling process commits after review passes.`;
 
 const REVIEW_SYSTEM_PROMPT = `You are reviewing one wayfinder ticket's implementation, done by another
-agent in a separate process. You have a fresh context: you have not seen the
-implementer's reasoning, only what it changed and what it reports.
+agent in a separate Pi session. You have a fresh context: you have not seen
+the implementer's reasoning, only what it changed and what it reports.
 
 Read the ticket file in full (its "What to build" and "Acceptance criteria"),
 read the actual diff with git, and read the changed files as needed. Judge
@@ -119,6 +116,10 @@ interface StepRecord {
 	exitCode: number;
 	finalText: string;
 	aborted: boolean;
+	stderr: string;
+	agentName?: string;
+	paneId?: string;
+	tabId?: string;
 }
 
 interface WayfinderWorkDetails {
@@ -131,8 +132,15 @@ interface WayfinderWorkDetails {
 }
 
 function parseVerdict(finalText: string): "pass" | "fail" {
-	const firstLine = finalText.split("\n").find((l) => l.trim().length > 0) ?? "";
-	return /VERDICT:\s*PASS/i.test(firstLine) || /VERDICT:\s*PASS/i.test(finalText) ? "pass" : "fail";
+	const firstLine = finalText.split("\n").find((line) => line.trim().length > 0)?.trim() ?? "";
+	return /^VERDICT:\s*PASS$/i.test(firstLine) ? "pass" : "fail";
+}
+
+function formatStep(step: StepRecord): string {
+	const location = [step.agentName && `agent ${step.agentName}`, step.tabId && `tab ${step.tabId}`].filter(Boolean).join(", ");
+	const report = step.finalText.trim() || "(no report)";
+	const error = step.stderr.trim() ? `\n\n#### Orchestration error\n\n${step.stderr.trim()}` : "";
+	return `### ${step.label}${location ? ` (${location})` : ""}\n\n${report}${error}`;
 }
 
 function loadTracker(cwd: string): { root: string; maps: WayfinderMap[]; tickets: Ticket[] } | null {
@@ -168,29 +176,53 @@ async function runTicket(
 
 	const relTicketPath = path.relative(cwd, ticket.path);
 
-	const implementResult = await runFreshPi(
+	const implementResult = await runHerdrPi(
 		`Implement the ticket at ${relTicketPath} (title: "${ticket.title}").`,
-		{ cwd, systemPrompt: IMPLEMENT_SYSTEM_PROMPT, model: options.model, signal, onProgress: (t) => onProgress("implement", t) },
+		{
+			cwd,
+			label: "implement",
+			ticketId: ticket.id,
+			systemPrompt: IMPLEMENT_SYSTEM_PROMPT,
+			model: options.model,
+			signal,
+			onProgress: (t) => onProgress("implement", t),
+		},
 	);
 	steps.push({
 		label: "implement",
 		exitCode: implementResult.exitCode,
 		finalText: implementResult.finalText,
 		aborted: implementResult.aborted,
+		stderr: implementResult.stderr,
+		agentName: implementResult.agentName,
+		paneId: implementResult.paneId,
+		tabId: implementResult.tabId,
 	});
 	if (implementResult.exitCode !== 0 || implementResult.aborted) {
 		return details;
 	}
 
-	const reviewResult = await runFreshPi(
+	const reviewResult = await runHerdrPi(
 		`Review the implementation of the ticket at ${relTicketPath} (title: "${ticket.title}"). Run "git diff" and "git status" first to see what changed.`,
-		{ cwd, systemPrompt: REVIEW_SYSTEM_PROMPT, model: options.model, signal, onProgress: (t) => onProgress("review", t) },
+		{
+			cwd,
+			label: "review",
+			ticketId: ticket.id,
+			systemPrompt: REVIEW_SYSTEM_PROMPT,
+			model: options.model,
+			signal,
+			onProgress: (t) => onProgress("review", t),
+		},
 	);
 	steps.push({
 		label: "review",
 		exitCode: reviewResult.exitCode,
 		finalText: reviewResult.finalText,
 		aborted: reviewResult.aborted,
+		stderr: reviewResult.stderr,
+		agentName: reviewResult.agentName,
+		paneId: reviewResult.paneId,
+		tabId: reviewResult.tabId,
 	});
 	if (reviewResult.exitCode !== 0 || reviewResult.aborted) {
 		return details;
@@ -204,7 +236,7 @@ async function runTicket(
 
 	// Resolve: append the review's report as the resolution, close the
 	// ticket, and gist it on the map's Decisions so far.
-	const resolutionBody = `Implemented and reviewed by \`wayfinder-work\` in isolated subprocesses.\n\n### Implementer report\n\n${implementResult.finalText.trim()}\n\n### Reviewer verdict\n\n${reviewResult.finalText.trim()}`;
+	const resolutionBody = `Implemented and reviewed by \`wayfinder-work\` in separate Herdr agents.\n\n### Implementer report\n\n${implementResult.finalText.trim()}\n\n### Reviewer verdict\n\n${reviewResult.finalText.trim()}`;
 	let ticketRaw = appendResolution(ticket.raw, resolutionBody);
 	ticketRaw = closeTicket(ticketRaw);
 	await fs.writeFile(ticket.path, ticketRaw, "utf-8");
@@ -230,7 +262,7 @@ const WayfinderWorkParams = Type.Object({
 	map: Type.Optional(
 		Type.String({ description: "Map reference or path, such as @.wayfinder/map-010-nz-ingest.md. Use it alone to select its frontier ticket." }),
 	),
-	model: Type.Optional(Type.String({ description: "Model to use for both the implement and review subprocesses." })),
+	model: Type.Optional(Type.String({ description: "Model to use for both the implement and review agents." })),
 });
 
 export default function (pi: ExtensionAPI) {
@@ -238,8 +270,8 @@ export default function (pi: ExtensionAPI) {
 		name: "wayfinder_work",
 		label: "Wayfinder Work",
 		description:
-			"Claim a wayfinder build ticket, implement it in a fresh pi subprocess with an isolated context, " +
-			"review that implementation in a second fresh subprocess, and close the ticket only if review passes.",
+			"Claim a wayfinder build ticket, implement it in a fresh Herdr-managed Pi agent, " +
+			"review that implementation in a second Herdr agent, and close the ticket only if review passes.",
 		promptSnippet: "Implement and review one wayfinder build ticket end to end",
 		promptGuidelines: [
 			'Use wayfinder_work to drive a "this map builds" wayfinder ticket through implementation and review, instead of implementing it inline.',
@@ -303,14 +335,14 @@ export default function (pi: ExtensionAPI) {
 				details.verdict === "pass"
 					? `Ticket ${details.ticketId} (${details.ticketTitle}) implemented, reviewed, and closed.`
 					: details.steps.some((s) => s.exitCode !== 0 || s.aborted)
-						? `Ticket ${details.ticketId} (${details.ticketTitle}) stopped early: a subprocess failed or was aborted.`
+						? `Ticket ${details.ticketId} (${details.ticketTitle}) stopped early: an agent failed or was aborted.`
 						: `Ticket ${details.ticketId} (${details.ticketTitle}) implemented but review returned FAIL. Left open and claimed for a human to look at.`;
 
 			return {
 				content: [
 					{
 						type: "text",
-						text: `${summary}\n\n${details.steps.map((s) => `### ${s.label}\n\n${s.finalText || "(no output)"}`).join("\n\n---\n\n")}`,
+						text: `${summary}\n\n${details.steps.map(formatStep).join("\n\n---\n\n")}`,
 					},
 				],
 				details,
@@ -319,7 +351,7 @@ export default function (pi: ExtensionAPI) {
 	});
 
 	pi.registerCommand("wayfinder-work", {
-		description: "Implement and review one wayfinder build ticket in fresh subprocesses (claim -> implement -> review -> resolve)",
+		description: "Implement and review one wayfinder build ticket in fresh Herdr agents (claim -> implement -> review -> resolve)",
 		handler: async (args, ctx) => {
 			const tracker = loadTracker(ctx.cwd);
 			if (!tracker) {
@@ -388,8 +420,8 @@ export default function (pi: ExtensionAPI) {
 			const map = tracker.maps.find((m) => m.id === ticket.parent);
 			const ok = await ctx.ui.confirm(
 				`Work ticket ${ticket.id}?`,
-				`${ticket.title}\n\nThis claims the ticket, runs an implementer in a fresh subprocess, ` +
-					`then a reviewer in a second fresh subprocess. The ticket closes only if review passes.`,
+				`${ticket.title}\n\nThis claims the ticket, opens an implementer in a fresh Herdr tab, ` +
+					`then opens a reviewer in a second tab. The ticket closes only if review passes.`,
 			);
 			if (!ok) return;
 
@@ -406,7 +438,7 @@ export default function (pi: ExtensionAPI) {
 				if (details.verdict === "pass") {
 					ctx.ui.notify(`Ticket ${ticket.id} (${ticket.title}) implemented, reviewed, and closed.`, "info");
 				} else if (details.steps.some((s) => s.exitCode !== 0 || s.aborted)) {
-					ctx.ui.notify(`Ticket ${ticket.id}: a subprocess failed or was aborted. Left claimed and open.`, "error");
+					ctx.ui.notify(`Ticket ${ticket.id}: an agent failed or was aborted. Left claimed and open.`, "error");
 				} else {
 					ctx.ui.notify(`Ticket ${ticket.id}: review returned FAIL. Implementation kept, ticket left open and claimed.`, "warning");
 				}
