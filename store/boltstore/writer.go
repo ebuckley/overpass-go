@@ -83,6 +83,16 @@ import (
 // the relation count. It is the smallest of the three by two orders of
 // magnitude, so it moves this ceiling very little — but whoever changes that
 // constant is changing this number, and must say so here.
+//
+// # The buffers are the floor of an ingest and not its total
+//
+// The 1.6 GB above is what the buffers hold. The peak heap of a whole
+// country-sized ingest was then measured at 5.6 GB (PLAN.md, "The five costs
+// of a country-sized store"), and the difference is real: recBuf grows by a
+// quarter, so a 0.95 GB buffer is 2.1 GB across a growth step, and encoded
+// elements are allocated faster than they are collected. Quote the 1.6 GB
+// for what the writer *keeps*, which is what writer_memory_test.go pins, and
+// the 5.6 GB for what an ingest costs a machine.
 
 // commitInterval is how many keys one write transaction holds before it
 // commits. It is a measured constant and is deliberately not a caller's

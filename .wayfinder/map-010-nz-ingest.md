@@ -35,11 +35,10 @@ extract in memory, and when the cost of reading the result is written down.
 - **The engine below is finished and must stay finished.** The 503 `engine`
   cases compare byte-for-byte against C++ output. Not one expected file may
   move.
-- **The spike is the gate.** Ticket
+- **The spike was the gate, and it is open.** Ticket
   [The five costs of a country-sized store](tickets/014-the-five-costs.md)
-  ends at a table, and the table is read before the ingest tickets start. If
-  a full node scan is much worse than the extrapolation, the next work is
-  spatial indexing and this map stops.
+  ended at a table, which is in `PLAN.md`. It said no cliff, so the ingest
+  tickets go ahead and spatial indexing stays off this map.
 
 ## Decisions so far
 
@@ -73,6 +72,17 @@ extract in memory, and when the cost of reading the result is written down.
   number it produces is read with its locality caveat: uniform-random ids
   give worse locality than real OSM data, so a good number is a lower bound
   and a bad one is not automatically a real failure.
+- [The five costs of a country-sized store](tickets/014-the-five-costs.md):
+  the gate, and it opens. No cliff — the four costs with an index behind
+  them are within a small factor of the baseline per element, and both
+  indexes beat the scans they replace by *more* at 56 M nodes than at
+  200,000: the city-sized box by 100 times, the upward recursion by 242. The
+  one bad number is the full node scan at 12.9 s, six times the
+  extrapolation and not a hundred, and it is the simplification already on
+  the record: no tile index, so every statement scans. The table is in
+  `PLAN.md` with its date and its machine, and every number of it is read
+  with the locality caveat above. The next work is the ingest of ticket 015
+  and not spatial indexing.
 
 ## Not yet specified
 

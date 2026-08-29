@@ -3548,3 +3548,148 @@ inside itself, so a way averaged 3.4 tags where the extract measures 3.2. The
 share is now a parameter beside its low/high pair, and a named constant per
 kind of element, because one literal shared by two averages is how this went
 wrong. The new mix case fails at 3.40 if the constant is put back.
+
+## The five costs of a country-sized store — done (2026-08-30)
+
+Ticket 014 of `.wayfinder/map-010-nz-ingest.md`, and the gate of that map. It
+adds no engine code and changes no answer: it fills a synthetic store of the
+size of New Zealand, measures the five costs which decide whether such a store
+is usable, and writes the table down here so that nobody measures it again.
+
+The measurement is `store/boltstore/scale_test.go`, beside
+`selectivity_test.go`, which is its prior art in every way — the subject is the
+cost, the timed half is skipped by `-short`, the tolerance is a ratio against a
+baseline measured in the same run and never an absolute time, and there is a
+deterministic half which needs no big store.
+
+### The table
+
+56.0 M nodes, 4.66 M ways, 49.5 k relations from `store/synth`, against the
+200,000-node baseline of `selectivity_test.go`. 2026-08-30, 12th Gen Intel
+Core i7-1260P, 16 threads, 30 GB of memory, NVMe, Go 1.25.5, Linux 7.0.
+Reproduced with:
+
+```sh
+OVERPASS_SCALE_NODES=55977205 OVERPASS_SCALE_DIR=/var/tmp/overpass-scale \
+    go test ./store/boltstore/ -run TestTheFiveCosts -timeout 4h -v
+```
+
+| cost | 200,000 nodes | 55,977,205 nodes | growth |
+|---|---|---|---|
+| 1 ingest, wall time | 0.626 s | 221.0 s | 353x |
+| 1 ingest, peak heap | 109 MB | 5,635 MB | 51.6x |
+| 1 file size | 36 MB | 6,976 MB | 193x |
+| 2 full node scan | 0.014 s | 12.894 s | 901x |
+| 2 per node | 72 ns | 230 ns | 3.2x |
+| 3 city-sized bbox | 0.4 ms, 381 nodes | 126 ms, 112,419 nodes | 318x |
+| 4 geometry, 2,000 ways | 0.016 s | 0.051 s | 3.1x |
+| 4 per node reference | 596 ns | 1,873 ns | 3.1x |
+| 5 recursion, 2,000 nodes, index | 0.003 s | 0.018 s | 6.4x |
+| 5 recursion, the full scan it replaces | 0.010 s | 4.440 s | 432x |
+| 5 index against scan | 3.6x | 242x | |
+
+**Read every number of that table with the locality caveat of `store/synth`.**
+A synthetic store has uniform-random ids and coordinates; real OSM data does
+not, because elements which are near each other were made at the same time and
+have nearby ids, and every read path here is a B+tree which rewards exactly
+that. So each figure is *pessimistic*: a good one is a lower bound on the real
+thing, and a bad one is not automatically a real failure.
+
+### What the table says
+
+**The two indexes both pay, and by a lot.** The city-sized box reads 112,419
+nodes in 126 ms where the full scan of the same store takes 12.9 s — 100 times
+better, and the cell index is the reason. The upward recursion is 242 times
+better than the scan of every way which it replaces, against 3.6 times at the
+baseline: the advantage of `way_by_node` *grows* with the store, which is what
+an index is for. Neither had been measured above 200,000 nodes before.
+
+**Random access has no cliff in it.** A geometry read is one tree descent per
+node reference, which was named the likeliest cliff. It is 1.87 µs per
+reference against 0.60 µs at the baseline — a factor of 3.1 for 280 times the
+data, which is the shape of a logarithm and not of a cliff. A way of 13.6
+references costs about 25 µs.
+
+**The full scan is the one number which is worse than the extrapolation, and
+it is the floor under every statement.** 12.9 s, where the extrapolation from
+the baseline gave about 2.1 s. The per-node cost is 230 ns against 72 ns, so
+it is not linear: at 7.0 GB the file no longer fits the page cache the
+baseline sat in, and a scan pays for the faults. Every statement full-scans
+and writes under `datatypes.UnindexedBucket`, so 12.9 s is the price of
+`node[amenity=cafe]` over a country with no bounding box.
+
+**The ingest costs more memory than the writer's stated ceiling.**
+`boltstore.Writer` prices its three index buffers at about 1.6 GB for New
+Zealand, plus one batch of dirty pages. The peak live heap measured is 5.6 GB.
+The buffers are the floor and not the total: `recBuf` grows by a quarter, so a
+0.95 GB buffer is 2.1 GB across a growth step, and the sampler sees encoded
+elements which are allocated faster than they are collected. It fits on a
+30 GB machine and it is nowhere near the 12 GB a `MemTransaction` of the same
+extract would need, which is what the streaming writer was for — but the
+ceiling in `writer.go` describes the buffers and not the process, and whoever
+reads it should know the difference. Measuring the gap and closing it is not
+on this map.
+
+**The file is 7.0 GB from a 402 MB extract**, about 17 times. Two thirds of it
+is the three index buckets, whose keys have no values: 56 M × 12 B, 63 M × 16 B
+and 0.5 M × 17 B are 1.6 GB of key bytes before bbolt's own page overhead.
+
+### The gate
+
+The table is what the map said it would end at, and it decides one thing:
+whether the next work is the ingest of ticket 015 or spatial indexing instead.
+
+Nothing here is a cliff. The four costs which have an index behind them are
+all within a small factor of the baseline per element, and both indexes beat
+the scans they replace by more at the country than at the baseline. The one
+bad number, the 12.9 s full scan, is the cost this rewrite already knew it had
+and wrote down as a simplification — there is no tile index, so a statement
+scans — and it is 6 times the extrapolation and not 100 times.
+
+### The shape of the measurement, and why each part of it is like that
+
+**The peak heap is sampled and not read twice.** The writer frees each index
+buffer as it writes it, so a reading taken at the end misses the moment all
+three were live. `heapSampler` reads `MemStats` every 100 ms in a goroutine and
+keeps the largest. It is a coarse interval on purpose: `ReadMemStats` stops
+the world, so a fine one would change what it measures. This is the one place
+in the repository where "peak" means the peak — `writer_memory_test.go`
+measures the *live* heap after a collection, because its subject is what the
+writer keeps and not what it touches.
+
+**The big size is an environment variable, and the default is 4 M nodes.**
+`OVERPASS_SCALE_NODES` names it and `OVERPASS_SCALE_DIR` says where the
+database goes. The country takes 4 minutes and 7 GB of disk, which is not
+something `go test ./...` may cost, so the default run is twenty times the
+baseline and takes 15 s. The country is the same code with a bigger number,
+which is the point of `synth.Scaled`. `OVERPASS_SCALE_DIR` exists because the
+default temporary directory is often a memory-backed filesystem, which
+measures the wrong thing and then fills up.
+
+**Costs 4 and 5 touch a fixed 2,000 elements at both sizes.** They are costs
+*per operation*, so the work must not grow with the store or the two columns
+are not comparable. Cost 5 runs the recursion twice in the same run over the
+same data — once through `boltstore.Tx`'s own `ParentIndex`, once through a
+wrapper which hides that interface so that `store.WaysByNode` takes its
+full-scan fallback — and fails if the two disagree on the count. A comparison
+against a scan measured on another machine or another day would be worthless.
+
+**The city-sized box is a share of the store and not a number of degrees.**
+`store/synth` spreads its nodes uniformly over the whole world, where real
+data is inside a country, so a box of Wellington's *degrees* names two nodes
+and measures nothing. The box is sized to name about 0.2 % of the store, which
+is about what a city is of a country extract, and it is slid west until it
+fits inside the valid longitude range — `store.WithinBbox` answers a box which
+crosses the antimeridian with `All()`, and a full scan reported under the name
+of a bbox would show the cell index as free while it did nothing at all.
+`TestTheCitySelectionIsSelective` is the deterministic half and pins exactly
+that, at both ends: the box must survive `WithinBbox`, and it must stay on the
+selective side of `nodesInBbox`'s bail-out.
+
+**The bars are loose and are on per-element costs.** The spike ends at a
+table, not at a threshold — a bar invented before the measurement is a bar
+argued past after it. What the three bars catch is a later change which puts a
+cliff back: the scan's cost per node may not grow by more than 6, the
+geometry read's cost per node reference by more than 10, and the `way_by_node`
+seek must beat the full scan it replaces at the big size. The measured figures
+are 3.2, 3.1 and 242 times better, so each bar has room on both sides.

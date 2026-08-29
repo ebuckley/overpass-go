@@ -3,7 +3,7 @@ id: 014
 title: "The five costs of a country-sized store"
 labels: [wayfinder:build]
 parent: 010
-status: open
+status: closed
 assignee:
 blocked-by: [013]
 ---
@@ -50,16 +50,51 @@ Source: `SPEC-nz-ingest.md`, "The scale test". User stories 1, 3–11.
 
 ## Acceptance criteria
 
-- [ ] All five costs measured at country scale and at 200,000 nodes
-- [ ] The five reported as one table, growth ratio and absolute figure both
-- [ ] The measurement lives in `store/boltstore` beside `selectivity_test.go`
-- [ ] The timed half is skipped by `go test -short`
-- [ ] Tolerances are ratios against a baseline measured in the same run
-- [ ] A deterministic half runs without the big store
-- [ ] The table is written into `PLAN.md` with the date and the machine
-- [ ] The locality caveat of ticket 013 is repeated where the table is read
-- [ ] `go build ./...`, `go vet ./...`, `go test ./...` clean
+- [x] All five costs measured at country scale and at 200,000 nodes —
+      56.0 M nodes through `synth.Country`, 221 s of ingest
+- [x] The five reported as one table, growth ratio and absolute figure both —
+      `report`, and the table is in `PLAN.md`
+- [x] The measurement lives in `store/boltstore` beside `selectivity_test.go` —
+      `scale_test.go`
+- [x] The timed half is skipped by `go test -short`
+- [x] Tolerances are ratios against a baseline measured in the same run. Cost
+      5 goes further and measures the scan it replaces in the same run too,
+      through a wrapper which hides `ParentIndex`
+- [x] A deterministic half runs without the big store —
+      `TestTheCitySelectionIsSelective`, which pins that the box of cost 3 is
+      neither refused by `store.WithinBbox` nor past the bail-out of
+      `nodesInBbox`. Either fault would report the cell index as free while
+      it did nothing
+- [x] The table is written into `PLAN.md` with the date and the machine
+- [x] The locality caveat of ticket 013 is repeated where the table is read —
+      in `PLAN.md`, in the file comment, and printed under the table itself
+- [x] `go build ./...`, `go vet ./...`, `go test ./...` clean
+
+## What the table said
+
+No cliff. The four costs with an index behind them are within a small factor
+of the baseline per element, and both indexes beat the scans they replace by
+*more* at the country than at the baseline — the city box by 100 times, the
+upward recursion by 242. The one bad number is the full node scan, 12.9 s
+against an extrapolation of 2.1 s, and it is the simplification this rewrite
+already records: there is no tile index, so every statement scans.
+
+Two things the spike found which were not on the list:
+
+- The ingest's peak heap is 5.6 GB, where `boltstore.Writer` prices its index
+  buffers at about 1.6 GB. The buffers are the floor and not the total —
+  `recBuf` grows by a quarter, and encoded elements are allocated faster than
+  they are collected. `writer.go` now says so.
+- The database is 7.0 GB from a 402 MB extract, about 17 times, two thirds of
+  it the three index buckets.
+
+**The gate opens.** The next work is the ingest of ticket 015 and not spatial
+indexing.
 
 ## Blocked by
 
 - [A country-sized source with no download and no network](013-synthetic-country.md)
+
+## Status
+
+Closed 2026-08-30. `PLAN.md`, "The five costs of a country-sized store".
