@@ -3693,3 +3693,50 @@ cliff back: the scan's cost per node may not grow by more than 6, the
 geometry read's cost per node reference by more than 10, and the `way_by_node`
 seek must beat the full scan it replaces at the big size. The measured figures
 are 3.2, 3.1 and 242 times better, so each bar has room on both sides.
+
+## The OSM PBF reader — done (2026-08-30)
+
+Ticket 015 of `.wayfinder/map-010-nz-ingest.md`. Package `store/pbf` reads the
+OSM PBF interchange format into a `store.Sink`, one primitive block at a time.
+It is a hand-written protobuf wire reader and adds no dependency: framing,
+varints, zigzag values, length-delimited fields and packed arrays are local,
+and `compress/zlib` supplies the compression used by Geofabrik files.
+
+`pbf.Read` returns the HeaderBlock's `osmosis_replication_timestamp` as an
+RFC 3339 `<meta osm_base>` stamp. This is the PBF analogue of `peekOSMBase` on
+the XML path. The command starts using it in ticket 016; this ticket keeps the
+format behind its own package and stops at the `store.Sink` seam.
+
+The reader handles raw and zlib blobs, dense and non-dense nodes, ways and
+relations. It applies block coordinate and date granularities even when those
+protobuf fields follow the primitive groups. Dense ids, coordinates,
+timestamps and user string ids, way node refs, and relation member ids take
+their specified delta walks. A hand-encoded fixture makes each risky shape on
+purpose and compares the result with `ReadOSMXML`, element by element and tag
+by tag. It also has a non-dense node, a repeated way node reference, every
+relation member type, non-default granularities after the groups, and corrupt
+and truncated inputs. A smoke read of the first 64 MB of the local
+Australia-Oceania PBF decoded 9,248,000 real dense nodes before the intentional
+limit returned `unexpected EOF`.
+
+### Divergences and drops
+
+- As `ReadOSMXML` does, the reader keeps version, timestamp and user, and drops
+  `uid`, `changeset`, `visible` and `action`: the current-version data model
+  has nowhere to put them. A PBF ChangeSet group is also ignored.
+- LZMA, obsolete bzip2, LZ4 and Zstandard blobs are not decoded. Geofabrik's
+  OSM PBF path uses zlib, which is the format this map names; another
+  compression data field gives an error instead of a partial successful read.
+- The optional per-reference coordinates of `LocationsOnWays` are ignored.
+  This engine builds a way geometry from its referenced nodes, and a
+  `WaySkeleton` has nowhere to keep a second copy of those coordinates.
+- A reader cannot undo calls already made to an arbitrary `store.Sink`. A
+  corrupt file therefore returns an error and can have written earlier
+  blocks. The all-or-nothing database guarantee belongs to the command: ticket
+  016 writes to a temporary path and renames it only after `Read` and the
+  sink's `Close` both succeed.
+
+The package holds the compressed blob and its decoded primitive block only for
+that block. It releases them before it reads the next one, so source memory
+never grows with the file. `go build ./...`, `go vet ./...`, and
+`go test ./...` are clean, including the 503 C++ engine cases.

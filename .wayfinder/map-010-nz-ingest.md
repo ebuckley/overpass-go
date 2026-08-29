@@ -83,6 +83,14 @@ extract in memory, and when the cost of reading the result is written down.
   `PLAN.md` with its date and its machine, and every number of it is read
   with the locality caveat above. The next work is the ingest of ticket 015
   and not spatial indexing.
+- [An OSM PBF file can be read into a sink](tickets/015-pbf-reader.md):
+  `store/pbf` is a hand-written protobuf wire reader with no new dependency.
+  It reads raw and zlib blobs, dense and non-dense nodes, ways and relations,
+  holds one primitive block, writes through `store.Sink`, and returns the
+  header's replication timestamp as the `osm_base` stamp. Its hand-encoded
+  dense fixture must equal the XML reader element by element and tag by tag;
+  unsupported compression and the fields this data model cannot hold are
+  recorded in `PLAN.md` and the package doc.
 
 ## Not yet specified
 

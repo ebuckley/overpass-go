@@ -3,7 +3,7 @@ id: 015
 title: "An OSM PBF file can be read into a sink"
 labels: [wayfinder:build]
 parent: 010
-status: open
+status: closed
 assignee:
 blocked-by: [014]
 ---
@@ -53,21 +53,21 @@ Source: `SPEC-nz-ingest.md`, "The PBF reader". User stories 19, 20, 21, 23,
 
 ## Acceptance criteria
 
-- [ ] The package reads blobs, dense nodes, non-dense nodes, ways and
+- [x] The package reads blobs, dense nodes, non-dense nodes, ways and
       relations into a `store.Sink`
-- [ ] No third-party dependency is added; `go.mod` gains nothing
-- [ ] It holds no more than one block
-- [ ] The replication timestamp of the header becomes the `<meta osm_base>`
+- [x] No third-party dependency is added; `go.mod` gains nothing
+- [x] It holds no more than one block
+- [x] The replication timestamp of the header becomes the `<meta osm_base>`
       stamp, as `peekOSMBase` does on the XML path
-- [ ] `uid`, `changeset`, `visible` and `action` are dropped, and the doc
+- [x] `uid`, `changeset`, `visible` and `action` are dropped, and the doc
       comment says so
-- [ ] A hand-encoded fixture and the same data as OSM XML give two equal
+- [x] A hand-encoded fixture and the same data as OSM XML give two equal
       in-memory stores. The fixture contains: a dense block of several
       nodes, a node with tags and a node without, a way which names one node
       twice, and a relation with a member of each of the three types
-- [ ] A truncated or corrupt file gives an error and not a partial store
-- [ ] `go build ./...`, `go vet ./...`, `go test ./...` clean
-- [ ] A `PLAN.md` status entry, with every divergence written down
+- [x] A truncated or corrupt file gives an error and not a partial store
+- [x] `go build ./...`, `go vet ./...`, `go test ./...` clean
+- [x] A `PLAN.md` status entry, with every divergence written down
 
 ## Blocked by
 
