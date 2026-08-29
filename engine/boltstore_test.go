@@ -80,9 +80,13 @@ func boltFixture(t *testing.T) store.Transaction {
 	return boltTx
 }
 
-// TestMain closes the shared fixture and removes its directory. It exists
-// only for that: a read transaction holds bbolt's mmap open, so leaving one
-// behind would keep the file from being reclaimed for the length of the run.
+// TestMain closes the shared file-backed fixtures and removes their
+// directories. It exists only for that: a read transaction holds bbolt's
+// mmap open, so leaving one behind would keep the file from being reclaimed
+// for the length of the run.
+//
+// There are two such fixtures now: this file's, built by boltstore.Create,
+// and writer_test.go's, built by the streaming writer.
 func TestMain(m *testing.M) {
 	code := m.Run()
 	if boltTx != nil {
@@ -94,6 +98,7 @@ func TestMain(m *testing.M) {
 	if boltDir != "" {
 		os.RemoveAll(boltDir)
 	}
+	closeStreamedFixture()
 	os.Exit(code)
 }
 
@@ -154,37 +159,7 @@ func boltRunXML(src string, tx store.Transaction, w *strings.Builder, opts engin
 func TestBoltUnitCases(t *testing.T) {
 	tx := boltFixture(t)
 
-	var queryCases []unitCase
-	queryCases = append(queryCases, queryTagCases...)
-	queryCases = append(queryCases, queryBboxCases...)
-	queryCases = append(queryCases, queryRegexCases...)
-	queryCases = append(queryCases, queryMultiBboxCases...)
-	queryCases = append(queryCases, queryFilterCases...)
-	queryCases = append(queryCases, queryPreviousElementCases...)
-	queryCases = append(queryCases, queryRecurseCases...)
-	queryCases = append(queryCases, queryRoleRecurseCases...)
-	queryCases = append(queryCases, queryIDCases...)
-	queryCases = append(queryCases, queryCntLinkCases...)
-	queryCases = append(queryCases, queryAroundCases...)
-
-	for _, driver := range []struct {
-		name  string
-		cases []unitCase
-	}{
-		{"around", aroundCases},
-		{"bbox_query", bboxQueryCases},
-		{"complete", completeCases},
-		{"convert", convertCases},
-		{"difference", differenceCases},
-		{"foreach", foreachCases},
-		{"if", ifCases},
-		{"make", makeCases},
-		{"polygon_query", polygonQueryCases},
-		{"print", printCases},
-		{"query", queryCases},
-		{"recurse", recurseCases},
-		{"union", unionCases},
-	} {
+	for _, driver := range unitDrivers() {
 		t.Run(driver.name, func(t *testing.T) {
 			for _, tc := range driver.cases {
 				name := driver.name + "_" + strconv.Itoa(tc.n)

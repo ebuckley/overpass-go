@@ -171,20 +171,36 @@ func Save(w io.Writer, m *MemTransaction, osmBase string) error {
 	return nil
 }
 
-// Load reads a snapshot Save wrote, and reports the <meta osm_base> stamp it
-// carries. An uncompressed snapshot is accepted too.
+// Load reads a snapshot Save wrote into a MemTransaction, and reports the
+// <meta osm_base> stamp it carries. An uncompressed snapshot is accepted
+// too.
+//
+// It is ReadSnapshot into a MemTransaction, and it is the convenient form
+// when the extract fits in memory. A caller which cannot hold its extract
+// calls ReadSnapshot with a Sink of its own.
+func Load(r io.Reader) (*MemTransaction, string, error) {
+	m := NewMemTransaction()
+	base, err := ReadSnapshot(r, m)
+	if err != nil {
+		return nil, "", err
+	}
+	return m, base, nil
+}
+
+// ReadSnapshot reads a snapshot Save wrote into a Sink, one element at a
+// time, and reports the <meta osm_base> stamp it carries.
 //
 // The counts in the header are checked against what the stream actually
 // holds: a truncated file is the failure this format is most likely to meet,
 // and without the check it would load as a smaller extract and give a wrong
 // answer quietly.
-func Load(r io.Reader) (*MemTransaction, string, error) {
+func ReadSnapshot(r io.Reader, sink Sink) (string, error) {
 	buffered := bufio.NewReader(r)
 	var in io.Reader = buffered
 	if head, err := buffered.Peek(2); err == nil && head[0] == gzipMagic[0] && head[1] == gzipMagic[1] {
 		zr, err := gzip.NewReader(buffered)
 		if err != nil {
-			return nil, "", fmt.Errorf("reading the snapshot: %w", err)
+			return "", fmt.Errorf("reading the snapshot: %w", err)
 		}
 		defer zr.Close()
 		in = zr
@@ -193,40 +209,39 @@ func Load(r io.Reader) (*MemTransaction, string, error) {
 
 	var header snapHeader
 	if err := dec.Decode(&header); err != nil {
-		return nil, "", fmt.Errorf("reading the snapshot header: %w", err)
+		return "", fmt.Errorf("reading the snapshot header: %w", err)
 	}
 	if header.Magic != snapshotMagic {
-		return nil, "", fmt.Errorf("not a store snapshot: magic %q", header.Magic)
+		return "", fmt.Errorf("not a store snapshot: magic %q", header.Magic)
 	}
 	if header.Version != snapshotVersion {
-		return nil, "", fmt.Errorf("snapshot version %d, want %d", header.Version, snapshotVersion)
+		return "", fmt.Errorf("snapshot version %d, want %d", header.Version, snapshotVersion)
 	}
 
-	m := NewMemTransaction()
 	for i := 0; i < header.Nodes; i++ {
 		var rec snapNode
 		if err := dec.Decode(&rec); err != nil {
-			return nil, "", fmt.Errorf("reading node %d of %d: %w", i+1, header.Nodes, err)
+			return "", fmt.Errorf("reading node %d of %d: %w", i+1, header.Nodes, err)
 		}
-		m.PutNode(datatypes.NodeSkeleton{ID: datatypes.ObjectID(rec.ID), Version: rec.Version,
+		sink.PutNode(datatypes.NodeSkeleton{ID: datatypes.ObjectID(rec.ID), Version: rec.Version,
 			Lat: rec.Lat, Lon: rec.Lon, Tags: tagsOf(rec.Tags), User: rec.User, Timestamp: rec.Timestamp})
 	}
 	for i := 0; i < header.Ways; i++ {
 		var rec snapWay
 		if err := dec.Decode(&rec); err != nil {
-			return nil, "", fmt.Errorf("reading way %d of %d: %w", i+1, header.Ways, err)
+			return "", fmt.Errorf("reading way %d of %d: %w", i+1, header.Ways, err)
 		}
 		way := datatypes.WaySkeleton{ID: datatypes.ObjectID(rec.ID), Version: rec.Version,
 			Tags: tagsOf(rec.Tags), User: rec.User, Timestamp: rec.Timestamp}
 		for _, ref := range rec.NodeRefs {
 			way.NodeRefs = append(way.NodeRefs, datatypes.ObjectID(ref))
 		}
-		m.PutWay(way)
+		sink.PutWay(way)
 	}
 	for i := 0; i < header.Relations; i++ {
 		var rec snapRelation
 		if err := dec.Decode(&rec); err != nil {
-			return nil, "", fmt.Errorf("reading relation %d of %d: %w", i+1, header.Relations, err)
+			return "", fmt.Errorf("reading relation %d of %d: %w", i+1, header.Relations, err)
 		}
 		rel := datatypes.RelationSkeleton{ID: datatypes.ObjectID(rec.ID), Version: rec.Version,
 			Tags: tagsOf(rec.Tags), User: rec.User, Timestamp: rec.Timestamp}
@@ -234,9 +249,9 @@ func Load(r io.Reader) (*MemTransaction, string, error) {
 			rel.Members = append(rel.Members, datatypes.RelationMember{
 				Type: mem.Type, Ref: datatypes.ObjectID(mem.Ref), Role: mem.Role})
 		}
-		m.PutRelation(rel)
+		sink.PutRelation(rel)
 	}
-	return m, header.OSMBase, nil
+	return header.OSMBase, nil
 }
 
 // snapTags converts a skeleton's tag map to the wire form, in ascending key

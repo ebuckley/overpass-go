@@ -24,17 +24,35 @@ import (
 // version/timestamp/user metadata Phase 7 added. Notably ignored are `uid`
 // and `changeset` (there is nowhere to put them — see output's package doc)
 // and `visible`/`action` (no version history).
+//
+// It is ReadOSMXML into a MemTransaction, and it is the convenient form when
+// the extract fits in memory, which is every test in this repository. A
+// caller which cannot hold its extract calls ReadOSMXML with a Sink of its
+// own.
 func LoadOSMXML(r io.Reader) (*MemTransaction, error) {
 	tx := NewMemTransaction()
+	if err := ReadOSMXML(r, tx); err != nil {
+		return nil, err
+	}
+	return tx, nil
+}
+
+// ReadOSMXML reads an OSM XML file into a Sink, one element at a time. The
+// memory it uses is the memory of one element, so an extract which is bigger
+// than memory can still be read.
+//
+// It drops the same four fields LoadOSMXML documents, because it is the same
+// reader: uid, changeset, visible and action.
+func ReadOSMXML(r io.Reader, sink Sink) error {
 	dec := xml.NewDecoder(r)
 
 	for {
 		tok, err := dec.Token()
 		if err == io.EOF {
-			return tx, nil
+			return nil
 		}
 		if err != nil {
-			return nil, err
+			return err
 		}
 
 		start, ok := tok.(xml.StartElement)
@@ -46,29 +64,29 @@ func LoadOSMXML(r io.Reader) (*MemTransaction, error) {
 		case "node":
 			var n xmlNode
 			if err := dec.DecodeElement(&n, &start); err != nil {
-				return nil, err
+				return err
 			}
 			skel := datatypes.NodeSkeleton{ID: datatypes.ObjectID(n.ID), Lat: n.Lat, Lon: n.Lon,
 				Tags: tagMap(n.Tags)}
 			applyMeta(&skel.Version, &skel.Timestamp, &skel.User, n.Version, n.Timestamp, n.User)
-			tx.PutNode(skel)
+			sink.PutNode(skel)
 
 		case "way":
 			var w xmlWay
 			if err := dec.DecodeElement(&w, &start); err != nil {
-				return nil, err
+				return err
 			}
 			skel := datatypes.WaySkeleton{ID: datatypes.ObjectID(w.ID), Tags: tagMap(w.Tags)}
 			for _, nd := range w.Nds {
 				skel.NodeRefs = append(skel.NodeRefs, datatypes.ObjectID(nd.Ref))
 			}
 			applyMeta(&skel.Version, &skel.Timestamp, &skel.User, w.Version, w.Timestamp, w.User)
-			tx.PutWay(skel)
+			sink.PutWay(skel)
 
 		case "relation":
 			var rel xmlRelation
 			if err := dec.DecodeElement(&rel, &start); err != nil {
-				return nil, err
+				return err
 			}
 			skel := datatypes.RelationSkeleton{ID: datatypes.ObjectID(rel.ID), Tags: tagMap(rel.Tags)}
 			for _, m := range rel.Members {
@@ -76,7 +94,7 @@ func LoadOSMXML(r io.Reader) (*MemTransaction, error) {
 					Type: m.Type, Ref: datatypes.ObjectID(m.Ref), Role: m.Role})
 			}
 			applyMeta(&skel.Version, &skel.Timestamp, &skel.User, rel.Version, rel.Timestamp, rel.User)
-			tx.PutRelation(skel)
+			sink.PutRelation(skel)
 		}
 	}
 }

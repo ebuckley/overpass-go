@@ -81,6 +81,52 @@ func (tc unitCase) source() (src string, xml bool) {
 	return tc.ql, false
 }
 
+// unitDriver is one C++ statement driver: its name, which is also the
+// prefix of its expected files, and every case of it.
+type unitDriver struct {
+	name  string
+	cases []unitCase
+}
+
+// unitDrivers is the whole per-statement corpus in one list.
+//
+// Each driver has its own file here, and each of those files runs its own
+// cases against the in-memory fixture. This list exists for the *other*
+// runs of the same corpus — one per backend — which must all run the same
+// cases and would otherwise each hold their own copy of the list. There are
+// two of them now (boltstore_test.go and writer_test.go), and the second
+// one is what made a copy a thing to remove.
+func unitDrivers() []unitDriver {
+	var queryCases []unitCase
+	queryCases = append(queryCases, queryTagCases...)
+	queryCases = append(queryCases, queryBboxCases...)
+	queryCases = append(queryCases, queryRegexCases...)
+	queryCases = append(queryCases, queryMultiBboxCases...)
+	queryCases = append(queryCases, queryFilterCases...)
+	queryCases = append(queryCases, queryPreviousElementCases...)
+	queryCases = append(queryCases, queryRecurseCases...)
+	queryCases = append(queryCases, queryRoleRecurseCases...)
+	queryCases = append(queryCases, queryIDCases...)
+	queryCases = append(queryCases, queryCntLinkCases...)
+	queryCases = append(queryCases, queryAroundCases...)
+
+	return []unitDriver{
+		{"around", aroundCases},
+		{"bbox_query", bboxQueryCases},
+		{"complete", completeCases},
+		{"convert", convertCases},
+		{"difference", differenceCases},
+		{"foreach", foreachCases},
+		{"if", ifCases},
+		{"make", makeCases},
+		{"polygon_query", polygonQueryCases},
+		{"print", printCases},
+		{"query", queryCases},
+		{"recurse", recurseCases},
+		{"union", unionCases},
+	}
+}
+
 // runUnitCases runs every case of one driver against the shared dataset.
 // exec is the driver name ("recurse"), which is also the expected files'
 // prefix.

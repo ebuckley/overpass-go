@@ -1,0 +1,80 @@
+---
+id: 010
+title: "Map: the New Zealand slice"
+labels: [wayfinder:map]
+status: open
+---
+
+# Map: the New Zealand slice
+
+## Destination
+
+A person downloads `new-zealand-latest.osm.pbf` from Geofabrik, runs one
+command, and gets a database. Memory grows with one element and not with the
+file. The person then queries that database with the same `cmd/overpass` and
+the same flags they use today, and gets the document the engine gives from
+any other data source.
+
+```sh
+overpass -data new-zealand-latest.osm.pbf -index nz.db
+overpass -data nz.db 'node[amenity=cafe](-41.30,174.76,-41.28,174.79); out;'
+```
+
+Reached when that pair of commands works on a machine which cannot hold the
+extract in memory, and when the cost of reading the result is written down.
+
+## Notes
+
+- **The spec is `SPEC-nz-ingest.md`** in the repository root. It holds the
+  measurements, the user stories and the decisions. These tickets do not
+  repeat it; each one names the sections it is built from.
+- **This map builds.** map-001 plans and hands off; this map is the other
+  kind. Tickets carry `wayfinder:build`, which is new vocabulary here.
+- **`PLAN.md` is the record.** Each ticket writes its own status entry when
+  it closes. There is no separate documentation ticket.
+- **The engine below is finished and must stay finished.** The 503 `engine`
+  cases compare byte-for-byte against C++ output. Not one expected file may
+  move.
+- **The spike is the gate.** Ticket
+  [The five costs of a country-sized store](tickets/014-the-five-costs.md)
+  ends at a table, and the table is read before the ingest tickets start. If
+  a full node scan is much worse than the extrapolation, the next work is
+  spatial indexing and this map stops.
+
+## Decisions so far
+
+<!-- one line per closed ticket, then zoom the link -->
+
+- [Name the destination](map-010-nz-ingest.md): ingest of a country-sized
+  extract, which map-001 named as "planned elsewhere". One new format, the
+  one Geofabrik publishes. The scale question is asked first and answered
+  with a measurement, not with a threshold argued after the fact.
+
+## Not yet specified
+
+- **A tile index, and any change to how a statement scans.** Every statement
+  full-scans and writes under `datatypes.UnindexedBucket`. This is the work
+  which ticket 014 may promote to first place, and it is not on this map yet.
+- **A better wide-bbox read path.** `store/boltstore` gives up on the cell
+  index when it names more than a quarter of the nodes. The cursor-and-skip
+  fix is recorded in `PLAN.md` for whoever needs it.
+- **The prepared area database.** `area[name=…]` is the most common Overpass
+  idiom and it finds nothing here. A country-sized store makes the absence
+  visible; closing it is a different destination.
+
+## Out of scope
+
+- **The global `[bbox:…]` defect.** It is real, and a country-sized store is
+  what makes it reachable, but it touches five statement-layer packages and
+  no storage code. It is a ticket on map-001:
+  [The settings bbox is parsed and then ignored](tickets/017-global-bbox.md).
+- **Every other reader.** O5M, GeoJSON, a download inside the command.
+- **Updates.** The store is written once and then only read, which is the
+  assumption the whole storage seam is built on. Minute diffs and a write
+  path beside readers are a different destination.
+- **The real 402 MB extract as a test.** It changes every week and it needs
+  the network. What it would prove, `PLAN.md` records better.
+- **The four recorded absences**: no `uid` or `changeset`, no version
+  history, no prepared area database, no JSON or CSV output. This work
+  records what a country-sized store adds to the list; it closes none of
+  them.
