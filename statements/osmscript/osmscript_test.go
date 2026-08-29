@@ -189,7 +189,7 @@ func TestSubstatementsExecuteInOrder(t *testing.T) {
 	}
 }
 
-func TestDeferredAttributesAcceptedWithoutError(t *testing.T) {
+func TestGlobalBboxAndDeferredAttributesAreAccepted(t *testing.T) {
 	gs := newGS()
 	attrs := map[string]string{
 		"bbox":          "10,10,20,20",
@@ -201,9 +201,36 @@ func TestDeferredAttributesAcceptedWithoutError(t *testing.T) {
 	}
 	s := New(1, attrs, gs)
 	if gs.Errors.HasStaticError() {
-		t.Fatalf("unexpected static errors constructing with deferred attributes set: %v", gs.Errors.StaticErrors())
+		t.Fatalf("unexpected static errors constructing with attributes set: %v", gs.Errors.StaticErrors())
+	}
+	if gs.GlobalBBox == nil || *gs.GlobalBBox != (statement.Bbox{South: 10, West: 10, North: 20, East: 20}) {
+		t.Fatalf("global bbox was not parsed: %+v", gs.GlobalBBox)
 	}
 
 	rman := resource.NewManager(resource.Limits{}, gs.Errors, nil)
 	s.Execute(rman) // must not panic
+}
+
+func TestGlobalBboxValidationMessages(t *testing.T) {
+	for _, tc := range []struct {
+		value     string
+		want      string
+		installed bool
+	}{
+		{"1,2,3", "A bounding box needs four comma-separated values.", true},
+		{"-91,2,3,4", "Latitudes in bounding boxes must be between -90.0 and 90.0.", false},
+		{"1,-181,3,4", "Longitudes in bounding boxes must be between -180.0 and 180.0.", false},
+	} {
+		t.Run(tc.value, func(t *testing.T) {
+			gs := newGS()
+			New(1, map[string]string{"bbox": tc.value}, gs)
+			errs := gs.Errors.StaticErrors()
+			if len(errs) != 1 || errs[0] != tc.want {
+				t.Fatalf("want [%q], got %q", tc.want, errs)
+			}
+			if (gs.GlobalBBox != nil) != tc.installed {
+				t.Fatalf("bbox installed=%t, want %t: %+v", gs.GlobalBBox != nil, tc.installed, gs.GlobalBBox)
+			}
+		})
+	}
 }

@@ -254,12 +254,14 @@ loop:
 
 	switch {
 	case len(clauses) == 0 && len(subtrees) == 0:
-		// This rewrite has no global-bbox-limitation concept (statements/
-		// query's documented Phase 3 simplification), so the C++'s
-		// `parsed_query.get_global_bbox_limitation().valid()` branch is
-		// always false here -- an empty query is always an error.
 		if from == "" {
-			gs.Errors.AddStaticError("An empty query is not allowed")
+			// A global bbox is itself enough to make this query non-empty
+			// (map_ql_parser.cc:1176-1186). The query constructor injects it.
+			if gs.GlobalBBox != nil && gs.GlobalBBox.Valid() {
+				stmt = statement.Create("query", lineNr, map[string]string{"type": typ, "into": into}, gs)
+			} else {
+				gs.Errors.AddStaticError("An empty query is not allowed")
+			}
 		} else if typ == "" {
 			stmt = statement.Create("item", lineNr, map[string]string{"from": from, "into": into}, gs)
 		} else {

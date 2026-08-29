@@ -16,10 +16,6 @@
 //
 // Documented simplifications (deliberate, not accidental):
 //
-//   - No global bbox injection from `<osm-script bbox="...">`
-//     (global_bbox_statement in query.cc). statement.GlobalSettings has no
-//     GlobalBbox concept yet — tracked for when osm-script (phase 8) adds
-//     one.
 //   - The key_union OR-merge-per-key quirk (query.cc:474-483, where several
 //     positive has-kv clauses on the *same* key get OR'd together rather
 //     than AND'd — an artifact of the tile-indexed tag scan) is NOT
@@ -64,10 +60,12 @@ package query
 import (
 	"regexp"
 	"slices"
+	"strconv"
 
 	"overpass-go/datatypes"
 	"overpass-go/resource"
 	"overpass-go/statement"
+	"overpass-go/statements/bboxquery"
 	"overpass-go/store"
 )
 
@@ -331,6 +329,9 @@ type Statement struct {
 
 // New constructs a query statement. Bad attributes are recorded as static
 // errors on gs.Errors; construction always finishes normally (§1.1).
+//
+// It also ports query.cc:86-89: when the root installed a valid global bbox,
+// New builds the equivalent bbox-query and adds only its query constraint.
 func New(lineNumber int, attributes map[string]string, gs *statement.GlobalSettings) statement.Statement {
 	full := map[string]string{"into": "_", "type": ""}
 	statement.EvalAttributesArray("query", full, attributes, gs.Errors)
@@ -361,7 +362,24 @@ func New(lineNumber int, attributes map[string]string, gs *statement.GlobalSetti
 		gs.Errors.AddStaticError(`For the attribute "type" of the element "query" the only allowed values are "node", "way", "relation", "nwr", "nw", "wr", "nr", or "area".`)
 	}
 
+	// Query_Statement injects the root's global bbox as a bbox-query
+	// constraint (query.cc:86-89). It is not a substatement, so it limits this
+	// query but has no standalone execution or output effect.
+	if bbox := gs.GlobalBBox; bbox != nil && bbox.Valid() {
+		global := bboxquery.New(lineNumber, map[string]string{
+			"s": formatCoord(bbox.South),
+			"w": formatCoord(bbox.West),
+			"n": formatCoord(bbox.North),
+			"e": formatCoord(bbox.East),
+		}, gs)
+		s.constraints = append(s.constraints, global.QueryConstraint())
+	}
+
 	return s
+}
+
+func formatCoord(v float64) string {
+	return strconv.FormatFloat(v, 'g', -1, 64)
 }
 
 func (s *Statement) Name() string       { return "query" }
@@ -418,9 +436,8 @@ func (s *Statement) AddStatement(child statement.Statement, text string) {
 // collection (step 1), id-restrict-or-full-scan (step 2), FilterCheap (step
 // 3), the AND'd has-kv tag predicate (step 4), FilterExpensive (step 5),
 // then unions the type's working set into the overall result (step 6). See
-// the package doc comment for what's deliberately not ported from
-// query.cc's execute() (chunked streaming, "filters too weak", closed-way
-// filtering, global bbox injection).
+// the package doc comment for what is deliberately not ported from
+// query.cc's execute() (chunked streaming and "filters too weak").
 func (s *Statement) Execute(rman *resource.Manager) {
 	result := datatypes.NewSet()
 	txn := rman.Transaction()

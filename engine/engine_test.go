@@ -59,6 +59,102 @@ func TestRunQLWrapsThePayloadInAWholeDocument(t *testing.T) {
 // languages meet: the XML spelling of the query above produces the same
 // document, byte for byte. Everything after the parse is shared code, so this
 // is the whole of what RunXML adds.
+func TestGlobalBboxLimitsQueriesOnBothFrontEnds(t *testing.T) {
+	tests := []struct {
+		name        string
+		withBBox    string
+		withoutBBox string
+		run         func(string, store.Transaction, *strings.Builder) (*engine.Result, error)
+	}{
+		{
+			name:        "QL",
+			withBBox:    `[bbox:50.9,6.9,51.1,7.1];node[amenity]; out ids;`,
+			withoutBBox: `node[amenity]; out ids;`,
+			run: func(src string, tx store.Transaction, out *strings.Builder) (*engine.Result, error) {
+				return engine.RunQL(src, tx, out, engine.Options{Timestamp: "test-stamp"})
+			},
+		},
+		{
+			name: "XML",
+			withBBox: `<osm-script bbox="50.9,6.9,51.1,7.1">` +
+				`<query type="node"><has-kv k="amenity"/></query><print mode="ids_only"/></osm-script>`,
+			withoutBBox: `<osm-script><query type="node"><has-kv k="amenity"/></query>` +
+				`<print mode="ids_only"/></osm-script>`,
+			run: func(src string, tx store.Transaction, out *strings.Builder) (*engine.Result, error) {
+				return engine.RunXML(src, tx, out, engine.Options{Timestamp: "test-stamp"})
+			},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var withOutput, withoutOutput strings.Builder
+			withResult, err := tc.run(tc.withBBox, smallStore(), &withOutput)
+			if err != nil {
+				t.Fatal(err)
+			}
+			withoutResult, err := tc.run(tc.withoutBBox, smallStore(), &withoutOutput)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if withResult.Errors.HasStaticError() || withoutResult.Errors.HasStaticError() {
+				t.Fatalf("static errors: with=%v without=%v", withResult.Errors.StaticErrors(), withoutResult.Errors.StaticErrors())
+			}
+			withNodes := withResult.Manager.GetSet("_").Nodes[datatypes.UnindexedBucket]
+			withoutNodes := withoutResult.Manager.GetSet("_").Nodes[datatypes.UnindexedBucket]
+			if len(withNodes) != 1 || withNodes[0].ID != 1 {
+				t.Fatalf("bbox query returned %+v, want node 1", withNodes)
+			}
+			if len(withNodes) >= len(withoutNodes) {
+				t.Fatalf("bbox query returned %d nodes; query without bbox returned %d", len(withNodes), len(withoutNodes))
+			}
+			if strings.Contains(withOutput.String(), "<bounds") {
+				t.Fatalf("global bbox printed a top-level bounds element:\n%s", withOutput.String())
+			}
+		})
+	}
+}
+
+func TestGlobalBboxDoesNotLimitStandaloneStatements(t *testing.T) {
+	tests := []struct {
+		name string
+		run  func(*strings.Builder) (*engine.Result, error)
+	}{
+		{
+			name: "QL",
+			run: func(out *strings.Builder) (*engine.Result, error) {
+				return engine.RunQL(`[bbox:50.9,6.9,51.1,7.1];node(3); out ids;`,
+					smallStore(), out, engine.Options{})
+			},
+		},
+		{
+			name: "XML",
+			run: func(out *strings.Builder) (*engine.Result, error) {
+				return engine.RunXML(`<osm-script bbox="50.9,6.9,51.1,7.1">`+
+					`<id-query type="node" ref="3"/><print mode="ids_only"/></osm-script>`,
+					smallStore(), out, engine.Options{})
+			},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var out strings.Builder
+			result, err := tc.run(&out)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if result.Errors.HasStaticError() {
+				t.Fatalf("static errors: %v", result.Errors.StaticErrors())
+			}
+			nodes := result.Manager.GetSet("_").Nodes[datatypes.UnindexedBucket]
+			if len(nodes) != 1 || nodes[0].ID != 3 {
+				t.Fatalf("global bbox changed a standalone statement result: %+v", nodes)
+			}
+		})
+	}
+}
+
 func TestRunXMLIsTheSameRunThroughTheOtherFrontDoor(t *testing.T) {
 	want, _, err := runQL(t, `node[amenity=cafe]; out ids;`)
 	if err != nil {

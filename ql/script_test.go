@@ -98,8 +98,22 @@ func TestSettingsHeaderMaxsizeWithSuffix(t *testing.T) {
 }
 
 func TestSettingsHeaderBbox(t *testing.T) {
-	_, gs := parseScript(`[bbox:50.1,7.1,50.2,7.2];out;`)
+	tx := store.NewMemTransaction()
+	tx.PutNode(datatypes.NodeSkeleton{ID: 1, Lat: 50.15, Lon: 7.15})
+	tx.PutNode(datatypes.NodeSkeleton{ID: 2, Lat: 60, Lon: 7.15})
+
+	root, gs := parseScript(`[bbox:50.1,7.1,50.2,7.2];node;`)
 	requireNoStaticErrors(t, gs)
+	if gs.GlobalBBox == nil || !gs.GlobalBBox.Valid() {
+		t.Fatalf("settings bbox was not installed: %+v", gs.GlobalBBox)
+	}
+
+	rman := resource.NewManager(resource.Limits{}, gs.Errors, tx)
+	root.Execute(rman)
+	nodes := rman.GetSet("_").Nodes[datatypes.UnindexedBucket]
+	if len(nodes) != 1 || nodes[0].ID != 1 {
+		t.Fatalf("global bbox returned %+v, want node 1", nodes)
+	}
 }
 
 func TestSettingsHeaderDiffBecomesFromAndDate(t *testing.T) {

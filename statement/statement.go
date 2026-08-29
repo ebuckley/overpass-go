@@ -12,11 +12,25 @@ import (
 	"overpass-go/resource"
 )
 
+// Bbox is a latitude and longitude bounding box. It is the Go form of
+// Bbox_Double in core/geometry.h:45-65.
+type Bbox struct {
+	South, West, North, East float64
+}
+
+// Valid ports Bbox_Double::valid (core/geometry.h:51-55). West may be greater
+// than East when the box crosses the date line.
+func (b Bbox) Valid() bool {
+	return b.South >= -90 && b.South <= b.North && b.North <= 90 &&
+		b.West >= -180 && b.West <= 180 && b.East >= -180 && b.East <= 180
+}
+
 // GlobalSettings is the per-query context threaded through every statement
-// constructor (Parsed_Query in the C++ engine): today just the shared
-// ErrorOutput. Later phases (bbox, timestamp/diff config) extend this.
+// constructor (Parsed_Query in the C++ engine). GlobalBBox is nil when the
+// root statement did not set a query-wide bbox.
 type GlobalSettings struct {
-	Errors *diagnostics.ErrorOutput
+	Errors     *diagnostics.ErrorOutput
+	GlobalBBox *Bbox
 }
 
 // Statement is the required virtual surface from statement.h. Execute is the

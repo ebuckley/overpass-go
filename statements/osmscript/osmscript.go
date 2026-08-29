@@ -12,15 +12,12 @@
 //   - Output_Handler_Parser and the resulting global-output-handler wiring —
 //     no output-handler subsystem exists in this rewrite (see statements/print's
 //     package doc for the matching gap on the output side).
-//   - global_settings.set_global_bbox — statements/query's package doc
-//     already documents the missing GlobalSettings seam for a global bbox.
 //
-// "bbox", "output", "output-config", "date", "from", "augmented" are still
+// "output", "output-config", "date", "from", and "augmented" are still
 // accepted as plain string attributes (so a real query using them doesn't
 // spuriously fail to parse with an "unknown attribute" error), but their
 // contents are not validated beyond being present as strings, and they are
 // not wired to any behavior:
-//   - bbox needs the global-bbox-injection seam noted above.
 //   - output/output-config need an output-handler subsystem that doesn't
 //     exist anywhere in this rewrite.
 //   - date/from/augmented need diff-mode infrastructure that doesn't exist —
@@ -29,6 +26,7 @@ package osmscript
 
 import (
 	"strconv"
+	"strings"
 	"time"
 
 	"overpass-go/resource"
@@ -79,10 +77,51 @@ func New(lineNumber int, attributes map[string]string, gs *statement.GlobalSetti
 	}
 	s.elementLimit = uint64(elementLimit)
 
-	// bbox/output/output-config/date/from/augmented: accepted, unvalidated,
-	// unwired — see package doc.
+	if full["bbox"] != "" {
+		parseGlobalBBox(full["bbox"], gs)
+	}
+
+	// output/output-config/date/from/augmented: accepted, unvalidated, and
+	// unwired — see the package doc.
 
 	return s
+}
+
+// parseGlobalBBox ports Osm_Script_Statement's bbox parsing and validation
+// (osm_script.cc:117-182). It keeps the C++ repeated comma-count error and
+// atof reading rules. A south value greater than north produces an invalid
+// bbox without a static error, as Bbox_Double::valid later decides.
+func parseGlobalBBox(value string, gs *statement.GlobalSettings) {
+	parts := [4]string{}
+	from := 0
+	for i := 0; i < 3; i++ {
+		pos := strings.IndexByte(value[from:], ',')
+		if pos < 0 {
+			gs.Errors.AddStaticError("A bounding box needs four comma-separated values.")
+			continue
+		}
+		pos += from
+		parts[i] = value[from:pos]
+		from = pos + 1
+	}
+	parts[3] = value[from:]
+
+	south, _ := statement.Atof(parts[0])
+	west, _ := statement.Atof(parts[1])
+	north, _ := statement.Atof(parts[2])
+	east, _ := statement.Atof(parts[3])
+
+	latValid := south >= -90 && south <= 90 && north >= -90 && north <= 90
+	if !latValid {
+		gs.Errors.AddStaticError("Latitudes in bounding boxes must be between -90.0 and 90.0.")
+	}
+	lonValid := west >= -180 && west <= 180 && east >= -180 && east <= 180
+	if !lonValid {
+		gs.Errors.AddStaticError("Longitudes in bounding boxes must be between -180.0 and 180.0.")
+	}
+	if latValid && lonValid {
+		gs.GlobalBBox = &statement.Bbox{South: south, West: west, North: north, East: east}
+	}
 }
 
 // evalNumberWithSuffix ports eval_number_with_suffix (osm_script.cc:33-57):

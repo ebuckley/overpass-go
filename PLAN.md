@@ -3757,10 +3757,25 @@ extract, not an estimate: **55,977,205 nodes, 4,657,659 ways and 49,523
 relations, 60,684,387 elements total**. It is 402,091,726 PBF bytes over 7,588
 data blocks.
 
-A country-sized store reaches the known absences in this order. A settings
-`[bbox:...]` is ignored and can first give a country-wide wrong answer; the
-prepared area database is then the most visible missing feature because
-`area[name=...]` finds nothing; and the full scan under every statement is the
-floor that decides broad-query usability. The four data and output absences
-also remain: no `uid` or `changeset`, no version history, no prepared area
-database, and no JSON or CSV output. This ingest closes none of them.
+A country-sized store reaches the known absences in this order. Before ticket
+017, a settings `[bbox:...]` was ignored and could give a country-wide wrong
+answer. The prepared area database is now the most visible missing feature
+because `area[name=...]` finds nothing; the full scan under every statement is
+the floor that decides broad-query usability. The four data and output
+absences also remain: no `uid` or `changeset`, no version history, no prepared
+area database, and no JSON or CSV output. This ingest closes none of them.
+
+## Global settings bbox — done (2026-08-30)
+
+Ticket 017 of `.wayfinder/map-001-query-server.md`. `GlobalSettings` now carries
+the bbox that `osm-script` parses from either a QL settings header or the XML
+root attribute. Each `query` constructor adds the equivalent `bbox-query`
+constraint, as `query.cc:86-89` does. The bbox therefore limits `query`
+statements only. It does not execute as a top-level statement and does not
+print a top-level `<bounds>` element.
+
+The parser keeps the C++ root validation messages and its `atof` reading rule.
+A QL element query with no tag or explicit criterion is valid when the global
+bbox supplies its constraint. Tests run the same store with and without the
+setting through both front ends and prove that the setting returns fewer
+elements. The 503 C++ engine cases keep their existing expected files.

@@ -54,6 +54,11 @@ at the public instance over the same data.
   - **Acceptance**: `httptest` cases, an opt-in live differential against the
     public instance, and a real client working against the binary.
 
+- [The settings bbox is parsed and then ignored](tickets/017-global-bbox.md):
+  settings now hold a validated bbox from either QL or XML, and each `query`
+  adds the matching `bbox-query` constraint. The bbox limits only `query`, as
+  in C++, and does not add top-level `<bounds>` output.
+
 ## Not yet specified
 
 - **`/api/status`, `/api/kill_my_queries`, `/api/timestamp`, `/api/map`.**
