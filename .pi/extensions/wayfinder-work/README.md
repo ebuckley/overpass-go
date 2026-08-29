@@ -1,9 +1,15 @@
 # Wayfinder Work
 
-A project-local Pi extension for a **"this map builds"** wayfinder map. It
-claims one `wayfinder:build` ticket, opens a fresh Pi implementer as a Herdr
-agent, and then opens a different Pi agent to review the result. It closes the
-ticket only when the review returns `VERDICT: PASS`.
+A project-local Pi extension that resolves one supported wayfinder frontier
+ticket in fresh Herdr-managed Pi agents.
+
+| Ticket label | Flow |
+|---|---|
+| `wayfinder:build` | Implement in one agent, review in a second agent, close only on `VERDICT: PASS`. |
+| `wayfinder:research` | Run one AFK research agent, record its report, and close on successful completion. |
+| `wayfinder:grilling` | Run one interactive grilling agent, let the person answer in its Herdr tab, record the agreed result, and close on successful completion. |
+
+Other wayfinder ticket types are not supported yet.
 
 ## Requirements
 
@@ -16,20 +22,20 @@ workspace ID is not available.
 Restart Pi or run `/reload`, then use either form:
 
 ```text
-/wayfinder-work @.wayfinder/map-010-nz-ingest.md
-/wayfinder-work 015
+/wayfinder-work @.wayfinder/map-001-query-server.md
+/wayfinder-work 002
 ```
 
-The map form selects the first unclaimed, unblocked build ticket on that map's
-frontier. The ticket form accepts an ID, ID prefix, title substring, or filename
-substring. With no argument, the command shows all available build tickets on
-the frontier.
+The map form selects the first supported, unclaimed, unblocked ticket on that
+map's frontier. The ticket form accepts an ID, ID prefix, title substring, or
+filename substring. With no argument, the command shows all supported tickets
+on the frontier.
 
 An agent can use the same flow through `wayfinder_work`:
 
 ```text
-wayfinder_work({ map: "@.wayfinder/map-010-nz-ingest.md" })
-wayfinder_work({ ticket: "015" })
+wayfinder_work({ map: "@.wayfinder/map-001-query-server.md" })
+wayfinder_work({ ticket: "002" })
 ```
 
 The command asks before it changes files. The tool does not ask because its
@@ -37,13 +43,16 @@ caller already has an explicit instruction.
 
 ## Herdr agents
 
-Each stage gets a new Herdr tab in the current workspace. The tabs have labels
-such as `WF 015 implement` and `WF 015 review`. The extension starts a named,
-interactive Pi agent in each tab and waits for Herdr to report `idle` or `done`.
+Each stage gets a new Herdr tab in the current workspace. Tabs have labels such
+as `WF 002 research`, `WF 004 grilling`, `WF 015 implement`, and
+`WF 015 review`. The extension starts a named, interactive Pi agent in each tab
+and waits for Herdr to report `idle` or `done`.
 
 The wait does not accept `blocked`. If an agent asks a question or requests
-approval, it stays blocked and the extension keeps waiting. Open its tab in
-Herdr, respond to it, and let it continue.
+approval, it stays blocked and the extension keeps waiting. For a grilling
+ticket, this is the normal flow: open its tab in Herdr, answer each question,
+and let it continue. A build or research agent that becomes blocked also needs
+attention in its tab.
 
 The tabs stay open after the run. This lets a person inspect the full agent
 transcript, session, and tool calls. Close the tabs in Herdr when they are no
@@ -58,18 +67,23 @@ agent. It leaves the tab open for inspection.
    claim, so another session will not take the ticket.
 2. Each agent writes its final report to a private temporary file. This avoids
    scraping text from the interactive terminal.
-3. On a passing review, the extension adds both reports under `## Resolution`,
-   sets `status: closed`, and adds a short linked decision to the parent map.
-4. It does **not** commit. The normal project workflow can inspect the review,
+3. A successful flow adds the report under `## Resolution`, sets
+   `status: closed`, and adds a short linked decision to the parent map.
+4. A build flow includes both reports and succeeds only when the independent
+   review returns `VERDICT: PASS`.
+5. It does **not** commit. The normal project workflow can inspect the result,
    stage the intended files, and commit them.
 
-On a failed or aborted agent, or a failed review, it leaves the ticket open and
-claimed. This preserves the work and makes the incomplete state visible. Clear
-`assignee` to return the ticket to the frontier after the failure is handled.
+On a failed or aborted agent, or a failed build review, it leaves the ticket
+open and claimed. This preserves the work and makes the incomplete state
+visible. Clear `assignee` to return the ticket to the frontier after the failure
+is handled.
 
 ## Isolation contract
 
-The implementer and reviewer use separate interactive Pi sessions in separate
-Herdr tabs. They share the repository working tree but do not share session
-history or context. The reviewer reads the ticket and current diff independently
-and does not receive the implementer's reasoning as prompt context.
+Every stage gets a separate interactive Pi session in a separate Herdr tab.
+Agents share the repository working tree but do not share session history or
+context. The build reviewer reads the ticket and current diff independently and
+does not receive the implementer's reasoning as prompt context. Research and
+grilling agents receive only their map, ticket, repository guidance, and normal
+Pi resources.

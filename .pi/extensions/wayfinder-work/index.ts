@@ -1,31 +1,21 @@
 /**
- * Work a wayfinder build ticket end to end: claim it, implement it in a
- * fresh Herdr-managed Pi agent, review that implementation in a second
- * Herdr-managed Pi agent, and resolve the ticket only when review passes.
+ * Work one wayfinder frontier ticket in a fresh Herdr-managed Pi agent.
  *
- * This extension is for the map-010 kind of wayfinder map, the one whose
- * `## Notes` says "this map builds" (see `.wayfinder/README.md`). Its
- * tickets carry `wayfinder:build` and their body is a spec to implement,
- * not a question to answer, so "work the ticket" here means write code, not
- * hold a conversation.
- *
- * Why two agents and not one agent with two turns: a worker that also
- * reviews its own diff marks its own homework. A fresh agent has no memory
- * of the decisions the implementer made under time pressure. Each agent has
- * a separate Herdr tab and Pi session, so a person can inspect and interact
- * with it while the extension waits for the work to finish.
+ * Build tickets use an implementer and an independent reviewer. Research
+ * tickets use one AFK research agent. Grilling tickets use one interactive
+ * agent in a visible Herdr tab, where the person can answer its questions.
+ * A successful flow records the resolution and closes the ticket.
  *
  * The command is HITL by default (`/wayfinder-work <ticket>` prints what it
- * is about to do and asks for confirmation before writing anything), and
- * the whole flow is also exposed as a tool (`wayfinder_work`) so an agent
- * already in a wayfinder session can drive it without a slash command.
+ * is about to do and asks for confirmation before writing anything). The
+ * `wayfinder_work` tool exposes the same flow to an agent.
  */
 
 import * as os from "node:os";
 import * as path from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import { runHerdrPi } from "./runner.ts";
+import { runHerdrPi, type AgentRole } from "./runner.ts";
 import {
 	appendMapDecision,
 	appendResolution,
@@ -73,6 +63,36 @@ ticket text and why, follow-up work you spotted but did not do.
 
 Do not commit. The calling process commits after review passes.`;
 
+const RESEARCH_SYSTEM_PROMPT = `You are resolving one AFK research ticket on a wayfinder map.
+You have a fresh context and must establish the facts that the ticket asks for.
+
+Read the map and ticket in full. Read every source named by the ticket. Follow
+repo-root guidance, including source-authority and compatibility rules. Inspect
+local code and sibling checkouts directly instead of guessing. Use the research
+skill if it is available. Do not ask the person questions and do not implement
+the destination. Do not edit the ticket or map; the calling process records the
+resolution.
+
+Before you finish, write a concise but complete resolution report. Answer every
+part of the ticket's Question. Use tables when the ticket asks for one. Cite
+source paths and line numbers for each contract fact. Separate verified facts
+from unknowns. End with any decisions or follow-up tickets that the findings
+make possible.`;
+
+const GRILLING_SYSTEM_PROMPT = `You are resolving one HITL grilling ticket on a wayfinder map in a visible
+Herdr agent tab. The person can open this tab and answer you directly.
+
+Read the map and ticket in full. Use the grill-me and domain-modeling skills.
+Inspect the codebase yourself for questions that code can answer. Interview the
+person one question at a time for decisions only they can make. Give your
+recommended answer with each question. Do not answer for the person, and do not
+finish until you reach shared understanding across every branch in the ticket.
+Do not edit the ticket or map; the calling process records the resolution.
+
+When the discussion is complete, write a concise resolution report that states
+each decision, its reason, rejected alternatives, and any newly visible
+follow-up tickets or fog. The report must stand alone for later sessions.`;
+
 const REVIEW_SYSTEM_PROMPT = `You are reviewing one wayfinder ticket's implementation, done by another
 agent in a separate Pi session. You have a fresh context: you have not seen
 the implementer's reasoning, only what it changed and what it reports.
@@ -111,8 +131,10 @@ correctness bug. Judgement-call style nits alone do not need to FAIL the
 review; say so under Standards but still return PASS if nothing else is
 wrong.`;
 
+type TicketKind = "build" | "research" | "grilling";
+
 interface StepRecord {
-	label: "implement" | "review";
+	label: AgentRole;
 	exitCode: number;
 	finalText: string;
 	aborted: boolean;
@@ -125,6 +147,7 @@ interface StepRecord {
 interface WayfinderWorkDetails {
 	ticketId: string;
 	ticketTitle: string;
+	ticketKind: TicketKind;
 	mapTitle: string;
 	steps: StepRecord[];
 	verdict: "pass" | "fail" | "incomplete";
@@ -134,6 +157,24 @@ interface WayfinderWorkDetails {
 function parseVerdict(finalText: string): "pass" | "fail" {
 	const firstLine = finalText.split("\n").find((line) => line.trim().length > 0)?.trim() ?? "";
 	return /^VERDICT:\s*PASS$/i.test(firstLine) ? "pass" : "fail";
+}
+
+function getTicketKind(ticket: Ticket): TicketKind | null {
+	if (ticket.labels.includes("wayfinder:build")) return "build";
+	if (ticket.labels.includes("wayfinder:research")) return "research";
+	if (ticket.labels.includes("wayfinder:grilling")) return "grilling";
+	return null;
+}
+
+function isSupportedTicket(ticket: Ticket): boolean {
+	return getTicketKind(ticket) !== null;
+}
+
+function reportGist(report: string, fallback: string): string {
+	return report.split("\n").find((line) => {
+		const text = line.trim();
+		return text.length > 0 && !text.startsWith("#") && !/^VERDICT:/i.test(text);
+	})?.trim() ?? fallback;
 }
 
 function formatStep(step: StepRecord): string {
@@ -149,32 +190,55 @@ function loadTracker(cwd: string): { root: string; maps: WayfinderMap[]; tickets
 	return { root, maps: loadMaps(root), tickets: loadTickets(root) };
 }
 
-async function runTicket(
+async function claim(cwd: string, ticket: Ticket, assignee: string): Promise<string> {
+	const fs = await import("node:fs/promises");
+	const claimed = claimTicket(ticket.raw, assignee);
+	await fs.writeFile(ticket.path, claimed, "utf-8");
+	ticket.raw = claimed;
+	ticket.assignee = assignee;
+	return path.relative(cwd, ticket.path);
+}
+
+async function recordResolution(
+	ticket: Ticket,
+	map: WayfinderMap | undefined,
+	resolutionBody: string,
+	gist: string,
+): Promise<void> {
+	const fs = await import("node:fs/promises");
+	let ticketRaw = appendResolution(ticket.raw, resolutionBody);
+	ticketRaw = closeTicket(ticketRaw);
+	await fs.writeFile(ticket.path, ticketRaw, "utf-8");
+	ticket.raw = ticketRaw;
+
+	if (map) {
+		const bullet = `[${ticket.title}](tickets/${path.basename(ticket.path)}): ${gist.trim()}`;
+		const mapRaw = appendMapDecision(map.raw, bullet);
+		await fs.writeFile(map.path, mapRaw, "utf-8");
+		map.raw = mapRaw;
+	}
+}
+
+async function runBuildTicket(
 	cwd: string,
 	ticket: Ticket,
 	map: WayfinderMap | undefined,
 	options: { model?: string; assignee: string },
 	signal: AbortSignal | undefined,
-	onProgress: (label: "implement" | "review", text: string) => void,
+	onProgress: (label: AgentRole, text: string) => void,
 ): Promise<WayfinderWorkDetails> {
 	const steps: StepRecord[] = [];
 	const details: WayfinderWorkDetails = {
 		ticketId: ticket.id,
 		ticketTitle: ticket.title,
+		ticketKind: "build",
 		mapTitle: map?.title ?? "(map not found)",
 		steps,
 		verdict: "incomplete",
 		resolved: false,
 	};
 
-	// Claim first, before any work, so a concurrent session skips it.
-	const fs = await import("node:fs/promises");
-	const claimed = claimTicket(ticket.raw, options.assignee);
-	await fs.writeFile(ticket.path, claimed, "utf-8");
-	ticket.raw = claimed;
-	ticket.assignee = options.assignee;
-
-	const relTicketPath = path.relative(cwd, ticket.path);
+	const relTicketPath = await claim(cwd, ticket, options.assignee);
 
 	const implementResult = await runHerdrPi(
 		`Implement the ticket at ${relTicketPath} (title: "${ticket.title}").`,
@@ -234,25 +298,81 @@ async function runTicket(
 		return details;
 	}
 
-	// Resolve: append the review's report as the resolution, close the
-	// ticket, and gist it on the map's Decisions so far.
 	const resolutionBody = `Implemented and reviewed by \`wayfinder-work\` in separate Herdr agents.\n\n### Implementer report\n\n${implementResult.finalText.trim()}\n\n### Reviewer verdict\n\n${reviewResult.finalText.trim()}`;
-	let ticketRaw = appendResolution(ticket.raw, resolutionBody);
-	ticketRaw = closeTicket(ticketRaw);
-	await fs.writeFile(ticket.path, ticketRaw, "utf-8");
-	ticket.raw = ticketRaw;
-
-	if (map) {
-		const gist = implementResult.finalText.split("\n").find((l) => l.trim().length > 0) ?? ticket.title;
-		const bullet = `[${ticket.title}](tickets/${path.basename(ticket.path)}): ${gist.trim()}`;
-		const mapRaw = appendMapDecision(map.raw, bullet);
-		await fs.writeFile(map.path, mapRaw, "utf-8");
-		map.raw = mapRaw;
-	}
-
+	const gist = reportGist(implementResult.finalText, ticket.title);
+	await recordResolution(ticket, map, resolutionBody, gist);
 	details.resolved = true;
-
 	return details;
+}
+
+async function runDecisionTicket(
+	cwd: string,
+	ticket: Ticket,
+	map: WayfinderMap | undefined,
+	kind: "research" | "grilling",
+	options: { model?: string; assignee: string },
+	signal: AbortSignal | undefined,
+	onProgress: (label: AgentRole, text: string) => void,
+): Promise<WayfinderWorkDetails> {
+	const steps: StepRecord[] = [];
+	const details: WayfinderWorkDetails = {
+		ticketId: ticket.id,
+		ticketTitle: ticket.title,
+		ticketKind: kind,
+		mapTitle: map?.title ?? "(map not found)",
+		steps,
+		verdict: "incomplete",
+		resolved: false,
+	};
+	const relTicketPath = await claim(cwd, ticket, options.assignee);
+	const systemPrompt = kind === "research" ? RESEARCH_SYSTEM_PROMPT : GRILLING_SYSTEM_PROMPT;
+	const relMapPath = map ? path.relative(cwd, map.path) : "the parent map named in the ticket";
+	const task = kind === "research"
+		? `Research and resolve the ticket at ${relTicketPath} (title: "${ticket.title}"). Read its map at ${relMapPath}.`
+		: `Grill the person and resolve the ticket at ${relTicketPath} (title: "${ticket.title}"). Read its map at ${relMapPath}.`;
+	const result = await runHerdrPi(task, {
+		cwd,
+		label: kind,
+		ticketId: ticket.id,
+		systemPrompt,
+		model: options.model,
+		signal,
+		onProgress: (text) => onProgress(kind, text),
+	});
+	steps.push({
+		label: kind,
+		exitCode: result.exitCode,
+		finalText: result.finalText,
+		aborted: result.aborted,
+		stderr: result.stderr,
+		agentName: result.agentName,
+		paneId: result.paneId,
+		tabId: result.tabId,
+	});
+	if (result.exitCode !== 0 || result.aborted) return details;
+
+	const resolutionBody = `Resolved by a separate Herdr ${kind} agent.\n\n${result.finalText.trim()}`;
+	const gist = reportGist(result.finalText, ticket.title);
+	await recordResolution(ticket, map, resolutionBody, gist);
+	details.verdict = "pass";
+	details.resolved = true;
+	return details;
+}
+
+async function runTicket(
+	cwd: string,
+	ticket: Ticket,
+	map: WayfinderMap | undefined,
+	options: { model?: string; assignee: string },
+	signal: AbortSignal | undefined,
+	onProgress: (label: AgentRole, text: string) => void,
+): Promise<WayfinderWorkDetails> {
+	const kind = getTicketKind(ticket);
+	if (kind === "build") return runBuildTicket(cwd, ticket, map, options, signal, onProgress);
+	if (kind === "research" || kind === "grilling") {
+		return runDecisionTicket(cwd, ticket, map, kind, options, signal, onProgress);
+	}
+	throw new Error(`Ticket ${ticket.id} (${ticket.title}) has no supported wayfinder ticket label.`);
 }
 
 const WayfinderWorkParams = Type.Object({
@@ -262,7 +382,7 @@ const WayfinderWorkParams = Type.Object({
 	map: Type.Optional(
 		Type.String({ description: "Map reference or path, such as @.wayfinder/map-010-nz-ingest.md. Use it alone to select its frontier ticket." }),
 	),
-	model: Type.Optional(Type.String({ description: "Model to use for both the implement and review agents." })),
+	model: Type.Optional(Type.String({ description: "Model to use for every Herdr agent in this ticket flow." })),
 });
 
 export default function (pi: ExtensionAPI) {
@@ -270,11 +390,11 @@ export default function (pi: ExtensionAPI) {
 		name: "wayfinder_work",
 		label: "Wayfinder Work",
 		description:
-			"Claim a wayfinder build ticket, implement it in a fresh Herdr-managed Pi agent, " +
-			"review that implementation in a second Herdr agent, and close the ticket only if review passes.",
-		promptSnippet: "Implement and review one wayfinder build ticket end to end",
+			"Claim and resolve one wayfinder build, research, or grilling ticket in fresh Herdr-managed Pi agents. " +
+			"Build tickets get an independent review. Grilling tickets continue interactively in their Herdr tab.",
+		promptSnippet: "Resolve one wayfinder build, research, or grilling frontier ticket in Herdr",
 		promptGuidelines: [
-			'Use wayfinder_work to drive a "this map builds" wayfinder ticket through implementation and review, instead of implementing it inline.',
+			"Use wayfinder_work to resolve supported wayfinder frontier tickets in separate Herdr agents instead of working them inline.",
 		],
 		parameters: WayfinderWorkParams,
 		async execute(_toolCallId, params, signal, onUpdate, ctx) {
@@ -303,7 +423,7 @@ export default function (pi: ExtensionAPI) {
 			} else {
 				if (!map) throw new Error("Provide a ticket, a map, or both.");
 				const candidates = frontier(tracker.tickets).filter(
-					(t) => t.parent === map!.id && t.labels.includes("wayfinder:build"),
+					(ticket) => ticket.parent === map!.id && isSupportedTicket(ticket),
 				);
 				if (candidates.length === 0) throw new Error(`No unclaimed, unblocked tickets on ${map.title}'s frontier.`);
 				ticket = candidates[0];
@@ -317,8 +437,10 @@ export default function (pi: ExtensionAPI) {
 			if (!isUnblocked(ticket, new Map(tracker.tickets.map((t) => [t.id, t])))) {
 				throw new Error(`Ticket ${ticket.id} (${ticket.title}) is blocked by an open prerequisite.`);
 			}
-			if (!ticket.labels.includes("wayfinder:build")) {
-				throw new Error(`Ticket ${ticket.id} (${ticket.title}) is not a wayfinder:build ticket.`);
+			if (!isSupportedTicket(ticket)) {
+				throw new Error(
+					`Ticket ${ticket.id} (${ticket.title}) is not a supported wayfinder:build, wayfinder:research, or wayfinder:grilling ticket.`,
+				);
 			}
 			map ??= tracker.maps.find((m) => m.id === ticket.parent);
 
@@ -331,12 +453,13 @@ export default function (pi: ExtensionAPI) {
 				(label, text) => onUpdate?.({ content: [{ type: "text", text: `[${label}] ${text}` }], details: undefined }),
 			);
 
-			const summary =
-				details.verdict === "pass"
+			const summary = details.resolved
+				? details.ticketKind === "build"
 					? `Ticket ${details.ticketId} (${details.ticketTitle}) implemented, reviewed, and closed.`
-					: details.steps.some((s) => s.exitCode !== 0 || s.aborted)
-						? `Ticket ${details.ticketId} (${details.ticketTitle}) stopped early: an agent failed or was aborted.`
-						: `Ticket ${details.ticketId} (${details.ticketTitle}) implemented but review returned FAIL. Left open and claimed for a human to look at.`;
+					: `Ticket ${details.ticketId} (${details.ticketTitle}) resolved by a ${details.ticketKind} agent and closed.`
+				: details.steps.some((step) => step.exitCode !== 0 || step.aborted)
+					? `Ticket ${details.ticketId} (${details.ticketTitle}) stopped early: an agent failed or was aborted.`
+					: `Ticket ${details.ticketId} (${details.ticketTitle}) failed review. Left open and claimed for a human to inspect.`;
 
 			return {
 				content: [
@@ -351,7 +474,7 @@ export default function (pi: ExtensionAPI) {
 	});
 
 	pi.registerCommand("wayfinder-work", {
-		description: "Implement and review one wayfinder build ticket in fresh Herdr agents (claim -> implement -> review -> resolve)",
+		description: "Resolve one wayfinder build, research, or grilling ticket in fresh Herdr agents",
 		handler: async (args, ctx) => {
 			const tracker = loadTracker(ctx.cwd);
 			if (!tracker) {
@@ -364,10 +487,10 @@ export default function (pi: ExtensionAPI) {
 				const resolvedMap = resolveMapRef(args.trim(), tracker.maps);
 				if (resolvedMap && !Array.isArray(resolvedMap)) {
 					const candidates = frontier(tracker.tickets).filter(
-						(t) => t.parent === resolvedMap.id && t.labels.includes("wayfinder:build"),
+						(ticket) => ticket.parent === resolvedMap.id && isSupportedTicket(ticket),
 					);
 					if (candidates.length === 0) {
-						ctx.ui.notify(`No unclaimed, unblocked build tickets on ${resolvedMap.title}'s frontier.`, "info");
+						ctx.ui.notify(`No supported, unclaimed, unblocked tickets on ${resolvedMap.title}'s frontier.`, "info");
 						return;
 					}
 					ticket = candidates[0];
@@ -390,7 +513,7 @@ export default function (pi: ExtensionAPI) {
 				}
 				}
 			} else {
-				const open = frontier(tracker.tickets).filter((t) => t.labels.includes("wayfinder:build"));
+				const open = frontier(tracker.tickets).filter(isSupportedTicket);
 				if (open.length === 0) {
 					ctx.ui.notify("No unclaimed, unblocked tickets on the frontier.", "info");
 					return;
@@ -412,20 +535,32 @@ export default function (pi: ExtensionAPI) {
 				ctx.ui.notify(`Ticket ${ticket.id} (${ticket.title}) is already claimed by ${ticket.assignee}.`, "error");
 				return;
 			}
-			if (!ticket.labels.includes("wayfinder:build")) {
-				ctx.ui.notify(`Ticket ${ticket.id} (${ticket.title}) is not a wayfinder:build ticket.`, "error");
+			if (!isUnblocked(ticket, new Map(tracker.tickets.map((candidate) => [candidate.id, candidate])))) {
+				ctx.ui.notify(`Ticket ${ticket.id} (${ticket.title}) is blocked by an open prerequisite.`, "error");
+				return;
+			}
+			const kind = getTicketKind(ticket);
+			if (!kind) {
+				ctx.ui.notify(
+					`Ticket ${ticket.id} (${ticket.title}) is not a supported build, research, or grilling ticket.`,
+					"error",
+				);
 				return;
 			}
 
 			const map = tracker.maps.find((m) => m.id === ticket.parent);
+			const flow = kind === "build"
+				? "This claims the ticket, opens an implementer, then opens an independent reviewer."
+				: kind === "research"
+					? "This claims the ticket and opens an AFK research agent in a fresh Herdr tab."
+					: "This claims the ticket and opens an interactive grilling agent. Answer its questions in the new Herdr tab.";
 			const ok = await ctx.ui.confirm(
 				`Work ticket ${ticket.id}?`,
-				`${ticket.title}\n\nThis claims the ticket, opens an implementer in a fresh Herdr tab, ` +
-					`then opens a reviewer in a second tab. The ticket closes only if review passes.`,
+				`${ticket.title}\n\n${flow} The ticket closes only after the agent completes successfully.`,
 			);
 			if (!ok) return;
 
-			ctx.ui.setStatus("wayfinder-work", `Implementing ticket ${ticket.id}...`);
+			ctx.ui.setStatus("wayfinder-work", `Starting ${kind} ticket ${ticket.id}...`);
 			try {
 				const details = await runTicket(
 					ctx.cwd,
@@ -433,14 +568,24 @@ export default function (pi: ExtensionAPI) {
 					map,
 					{ assignee: os.userInfo().username },
 					undefined,
-					(label) => ctx.ui.setStatus("wayfinder-work", `${label === "implement" ? "Implementing" : "Reviewing"} ticket ${ticket.id}...`),
+					(label) => {
+						const action = label === "implement"
+							? "Implementing"
+							: label === "review"
+								? "Reviewing"
+								: label === "research"
+									? "Researching"
+									: "Grilling";
+						ctx.ui.setStatus("wayfinder-work", `${action} ticket ${ticket.id}...`);
+					},
 				);
-				if (details.verdict === "pass") {
-					ctx.ui.notify(`Ticket ${ticket.id} (${ticket.title}) implemented, reviewed, and closed.`, "info");
-				} else if (details.steps.some((s) => s.exitCode !== 0 || s.aborted)) {
+				if (details.resolved) {
+					const action = details.ticketKind === "build" ? "implemented, reviewed" : `resolved by ${details.ticketKind}`;
+					ctx.ui.notify(`Ticket ${ticket.id} (${ticket.title}) ${action}, and closed.`, "info");
+				} else if (details.steps.some((step) => step.exitCode !== 0 || step.aborted)) {
 					ctx.ui.notify(`Ticket ${ticket.id}: an agent failed or was aborted. Left claimed and open.`, "error");
 				} else {
-					ctx.ui.notify(`Ticket ${ticket.id}: review returned FAIL. Implementation kept, ticket left open and claimed.`, "warning");
+					ctx.ui.notify(`Ticket ${ticket.id}: review returned FAIL. Changes remain; ticket is open and claimed.`, "warning");
 				}
 			} finally {
 				ctx.ui.setStatus("wayfinder-work", undefined);

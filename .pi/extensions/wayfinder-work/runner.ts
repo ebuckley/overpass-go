@@ -12,9 +12,11 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 
+export type AgentRole = "implement" | "review" | "research" | "grilling";
+
 export interface RunOptions {
 	cwd: string;
-	label: "implement" | "review";
+	label: AgentRole;
 	ticketId: string;
 	systemPrompt?: string;
 	model?: string;
