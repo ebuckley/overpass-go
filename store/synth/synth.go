@@ -19,8 +19,9 @@
 //
 // 7.5 % of nodes carry tags, 3.4 tags each. A way has 13.6 node references
 // and 3.2 tags. Country() is that scale; Scaled() is the same mix at any
-// other size, which is what makes the 200,000-node baseline and the country
-// come out of one piece of code.
+// other size, and Country() is written as a call of Scaled(), so that the
+// 200,000-node baseline and the country come out of one piece of code and
+// not out of two which can drift.
 //
 // # The locality caveat, which decides how a number is read
 //
@@ -61,27 +62,44 @@ const (
 )
 
 // The measured mix of the extract. See the package doc comment.
+//
+// Every share below is a count out of 1000, and every "low/high" pair is a
+// measured average spread over the two whole numbers around it: a share of
+// 400 between 3 and 4 gives an average of 3.4. The share is a named constant
+// beside its pair, and never a literal inside randomTags, because one
+// literal shared by two averages is how the way mix was wrong before.
 const (
-	// taggedNodeShare is the fraction of nodes which carry tags, as a
-	// count out of 1000: 7.5 %.
+	// taggedNodeShare is the fraction of nodes which carry tags: 7.5 %.
 	taggedNodeShare = 75
 
-	// tagsPerTaggedNode is 3.4 tags, spread as 3 or 4.
-	tagsPerNodeLow  = 3
-	tagsPerNodeHigh = 4
+	// A tagged node carries 3.4 tags.
+	tagsPerNodeLow       = 3
+	tagsPerNodeHigh      = 4
+	tagsPerNodeHighShare = 400
 
-	// refsPerWay is 13.6 node references, spread as 13 or 14, and
-	// tagsPerWay is 3.2 tags, spread as 3 or 4.
-	refsPerWayLow  = 13
-	refsPerWayHigh = 14
-	tagsPerWayLow  = 3
-	tagsPerWayHigh = 4
+	// A way has 13.6 node references and 3.2 tags.
+	refsPerWayLow       = 13
+	refsPerWayHigh      = 14
+	refsPerWayHighShare = 600
+	tagsPerWayLow       = 3
+	tagsPerWayHigh      = 4
+	tagsPerWayHighShare = 200
 
-	// membersPerRelation is this rewrite's own choice and not a measured
-	// figure: the extract's relation membership was not counted, and
-	// 49,523 relations are 0.08 % of the elements, so the number changes
-	// nothing which is measured.
+	// membersPerRelation and the relation tag mix are this rewrite's own
+	// choice and not measured figures: the extract's relation membership
+	// was not counted, and 49,523 relations are 0.08 % of the elements, so
+	// the numbers change nothing which is measured.
+	//
+	// membersPerRelation is not free of consequence, though. It is what
+	// sizes the rel_by_member index, and boltstore.Writer's documented
+	// memory ceiling quotes "about 0.5 M relation members" for the country,
+	// which is this constant times NZRelations. Whoever changes it moves
+	// that ceiling, and must say so there.
 	membersPerRelation = 10
+
+	tagsPerRelationLow       = 1
+	tagsPerRelationHigh      = 2
+	tagsPerRelationHighShare = 400
 )
 
 // Source is one generator: a mix of elements and a seed.
@@ -96,9 +114,11 @@ type Source struct {
 }
 
 // Country is the Source of the size of New Zealand.
-func Country(seed int64) Source {
-	return Source{Nodes: NZNodes, Ways: NZWays, Relations: NZRelations, Seed: seed}
-}
+//
+// It is Scaled at the country's own node count, and not a second literal:
+// the proportion Scaled divides by is the country's, so scaling the country
+// gives the country back exactly. One piece of code makes both sizes.
+func Country(seed int64) Source { return Scaled(NZNodes, seed) }
 
 // Scaled is the Source of the same mix at nodes nodes. It is what makes the
 // 200,000-node baseline and the country come out of one piece of code.
@@ -143,14 +163,14 @@ func (s Source) Fill(sink store.Sink) {
 			Timestamp: 1_700_000_000 + int64(i%1_000_000),
 		}
 		if rng.Intn(1000) < taggedNodeShare {
-			n.Tags = randomTags(rng, tagsPerNodeLow, tagsPerNodeHigh)
+			n.Tags = randomTags(rng, tagsPerNodeLow, tagsPerNodeHigh, tagsPerNodeHighShare)
 		}
 		sink.PutNode(n)
 	}
 
 	for i := 1; i <= s.Ways; i++ {
 		count := refsPerWayLow
-		if rng.Intn(10) < 6 {
+		if rng.Intn(1000) < refsPerWayHighShare {
 			count = refsPerWayHigh
 		}
 		refs := make([]datatypes.ObjectID, 0, count)
@@ -160,7 +180,7 @@ func (s Source) Fill(sink store.Sink) {
 		sink.PutWay(datatypes.WaySkeleton{
 			ID:        datatypes.ObjectID(i),
 			NodeRefs:  refs,
-			Tags:      randomTags(rng, tagsPerWayLow, tagsPerWayHigh),
+			Tags:      randomTags(rng, tagsPerWayLow, tagsPerWayHigh, tagsPerWayHighShare),
 			Version:   1,
 			Timestamp: 1_700_000_000 + int64(i%1_000_000),
 		})
@@ -184,7 +204,7 @@ func (s Source) Fill(sink store.Sink) {
 		sink.PutRelation(datatypes.RelationSkeleton{
 			ID:        datatypes.ObjectID(i),
 			Members:   members,
-			Tags:      randomTags(rng, 1, 2),
+			Tags:      randomTags(rng, tagsPerRelationLow, tagsPerRelationHigh, tagsPerRelationHighShare),
 			Version:   1,
 			Timestamp: 1_700_000_000 + int64(i%1_000_000),
 		})
@@ -199,11 +219,16 @@ var (
 	tagValues = []string{"cafe", "residential", "yes", "asphalt", "Wellington", "school"}
 )
 
-// randomTags makes between low and high tags. The count is chosen so that
-// the average over many elements is the measured fraction.
-func randomTags(rng *rand.Rand, low, high int) map[string]string {
+// randomTags makes low or high tags, taking high with probability
+// highShare out of 1000, so that the average over many elements is the
+// measured fraction.
+//
+// The share is the caller's, because the three kinds of element do not
+// share one: a node averages 3.4 tags and a way 3.2, which are the same
+// pair of whole numbers and two different probabilities.
+func randomTags(rng *rand.Rand, low, high, highShare int) map[string]string {
 	count := low
-	if high > low && rng.Intn(10) < 4 {
+	if high > low && rng.Intn(1000) < highShare {
 		count = high
 	}
 	tags := make(map[string]string, count)

@@ -76,6 +76,13 @@ import (
 // relation members — that is about 0.63 GB, 0.95 GB and 0.01 GB. The
 // buffers are freed one at a time as each is written, so the peak is the
 // sum of them, about 1.6 GB, plus one batch of dirty pages.
+//
+// Two of those three counts are measured facts of the extract. The third,
+// the 0.5 M relation members, is not: the extract's relation membership was
+// never counted, and the figure is store/synth's membersPerRelation times
+// the relation count. It is the smallest of the three by two orders of
+// magnitude, so it moves this ceiling very little — but whoever changes that
+// constant is changing this number, and must say so here.
 
 // commitInterval is how many keys one write transaction holds before it
 // commits. It is a measured constant and is deliberately not a caller's
@@ -130,7 +137,7 @@ var _ store.Sink = (*Writer)(nil)
 
 // The record sizes of the three index buffers, which are the key sizes of
 // the three index buckets. codec.go builds each key; these must agree with
-// it, and writeIndex checks that they do.
+// it, and recBuf.add panics if a key of another size arrives.
 const (
 	cellKeySize   = 12 // cell(4) ‖ id(8)
 	pairKeySize   = 16 // node id(8) ‖ way id(8)
@@ -321,10 +328,15 @@ func (w *Writer) PutRelation(r datatypes.RelationSkeleton) {
 
 // Close writes the three indexes, finishes the database, and reports the
 // first write fault, if any. It closes the file whether or not there was a
-// fault, and a second call does nothing.
+// fault, and a second call does nothing but report the same fault again,
+// worded the same way: a caller which logs the error of every Close must
+// not see two different sentences for one fault.
 func (w *Writer) Close() error {
 	if w.db == nil {
-		return w.err
+		if w.err != nil {
+			return fmt.Errorf("writing %s: %w", w.path, w.err)
+		}
+		return nil
 	}
 	if w.err == nil {
 		w.finish()

@@ -3,7 +3,7 @@ id: 012
 title: "The writer holds a country in a bounded amount of memory"
 labels: [wayfinder:build]
 parent: 010
-status: open
+status: closed
 assignee:
 blocked-by: [011]
 ---
@@ -46,18 +46,28 @@ Source: `SPEC-nz-ingest.md`, "The streaming writer". User story 13.
 
 ## Acceptance criteria
 
-- [ ] The writer commits at a measured interval which is a package constant
-      and is not exposed to a caller
-- [ ] The three index buckets are buffered as flat fixed-size records,
-      sorted in place, and written in ascending order
-- [ ] The doc comment states the memory ceiling of the writer in bytes per
-      element of each kind
-- [ ] Everything ticket 011 pinned still passes unchanged: `storetest.Run`,
+- [x] The writer commits at a measured interval which is a package constant
+      and is not exposed to a caller — `commitInterval = 500_000`, unexported,
+      pinned by `TestTheCommitIntervalIsNotExposed`
+- [x] The three index buckets are buffered as flat fixed-size records,
+      sorted in place, and written in ascending order — `recbuf.go` and
+      `Writer.writeIndex`
+- [x] The doc comment states the memory ceiling of the writer in bytes per
+      element of each kind — 12 per node, 16 per way node reference, 17 per
+      relation member
+- [x] Everything ticket 011 pinned still passes unchanged: `storetest.Run`,
       the 503 `engine` cases, the sorted-against-shuffled equality
-- [ ] A test pins that peak memory does not grow with the number of
-      elements written, at two sizes an order of magnitude apart
-- [ ] `go build ./...`, `go vet ./...`, `go test ./...` clean
-- [ ] A `PLAN.md` status entry
+- [x] A test pins that memory does not grow with the number of elements
+      written, at two sizes — `TestWriterMemoryStaysUnderTheDocumentedCeiling`.
+      It measures the *marginal* cost against the documented ceiling and not a
+      ratio between the two sizes; a ratio is scale invariant and admits the
+      linear fault the ceiling exists to catch. Confirmed by mutation: a writer
+      which keeps its nodes fails at 6.17 against an allowance of 2.5, where
+      the real one pays 0.70. The word "peak" is gone: the instrument is the
+      live heap, which is what a writer *keeps*.
+- [x] `go build ./...`, `go vet ./...`, `go test ./...` clean
+- [x] A `PLAN.md` status entry — "The writer at scale, and the synthetic
+      country", 2026-08-30
 
 ## Blocked by
 

@@ -2,6 +2,7 @@ package boltstore
 
 import (
 	"bytes"
+	"fmt"
 	"sort"
 )
 
@@ -54,7 +55,17 @@ const chunk = 4 << 20
 func newRecBuf(size int) *recBuf { return &recBuf{size: size} }
 
 // add appends one record, which must be exactly size bytes.
+//
+// A record of another size is a programming error, and it panics. The
+// alternative is silent corruption of every record after it: the buffer has
+// no delimiters, so a short record moves the boundary of all its
+// successors, and each one then reads as the bytes of two different keys.
+// The three callers all give a fixed-size array, so this cannot happen from
+// a caller which compiles against the sizes writer.go states.
 func (r *recBuf) add(rec []byte) {
+	if len(rec) != r.size {
+		panic(fmt.Sprintf("a record of %d bytes was added to a buffer of %d-byte records", len(rec), r.size))
+	}
 	if len(r.buf)+len(rec) > cap(r.buf) {
 		r.grow(len(rec))
 	}

@@ -1,17 +1,60 @@
 // This file pins the memory ceiling of the streaming writer: the claim its
 // doc comment makes, that a writer's memory does not grow with the number of
 // elements written except for the three index buffers, which are bounded and
-// priced per element.
+// priced per element — 12 bytes per node, 16 per way node reference, 17 per
+// relation member.
 //
 // It is an internal test for the same reason selectivity_test.go is one: the
 // subject is a cost, and a cost is invisible through store.Transaction. From
 // outside, a writer which holds every element and a writer which holds one
 // give the same database.
 //
-// The tolerance is a ratio against a baseline measured in the same run, and
-// never an absolute number of bytes. An absolute bar would fail on a machine
-// with a different page size or a different garbage collector, and would say
-// nothing about the shape of the growth, which is the thing that matters.
+// # Why the bar is not a ratio of two sizes
+//
+// The obvious case — ten times the elements must not cost much more than ten
+// times the memory — proves nothing. That bar is scale invariant, so *any*
+// cost which is linear in the element count passes it, including a writer
+// which kept every element as MemTransaction does: ten times the elements,
+// ten times the heap, ratio ten, pass. The fault the ceiling exists to catch
+// is exactly a linear one, so the case must price the line and not its shape.
+//
+// So the bar is the *marginal* cost: the extra live heap between two sizes,
+// over the extra index bytes the ceiling predicts between them. A writer
+// which keeps only its index buffers pays about 0.7 bytes per predicted
+// byte. A writer which also keeps its nodes pays 6.2, because a node costs
+// about 170 bytes against the 12 of its cell-index entry. Both numbers were
+// measured, three runs each, and both were stable to two decimal places.
+//
+// Taking a difference is what makes the number honest. A single size is
+// dominated by a transient which is not growth at all: the open write
+// transaction holds up to commitInterval keys of dirty pages, which is a
+// fixed step, and at a small size that step is most of what is measured.
+// Between two sizes it cancels.
+//
+// # Why the case writes nodes and no ways
+//
+// The measure separates the two writers by the ratio of an element's own
+// size to the size of its index entries. For a node that ratio is about 14
+// (170 bytes against 12). For a way with 14 references it is under 3 (575
+// against 224), because the way_by_node entries of one way are nearly as big
+// as the way. A mix of four nodes to one way — the shape of a real extract —
+// is therefore dominated by the way term, and it was measured to let a
+// writer which kept every node pass. A node-only fill is the sharpest
+// instrument, and the fault it must catch is a writer which keeps elements,
+// not a writer which keeps a particular kind of element.
+//
+// The two sizes each end exactly on a commit boundary, which fillNodes
+// asserts. A measurement taken mid-batch carries a random part of the
+// transient and is noise.
+//
+// # The warm-up
+//
+// The first fill of a process reads high — 31 MB where the same fill repeated
+// reads 17 MB — because the heap has not yet reached the size the garbage
+// collector settles it at. Charging that to the smaller size alone makes the
+// difference between the two sizes negative, and a negative number passes
+// this bar for the wrong reason. So the case fills once and throws the
+// result away before it measures anything.
 package boltstore
 
 import (
@@ -22,13 +65,17 @@ import (
 	"overpass-go/datatypes"
 )
 
-// fillWriter writes n nodes, n/4 ways and n/50 relations to a database under
-// tb.TempDir, and reports the peak heap the writer held while it did.
+// fillNodes writes n nodes to a database under tb.TempDir and reports the
+// live heap the writer still held at the end of the fill, with the index
+// bytes the documented ceiling predicts for it.
 //
-// The mix follows the measured shape of the New Zealand extract closely
-// enough for this purpose: a way with about 14 node references is what makes
-// way_by_node the biggest of the three buffers.
-func fillWriter(tb testing.TB, n int) uint64 {
+// It is the *live* heap and not the peak. A peak would need a sampling
+// goroutine or a heap profile; the claim under test is about what the writer
+// keeps, and what a writer keeps is what survives a garbage collection.
+//
+// n must be a multiple of commitInterval, and fillNodes fails if the writer
+// is left mid-batch: see the file comment.
+func fillNodes(tb testing.TB, n int) (live uint64, predicted uint64) {
 	tb.Helper()
 
 	path := filepath.Join(tb.TempDir(), "memory.db")
@@ -45,79 +92,77 @@ func fillWriter(tb testing.TB, n int) uint64 {
 	runtime.ReadMemStats(&before)
 
 	for i := 1; i <= n; i++ {
-		id := datatypes.ObjectID(i)
 		w.PutNode(datatypes.NodeSkeleton{
-			ID:  id,
+			ID:  datatypes.ObjectID(i),
 			Lat: -90 + float64(i%1800)*0.1,
 			Lon: -180 + float64(i%3600)*0.1,
 		})
-		if i%4 == 0 {
-			refs := make([]datatypes.ObjectID, 0, 14)
-			for k := 0; k < 14; k++ {
-				refs = append(refs, datatypes.ObjectID((i+k)%n+1))
-			}
-			w.PutWay(datatypes.WaySkeleton{ID: id, NodeRefs: refs})
-		}
-		if i%50 == 0 {
-			w.PutRelation(datatypes.RelationSkeleton{
-				ID:      id,
-				Members: []datatypes.RelationMember{{Type: "node", Ref: id}},
-			})
-		}
 	}
 
 	runtime.GC()
 	var after runtime.MemStats
 	runtime.ReadMemStats(&after)
 
+	if w.pending != 0 {
+		tb.Fatalf("%d nodes left %d keys in the open batch: the size must be a multiple of the commit interval %d, or the transient does not cancel",
+			n, w.pending, commitInterval)
+	}
 	if err := w.Close(); err != nil {
 		tb.Fatalf("Close: %v", err)
 	}
 
+	// What writer.go's doc comment promises for this fill.
+	predicted = uint64(n) * cellKeySize
 	if after.HeapAlloc < before.HeapAlloc {
-		return 0
+		return 0, predicted
 	}
-	return after.HeapAlloc - before.HeapAlloc
+	return after.HeapAlloc - before.HeapAlloc, predicted
 }
 
-// TestWriterMemoryDoesNotGrowWithTheElementCount is the acceptance test of
-// the ceiling, at two sizes an order of magnitude apart.
+// TestWriterMemoryStaysUnderTheDocumentedCeiling is the acceptance test of
+// the ceiling, at two sizes which differ by a factor of two in element count.
 //
-// Ten times the elements must not cost much more than ten times the memory.
-// The index buffers are linear in the elements by design and are most of
-// what is measured, so the assertion is that nothing *else* is: a writer
-// which held the elements themselves, as MemTransaction does, would be far
-// above the bar, because an element costs about 170 to 580 bytes against the
-// 12 to 16 bytes of its index entries.
-//
-// The tolerance is 3 times the ratio of the sizes. That is wide, and it is
-// wide on purpose: the measurement includes one batch of dirty bbolt pages,
-// which is a step and not a curve, and a bar which is tight is a bar which
-// fails on somebody else's machine for no reason.
-func TestWriterMemoryDoesNotGrowWithTheElementCount(t *testing.T) {
+// The bar is on the marginal cost, for the reason the file comment gives at
+// length: a ratio between two sizes admits the very fault this is here to
+// catch.
+func TestWriterMemoryStaysUnderTheDocumentedCeiling(t *testing.T) {
 	if testing.Short() {
 		t.Skip("this case writes two stores big enough to measure")
 	}
 
-	const small, large = 20_000, 200_000
-	ratio := float64(large) / float64(small)
+	// Both sizes are multiples of commitInterval, so both measurements are
+	// taken with an empty batch and the transient cancels between them.
+	const small, large = 500_000, 1_000_000
 
-	smallHeap := fillWriter(t, small)
-	largeHeap := fillWriter(t, large)
+	// The warm-up, whose result is deliberately dropped. See the file
+	// comment.
+	fillNodes(t, small)
 
-	// Below about a megabyte the measurement is noise, not a signal: one
-	// chunk of a recBuf is 4 MB, so a small store is one allocation step.
-	if smallHeap < 1<<20 {
-		t.Skipf("the %d-element baseline used only %d bytes, which is under the noise", small, smallHeap)
+	smallLive, smallPred := fillNodes(t, small)
+	largeLive, largePred := fillNodes(t, large)
+
+	// The subtraction is in float64 and not in uint64: a writer which
+	// used less memory at the larger size would underflow an unsigned
+	// difference into an enormous positive number, which then passes or
+	// fails at random. A negative marginal cost is a real result and
+	// means the writer keeps nothing which grows.
+	marginal := (float64(largeLive) - float64(smallLive)) / float64(largePred-smallPred)
+
+	// allowance is how many bytes of live heap the writer may keep per
+	// byte the ceiling predicts, at the margin. A writer which keeps only
+	// its index buffers was measured at 0.70; one which also keeps its
+	// nodes, at 6.17. Two and a half sits between them with room on both
+	// sides: more than three times the honest cost, so it does not fail
+	// on a machine with a different allocator, and well under half the
+	// cost of the fault, so it cannot pass one.
+	const allowance = 2.5
+
+	if marginal > allowance {
+		t.Errorf("between %d and %d nodes the writer kept %d more bytes for %d more predicted index bytes: %.2f bytes per predicted byte, over the allowance of %.1f — the writer is keeping something which grows with the element count",
+			small, large, largeLive-smallLive, largePred-smallPred, marginal, allowance)
 	}
-
-	got := float64(largeHeap) / float64(smallHeap)
-	if got > 3*ratio {
-		t.Errorf("%d elements used %d bytes and %d elements used %d bytes: %.1f times the memory for %.0f times the elements, which is growth the ceiling does not allow",
-			small, smallHeap, large, largeHeap, got, ratio)
-	}
-	t.Logf("%d elements: %d bytes; %d elements: %d bytes; %.1f times the memory for %.0f times the elements",
-		small, smallHeap, large, largeHeap, got, ratio)
+	t.Logf("%d nodes: %d bytes live, %d predicted; %d nodes: %d bytes live, %d predicted; marginal %.2f bytes per predicted byte",
+		small, smallLive, smallPred, large, largeLive, largePred, marginal)
 }
 
 // TestTheCommitIntervalIsNotExposed is the deterministic half, and it needs

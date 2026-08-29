@@ -54,10 +54,30 @@ func TestAWriteFaultIsReportedAtClose(t *testing.T) {
 		t.Errorf("the error must name the file it failed to write: %v", err)
 	}
 
-	// A second Close reports the same fault and does nothing else.
-	if second := w.Close(); second == nil {
+	// A second Close reports the same fault, worded the same way, and does
+	// nothing else.
+	second := w.Close()
+	if second == nil {
 		t.Error("a second Close must still report the fault")
+	} else if second.Error() != err.Error() {
+		t.Errorf("the second Close worded the fault differently:\nfirst:  %v\nsecond: %v", err, second)
 	}
+}
+
+// TestARecordOfTheWrongSizeIsRefused pins the one fault of recBuf which is
+// not a fault of bbolt: a buffer of fixed-size records has no delimiters, so
+// a short record moves the boundary of every record after it and each one
+// then reads as the bytes of two different keys. That is silent corruption
+// of a whole index, and the corrupt index answers a query with the wrong
+// elements, so it must be loud.
+func TestARecordOfTheWrongSizeIsRefused(t *testing.T) {
+	defer func() {
+		if recover() == nil {
+			t.Fatal("a record of the wrong size must panic, not corrupt the buffer")
+		}
+	}()
+	buf := newRecBuf(cellKeySize)
+	buf.add(make([]byte, cellKeySize-1))
 }
 
 // TestOnlyTheFirstFaultIsKept pins the sentence "the *first* fault": a

@@ -3,7 +3,7 @@ id: 011
 title: "A store can be written one element at a time"
 labels: [wayfinder:build]
 parent: 010
-status: open
+status: closed
 assignee:
 blocked-by: []
 ---
@@ -46,25 +46,47 @@ stories 12, 14, 15, 16, 17, 18.
 
 ## Acceptance criteria
 
-- [ ] `store.Sink` names the three `Put` methods, and `MemTransaction`
+- [x] `store.Sink` names the three `Put` methods, and `MemTransaction`
       satisfies it with no change to its methods
-- [ ] `store/boltstore` writes a database through a `Sink` with no source
+- [x] `store/boltstore` writes a database through a `Sink` with no source
       held in memory
-- [ ] `Create`, `LoadOSMXML` and `store.Load` keep their signatures, and no
+- [x] `Create`, `LoadOSMXML` and `store.Load` keep their signatures, and no
       existing test call site changes
-- [ ] `storetest.Run` passes over a database the streaming writer built
-- [ ] The 503 `engine` cases run a third time over a streaming-written
+- [x] `storetest.Run` passes over a database the streaming writer built
+- [x] The 503 `engine` cases run a third time over a streaming-written
       database, copying `engine/boltstore_test.go` exactly; not one expected
       file moves
-- [ ] The same small extract, loaded sorted and loaded shuffled, gives two
+- [x] The same small extract, loaded sorted and loaded shuffled, gives two
       databases which are identical through the conformance suite — element
       for element, tag for tag. Size and time may differ
-- [ ] A deferred write fault is reported at close, and a test pins it
-- [ ] The doc comment states the ordering hint and the deferred fault, each
+- [x] A deferred write fault is reported at close, and a test pins it
+- [x] The doc comment states the ordering hint and the deferred fault, each
       in its own sentence
-- [ ] `go build ./...`, `go vet ./...`, `go test ./...` clean
-- [ ] A `PLAN.md` status entry, with every divergence written down
+- [x] `go build ./...`, `go vet ./...`, `go test ./...` clean
+- [x] A `PLAN.md` status entry, with every divergence written down
 
 ## Blocked by
 
 None - can start immediately.
+
+## Resolution
+
+`store.Sink` is the three `Put` methods, and `boltstore.Writer` is its
+second implementation. `Create` is now a `Writer` filled from a source
+already in memory, and `LoadOSMXML` and `store.Load` are the new
+`ReadOSMXML` and `ReadSnapshot` into a `MemTransaction`, so no test call
+site changed. `engine/writer_test.go` runs the whole corpus a third time
+over a database built with no `MemTransaction` anywhere in the chain, and
+not one expected file moved.
+
+The review of the work found two faults, both fixed here:
+
+- `recBuf.add` accepted a record of the wrong size and corrupted every
+  record after it silently, because the buffer has no delimiters. It panics
+  now, and `writer.go`'s comment no longer claims a check which no code
+  performed.
+- A second `Close` worded the same fault differently from the first. Both
+  are wrapped with the file name now.
+
+The record is `PLAN.md`, "The streaming writer — `store.Sink` and
+`boltstore.Writer`".

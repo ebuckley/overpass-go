@@ -49,6 +49,30 @@ extract in memory, and when the cost of reading the result is written down.
   extract, which map-001 named as "planned elsewhere". One new format, the
   one Geofabrik publishes. The scale question is asked first and answered
   with a measurement, not with a threshold argued after the fact.
+- [A store can be written one element at a time](tickets/011-sink-and-streaming-writer.md):
+  `store.Sink` is the write counterpart of `store.Transaction`, and
+  `boltstore.Writer` is its file-backed implementation. A `Put` reports
+  nothing and the first fault arrives at `Close`; ascending order is a hint
+  which changes only the size and the speed. `Create`, `LoadOSMXML` and
+  `store.Load` are now the convenient in-memory form of the streaming one,
+  so no call site moved, and the whole corpus runs a third time over a
+  database no `MemTransaction` took part in.
+- [The writer holds a country in a bounded amount of memory](tickets/012-writer-at-scale.md):
+  a write transaction commits every 500,000 keys, which is a measured
+  constant of the package and not a caller's option, and the three scattered
+  indexes are collected as flat fixed-size records, sorted once, and written
+  ascending. The ceiling is stated per element — 12 bytes per node, 16 per
+  way node reference, 17 per relation member — and the case which pins it
+  measures the *marginal* cost against that ceiling, because a ratio between
+  two sizes is scale invariant and passes the very linear fault the ceiling
+  exists to catch.
+- [A country-sized source with no download and no network](tickets/013-synthetic-country.md):
+  `store/synth` fills a `store.Sink` at the measured proportions of the
+  extract and holds one element. `Country` is `Scaled` at the country's own
+  node count, so one piece of code makes the baseline and the country. Every
+  number it produces is read with its locality caveat: uniform-random ids
+  give worse locality than real OSM data, so a good number is a lower bound
+  and a bad one is not automatically a real failure.
 
 ## Not yet specified
 

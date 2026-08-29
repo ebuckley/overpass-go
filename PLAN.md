@@ -3371,3 +3371,180 @@ order on every run. The answer does not move, because `print` sorts by id.
 now. The other two call sites that moved, `idquery.Execute` and
 `query.fetchByIDs`, already say that their id lists were sorted before they
 arrived, so no order changed there.
+
+## The streaming writer — `store.Sink` and `boltstore.Writer` — done (2026-08-29)
+
+Ticket 011 of `.wayfinder/map-010-nz-ingest.md`, "A store can be written one
+element at a time". A store could be built one way only: `boltstore.Create`
+over a `store.Transaction`, and the only `Transaction` a loader can build is
+`MemTransaction`, which holds every element in memory. For a country-sized
+extract that is about 12 GB before one byte is written. The whole point of
+this entry is to remove the source from memory, and nothing else: no expected
+file moved, and no statement gives a different answer.
+
+**`store.Sink` names a seam which was already there.** Three methods —
+`PutNode`, `PutWay`, `PutRelation` — which `MemTransaction` has had since the
+first phase and which both readers of the package already called. It is the
+write counterpart of `store.Transaction`, so a reader writes into memory or
+into a database with no special case. The name is `Sink` and not `Writer`
+because `io.Writer` is already in scope.
+
+**A `Put` reports nothing, and the first fault is reported at `Close`.** The
+precedent is `boltstore.Tx`, which keeps a decode fault and reports it at
+`Err`, for the same reason: the interface has nowhere to put an error, and a
+reader which checked one per element would make three checks per element for
+a fault which is the same fault every time. After the first fault the writer
+puts nothing more.
+
+**Ascending order is a hint and not a requirement.** This is the rule of
+`store.Selection` from the other side: with a `Selection`, "read too much" is
+always correct; here, "insert out of order" is always correct. Only the size
+of the file and the time of the write depend on the order, because
+`FillPercent = 1.0` only fills a page when the keys ascend *across* batches.
+An OSM file carries `Sort.Type_then_ID` and does ascend; a fixture written by
+hand in a test may not, and must not be an error.
+
+**Each of the two rules is tested alone**, which is why the doc comment
+states them in two sentences. `TestOrderIsAHintAndNotARequirement` writes the
+same elements sorted and shuffled and compares the two databases element for
+element and tag for tag; `TestOrderIsAHintForTheIndexesToo` does it through
+the three index buckets, which are the ones the order of the source
+scatters. `TestAWriteFaultIsReportedAtClose` is internal, and has to be: every
+key this package writes is 8 to 17 bytes and every value is an encoded
+element, so no fault of bbolt's `Put` is reachable from outside. The faults
+which are real — a full disk, a read-only file system, an I/O error — are
+faults of a commit, so the test reaches the same path by ending the writer's
+own transaction under it.
+
+**Three call sites kept their signatures**, so no existing test call site
+changed. `Create` is a `Writer` filled from a source already in memory, which
+is what every test in this repository has. `LoadOSMXML` is the new
+`ReadOSMXML` into a `MemTransaction`, and `store.Load` is the new
+`ReadSnapshot` into one. The streaming form of each is what a caller which
+cannot hold its extract uses.
+
+**The corpus runs a third time.** `engine/writer_test.go` is
+`engine/boltstore_test.go` with one thing changed, and the one thing is the
+point: the fixture goes from the gzipped XML file into `store.ReadOSMXML`,
+one element at a time, into a `boltstore.Writer`, and no `MemTransaction`
+exists anywhere in the chain. All 503 cases and the implicit-area corpus give
+the same documents the C++ engine gave. The per-driver list which both files
+walk is now `unitDrivers()` in `engine/unittests_test.go`, so that the two
+backends cannot drift apart by holding two copies of it.
+
+### What the review of this work found
+
+**`recBuf.add` accepted a record of the wrong size, and corrupted the buffer
+silently.** A flat buffer of fixed-size records has no delimiters, so a short
+record moves the boundary of every record after it, and each one then reads
+as the bytes of two different keys — a whole index of wrong keys, which
+answers a query with the wrong elements and reports nothing. `add` now panics,
+which is right because the three callers all hand it a fixed-size array and a
+wrong size is therefore a programming error and never input.
+`writer.go`'s comment claimed that "writeIndex checks that they do", which was
+not true of any code; it now names the check which exists.
+
+**A second `Close` worded the same fault differently.** The first wrapped it
+with the file name and the second returned it bare, so a caller which logs
+the error of every `Close` saw two sentences for one fault. Both are wrapped
+now, and the test compares the two strings.
+
+## The writer at scale, and the synthetic country — done (2026-08-30)
+
+Tickets 012 and 013 of `.wayfinder/map-010-nz-ingest.md`. Ticket 012 makes the
+streaming writer survive 180 million keys, and ticket 013 gives it a source of
+that size which needs no download and no network. Neither changes one element
+of any database: no expected file moved, and the 503 `engine` cases give the
+same documents.
+
+**The writer commits at a measured interval, and the interval is not a
+caller's option.** `commitInterval = 500_000`, unexported. One bbolt write
+transaction holds every dirty page until it commits, and the cost is
+superlinear — 1 M keys 0.97 s and 0.24 GB, 8 M keys 16.4 s and 2.17 GB — so
+New Zealand's 180 million keys across six buckets cannot be one transaction. A
+smaller batch is faster *and* smaller: at 8 M keys throughout, every 500 k
+costs 5.0 s and 0.19 GB against every 2 M at 8.9 s and 0.78 GB. It is not
+exposed because a caller who raised it could put the cliff back.
+
+**The three scattered indexes are buffered flat and sorted once.**
+`nodes_by_cell`, `way_by_node` and `rel_by_member` are keyed by something
+which is not an element id, so their keys arrive scattered however well the
+source ascends. Measured over 8 M 16-byte keys, a scattered insert cost 14.5 s
+and 1.01 GB of file against 4.0 s and 0.26 GB ascending, because it splits
+pages and `FillPercent = 1.0` stops helping. The buffer is one `[]byte` seen
+as fixed-size records (`recbuf.go`), not a slice of slices, which for 63
+million rows would cost about 3 GB of slice header before one key byte. Each
+buffer is freed as its index is written, so the peak is the sum: about 1.6 GB
+for the country.
+
+**`store/synth` is the country-sized source.** It fills a `store.Sink` one
+element at a time and holds nothing, at the measured proportions of the
+2026-08-27 New Zealand build — 55,977,205 nodes, 4,657,659 ways, 49,523
+relations, 7.5 % of nodes tagged with 3.4 tags, a way with 13.6 references and
+3.2 tags. `Country` is `Scaled` at the country's own node count and not a
+second literal, so the 200,000-node baseline and the country come out of one
+piece of code. Its doc comment carries the locality caveat, which decides how
+every number from it is read: uniform-random ids and coordinates give *worse*
+locality than real OSM data, where nearby elements were made at the same time
+and have nearby ids, so a good number here is a lower bound on the real thing
+and a bad one is not automatically a real failure.
+
+**`membersPerRelation = 10` is invented, and it is load-bearing.** The
+extract's relation membership was not counted. The constant is what sizes
+`rel_by_member`, and `boltstore.Writer`'s documented ceiling quotes "about
+0.5 M relation members" for the country, which is this constant times the
+relation count. Both files now say so, so that the next person to change it
+knows they are moving the writer's stated ceiling.
+
+### What the review of this work found
+
+**The memory case could not fail for the reason it gave.** It compared
+`largeHeap/smallHeap` against three times the ratio of the two sizes, which is
+scale invariant: *any* cost linear in the element count passes it, including a
+writer which kept every element as `MemTransaction` does — ten times the
+elements, ten times the heap, ratio ten, pass. The fault the ceiling exists to
+catch is exactly a linear one. The case now measures the *marginal* cost, the
+extra live heap between two sizes over the extra index bytes the ceiling
+predicts between them, which prices the line instead of its shape. An honest
+writer pays 0.70 bytes per predicted byte and one which keeps its nodes pays
+6.17; the allowance is 2.5. Both numbers were confirmed by mutation — a writer
+which appends each node to a slice fails at 6.17 — and both are stable to two
+decimal places over three runs.
+
+Three things had to be true before that number meant anything, and each is
+written down in the file:
+
+- **The measurement lands on a commit boundary.** A single size is dominated
+  by a transient which is not growth: the open transaction holds up to
+  `commitInterval` keys of dirty pages. `fillNodes` fails if it is left
+  mid-batch, so the step cancels between the two sizes.
+- **The fill is nodes only.** The measure separates the two writers by the
+  ratio of an element's size to its index entries: about 14 for a node (170
+  bytes against 12), under 3 for a way with 14 references (575 against 224).
+  A four-to-one mix — the shape of a real extract — is dominated by the way
+  term, and was measured to let a node-keeping writer *pass*.
+- **The first fill of a process is thrown away.** It reads 31 MB where the
+  same fill repeated reads 17 MB, because the heap has not reached the size
+  the collector settles at. Charging that to the smaller size makes the
+  difference negative, which passes the bar for the wrong reason.
+
+The difference is also taken in `float64` and not `uint64`, because a writer
+which used less memory at the larger size would underflow an unsigned
+subtraction into an enormous positive number and then pass or fail at random.
+
+**`fillWriter` said "peak" and reported the live heap.** It reads `HeapAlloc`
+after a garbage collection, which is what survives, not the maximum. The claim
+under test is about what the writer *keeps*, so the live heap is the right
+instrument — but the word was wrong, and it is now the word.
+
+**`store/synth` had no test at all**, which is the criterion that keeps the
+others honest: nothing checked the 7.5 %, the 3.4, the 13.6, or that one seed
+makes one store. Eight cases now do, through a counting sink at a small scale,
+and they quote the measured figures rather than reading the constants — a test
+which read the constants would pass however wrong they were.
+
+**The way tag mix was the node's.** `randomTags` held the probability 0.4
+inside itself, so a way averaged 3.4 tags where the extract measures 3.2. The
+share is now a parameter beside its low/high pair, and a named constant per
+kind of element, because one literal shared by two averages is how this went
+wrong. The new mix case fails at 3.40 if the constant is put back.

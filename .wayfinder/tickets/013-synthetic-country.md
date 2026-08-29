@@ -3,7 +3,7 @@ id: 013
 title: "A country-sized source with no download and no network"
 labels: [wayfinder:build]
 parent: 010
-status: open
+status: closed
 assignee:
 blocked-by: [012]
 ---
@@ -43,16 +43,22 @@ one place". User story 2.
 
 ## Acceptance criteria
 
-- [ ] A generator writes to a `store.Sink` and holds no more than one
-      element
-- [ ] Its element mix matches the measured proportions of the extract
-- [ ] It is deterministic from a seed, and parameterised by scale
-- [ ] It makes the 200,000-node baseline and the 60,684,387-element country
-      from the same code
-- [ ] Its doc comment carries the locality caveat
-- [ ] A short deterministic test proves the mix at a small scale, and needs
-      no big store
-- [ ] `go build ./...`, `go vet ./...`, `go test ./...` clean
+- [x] A generator writes to a `store.Sink` and holds no more than one
+      element — `synth.Source.Fill`, pinned by `TestFillHoldsOneElement`
+- [x] Its element mix matches the measured proportions of the extract. The
+      way tag average was the node's, 3.4 where the extract measures 3.2,
+      because `randomTags` held one probability for two averages. The share is
+      now a parameter and a named constant per kind.
+- [x] It is deterministic from a seed, and parameterised by scale — both
+      halves pinned, one seed against itself and one against another
+- [x] It makes the 200,000-node baseline and the 60,684,387-element country
+      from the same code — `Country` is `Scaled(NZNodes, seed)`, not a second
+      literal
+- [x] Its doc comment carries the locality caveat
+- [x] A short deterministic test proves the mix at a small scale, and needs
+      no big store — eight cases through a counting sink, the whole file under
+      a tenth of a second bar the memory case
+- [x] `go build ./...`, `go vet ./...`, `go test ./...` clean
 
 ## Blocked by
 
