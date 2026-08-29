@@ -127,7 +127,7 @@ async function getAgentState(agentName: string, cwd: string, signal?: AbortSigna
 		throw new Error(`Could not get Herdr agent state: ${result.stderr.trim() || "command failed"}`);
 	}
 	const payload = parseResult(result.stdout);
-	const state = payload?.result?.agent?.state ?? payload?.result?.state;
+	const state = payload?.result?.agent?.agent_status ?? payload?.result?.agent?.state ?? payload?.result?.state;
 	if (typeof state !== "string") throw new Error("Herdr did not return an agent state.");
 	return state;
 }
@@ -145,6 +145,13 @@ async function waitForGrillingCompletion(agentName: string, cwd: string, signal:
 			const focused = await runCommand(herdrBin, ["agent", "focus", agentName], cwd, signal);
 			if (focused.exitCode !== 0 || focused.aborted) return focused;
 			onProgress?.("The grilling agent needs your input. Its Herdr tab is now focused.");
+
+			// `agent wait` returns immediately for an already blocked agent. Poll
+			// until the person's answer changes its state, then wait normally.
+			do {
+				await new Promise((resolve) => setTimeout(resolve, 250));
+			} while (await getAgentState(agentName, cwd, signal) === "blocked");
+			continue;
 		}
 
 		const waited = await runCommand(herdrBin, ["agent", "wait", agentName], cwd, signal);

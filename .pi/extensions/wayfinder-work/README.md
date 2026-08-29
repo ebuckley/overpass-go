@@ -11,6 +11,12 @@ ticket in fresh Herdr-managed Pi agents.
 
 Other wayfinder ticket types are not supported yet.
 
+## Models
+
+By default, grilling and research agents use `gpt-5.6-sol`. Implementation and
+review agents use `gpt-5.6-terra`. The `model` field on the `wayfinder_work`
+tool overrides the default for every agent in that one flow.
+
 ## Requirements
 
 Run the parent Pi session inside Herdr. The extension creates tabs in the
@@ -46,7 +52,7 @@ caller already has an explicit instruction.
 Each stage gets a new Herdr tab in the current workspace. Tabs have labels such
 as `WF 002 research`, `WF 004 grilling`, `WF 015 implement`, and
 `WF 015 review`. The extension starts a named, interactive Pi agent in each tab
-and waits for Herdr to report `idle` or `done`.
+and waits for the flow to reach `idle` or `done`.
 
 For a grilling ticket, when the agent asks a question or requests approval,
 the extension focuses its Herdr tab. Answer there and let it continue. It

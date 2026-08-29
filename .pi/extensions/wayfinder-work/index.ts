@@ -133,6 +133,17 @@ wrong.`;
 
 type TicketKind = "build" | "research" | "grilling";
 
+const defaultModelByRole: Record<AgentRole, string> = {
+	implement: "gpt-5.6-terra",
+	review: "gpt-5.6-terra",
+	research: "gpt-5.6-sol",
+	grilling: "gpt-5.6-sol",
+};
+
+function modelForRole(role: AgentRole, override?: string): string {
+	return override ?? defaultModelByRole[role];
+}
+
 interface StepRecord {
 	label: AgentRole;
 	exitCode: number;
@@ -247,7 +258,7 @@ async function runBuildTicket(
 			label: "implement",
 			ticketId: ticket.id,
 			systemPrompt: IMPLEMENT_SYSTEM_PROMPT,
-			model: options.model,
+			model: modelForRole("implement", options.model),
 			signal,
 			onProgress: (t) => onProgress("implement", t),
 		},
@@ -273,7 +284,7 @@ async function runBuildTicket(
 			label: "review",
 			ticketId: ticket.id,
 			systemPrompt: REVIEW_SYSTEM_PROMPT,
-			model: options.model,
+			model: modelForRole("review", options.model),
 			signal,
 			onProgress: (t) => onProgress("review", t),
 		},
@@ -335,7 +346,7 @@ async function runDecisionTicket(
 		label: kind,
 		ticketId: ticket.id,
 		systemPrompt,
-		model: options.model,
+		model: modelForRole(kind, options.model),
 		signal,
 		redirectOnBlocked: kind === "grilling",
 		onProgress: (text) => onProgress(kind, text),
@@ -383,7 +394,7 @@ const WayfinderWorkParams = Type.Object({
 	map: Type.Optional(
 		Type.String({ description: "Map reference or path, such as @.wayfinder/map-010-nz-ingest.md. Use it alone to select its frontier ticket." }),
 	),
-	model: Type.Optional(Type.String({ description: "Model to use for every Herdr agent in this ticket flow." })),
+	model: Type.Optional(Type.String({ description: "Model to use for every Herdr agent in this ticket flow. By default: Sol for grilling and research; Terra for implementation and review." })),
 });
 
 export default function (pi: ExtensionAPI) {
