@@ -5,7 +5,6 @@ labels: [wayfinder:build]
 parent: 010
 status: closed
 blocked-by: [015]
-assignee: ersin
 ---
 
 ## What to build
