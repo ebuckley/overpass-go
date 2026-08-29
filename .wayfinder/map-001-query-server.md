@@ -70,6 +70,15 @@ at the public instance over the same data.
   context to `engine.Options`. Validate before admission, then stream the
   selected format without buffering the complete response.
 
+- [How does a running query get stopped, and how many run at once?](tickets/004-cancellation-and-concurrency.md):
+  use cooperative cancellation with bounded checkpoints through
+  `resource.Manager`, a checked transaction adapter, and incremental
+  retained-space charging. The HTTP layer uses bounded preparation and
+  execution gates, a bounded queue, request and shutdown cancellation, idle
+  write deadlines, and staged drain-then-cancel shutdown. The binary defaults
+  to 2 active queries, 8 queued queries, and 30-second queue, write-idle, and
+  graceful-drain periods, followed by a 5-second cancellation drain.
+
 ## Not yet specified
 
 - **`/api/status`, `/api/kill_my_queries`, `/api/timestamp`, `/api/map`.**
