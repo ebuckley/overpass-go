@@ -51,8 +51,11 @@ caller already has an explicit instruction.
 
 Each stage gets a new Herdr tab in the current workspace. Tabs have labels such
 as `WF 002 research`, `WF 004 grilling`, `WF 015 implement`, and
-`WF 015 review`. The extension starts a named, interactive Pi agent in each tab
-and waits for the flow to reach `idle` or `done`.
+`WF 015 review`. The extension starts a named, interactive Pi agent in each tab. Build and
+research flows finish when their agent reaches `idle` or `done`. A grilling
+flow finishes only when its agent has written its final private report and
+then reaches `idle` or `done`; an idle grilling agent without that report is
+waiting for the person's next reply.
 
 For a grilling ticket, when the agent asks a question or requests approval,
 the extension focuses its Herdr tab. Answer there and let it continue. It
@@ -62,6 +65,10 @@ research agent that becomes blocked also needs attention in its tab.
 The tabs stay open after the run. This lets a person inspect the full agent
 transcript, session, and tool calls. Close the tabs in Herdr when they are no
 longer needed.
+
+When a grilling flow finishes, its report is returned through the still-active
+`wayfinder_work` tool call. This continues the parent Pi agent with the
+recorded resolution; no manual chat handoff is required.
 
 If the parent tool call is aborted, the extension sends `ctrl+c` to the active
 agent. It leaves the tab open for inspection.

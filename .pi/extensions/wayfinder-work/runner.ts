@@ -133,27 +133,40 @@ async function getAgentState(agentName: string, cwd: string, signal?: AbortSigna
 }
 
 /**
- * Keep a grilling agent visible whenever it needs the person. Herdr's normal
- * wait returns at both a question and final completion, so repeat the wait
- * after each question until the agent has finished its report.
+ * Keep a grilling agent visible whenever it needs the person. Pi becomes
+ * idle after both a chat question and its final response, so the final report
+ * file, not the lifecycle state alone, is the completion contract.
  */
-async function waitForGrillingCompletion(agentName: string, cwd: string, signal: AbortSignal | undefined, onProgress?: (line: string) => void): Promise<CommandResult> {
+async function waitForGrillingCompletion(
+	agentName: string,
+	reportFile: string,
+	cwd: string,
+	signal: AbortSignal | undefined,
+	onProgress?: (line: string) => void,
+): Promise<CommandResult> {
+	let focusedForInput = false;
 	while (true) {
 		const state = await getAgentState(agentName, cwd, signal);
-		if (state === "idle" || state === "done") return { exitCode: 0, stdout: "", stderr: "", aborted: false };
-		if (state === "blocked") {
-			const focused = await runCommand(herdrBin, ["agent", "focus", agentName], cwd, signal);
-			if (focused.exitCode !== 0 || focused.aborted) return focused;
-			onProgress?.("The grilling agent needs your input. Its Herdr tab is now focused.");
+		const reportReady = await fs.promises.stat(reportFile).then((info) => info.size > 0).catch(() => false);
+		if (reportReady && (state === "idle" || state === "done")) {
+			return { exitCode: 0, stdout: "", stderr: "", aborted: false };
+		}
 
-			// `agent wait` returns immediately for an already blocked agent. Poll
-			// until the person's answer changes its state, then wait normally.
-			do {
-				await new Promise((resolve) => setTimeout(resolve, 250));
-			} while (await getAgentState(agentName, cwd, signal) === "blocked");
+		// Pi normally becomes idle after it asks a chat question. `blocked` is
+		// also possible for an approval dialog. Neither state completes a grill
+		// until the final report exists.
+		if (state === "blocked" || state === "idle" || state === "done") {
+			if (!focusedForInput) {
+				const focused = await runCommand(herdrBin, ["agent", "focus", agentName], cwd, signal);
+				if (focused.exitCode !== 0 || focused.aborted) return focused;
+				onProgress?.("The grilling agent needs your input. Its Herdr tab is now focused.");
+				focusedForInput = true;
+			}
+			await new Promise((resolve) => setTimeout(resolve, 250));
 			continue;
 		}
 
+		focusedForInput = false;
 		const waited = await runCommand(herdrBin, ["agent", "wait", agentName], cwd, signal);
 		if (waited.exitCode !== 0 || waited.aborted) return waited;
 	}
@@ -256,7 +269,7 @@ export async function runHerdrPi(task: string, opts: RunOptions): Promise<RunRes
 			};
 		}
 		if (opts.redirectOnBlocked) {
-			completed = await waitForGrillingCompletion(agentName, opts.cwd, opts.signal, opts.onProgress);
+			completed = await waitForGrillingCompletion(agentName, reportFile, opts.cwd, opts.signal, opts.onProgress);
 			stderr += completed.stderr;
 			if (completed.aborted) stopAgent(agentName, opts.cwd);
 			if (completed.exitCode !== 0 || completed.aborted) {
