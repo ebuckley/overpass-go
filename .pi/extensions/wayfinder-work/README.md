@@ -55,7 +55,8 @@ as `WF 002 research`, `WF 004 grilling`, `WF 015 implement`, and
 research flows finish when their agent reaches `idle` or `done`. A grilling
 flow finishes only when its agent has written its final private report and
 then reaches `idle` or `done`; an idle grilling agent without that report is
-waiting for the person's next reply.
+waiting for the person's next reply. While it waits, the extension reports
+progress every minute so a long grilling session stays active.
 
 For a grilling ticket, when the agent asks a question or requests approval,
 the extension focuses its Herdr tab. Answer there and let it continue. It

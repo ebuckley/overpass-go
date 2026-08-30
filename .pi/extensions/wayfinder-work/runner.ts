@@ -47,6 +47,8 @@ type CommandResult = {
 };
 
 const herdrBin = process.env.HERDR_BIN_PATH || "herdr";
+const grillingPollMs = 1_000;
+const grillingHeartbeatMs = 60_000;
 
 async function writePrivateFile(dir: string, name: string, content: string): Promise<string> {
 	const file = path.join(dir, name);
@@ -145,8 +147,13 @@ async function waitForGrillingCompletion(
 	onProgress?: (line: string) => void,
 ): Promise<CommandResult> {
 	let focusedForInput = false;
+	let nextHeartbeat = Date.now() + grillingHeartbeatMs;
 	while (true) {
 		const state = await getAgentState(agentName, cwd, signal);
+		if (Date.now() >= nextHeartbeat) {
+			onProgress?.(`Grilling agent ${agentName} is still ${state}.`);
+			nextHeartbeat = Date.now() + grillingHeartbeatMs;
+		}
 		const reportReady = await fs.promises.stat(reportFile).then((info) => info.size > 0).catch(() => false);
 		if (reportReady && (state === "idle" || state === "done")) {
 			return { exitCode: 0, stdout: "", stderr: "", aborted: false };
@@ -162,7 +169,7 @@ async function waitForGrillingCompletion(
 				onProgress?.("The grilling agent needs your input. Its Herdr tab is now focused.");
 				focusedForInput = true;
 			}
-			await new Promise((resolve) => setTimeout(resolve, 250));
+			await new Promise((resolve) => setTimeout(resolve, grillingPollMs));
 			continue;
 		}
 
