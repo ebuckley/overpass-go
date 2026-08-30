@@ -98,6 +98,8 @@ at the public instance over the same data.
 
 - [Build engine cancellation and checked transactions](tickets/020-engine-cancellation-and-checked-transactions.md): Added bounded cancellation checkpoints to geometry trace evaluation and unindexed parent-membership fallback loops. Added focused cancellation and cleanup tests, and updated the plan status.
 
+- [Finalize streamed engine output before its footer](tickets/021-engine-streaming-finalization-and-error-parity.md): Added pre-footer transaction error checking for streamed XML and JSON output. Caught execution errors now use C++ `runtime error: ` framing. Resource quota remarks use the C++ sentence structure, with tests for error precedence and document closure.
+
 ## Not yet specified
 
 - **`/api/status`, `/api/kill_my_queries`, `/api/timestamp`, `/api/map`.**

@@ -57,6 +57,9 @@ func TestRunTopLevelRecoversResourceError(t *testing.T) {
 	if err == nil {
 		t.Fatalf("expected RunTopLevel to convert the panic into a returned error")
 	}
+	if err.Error() != "Query timed out." {
+		t.Fatalf("resource error = %q, want C++ resource text", err)
+	}
 }
 
 func TestRunTopLevelDoesNotSwallowUnknownPanics(t *testing.T) {

@@ -156,9 +156,12 @@ func (p *PreparedQuery) runWithHandler(txn store.Transaction, handler output.Han
 		handler.WriteHeader(opts.Timestamp, opts.AreaTimestamp)
 	}
 	err := dispatch.RunTopLevel([]statement.Statement{p.root}, rman)
+	if err == nil {
+		err = transactionError(txn)
+	}
 	if handler != nil {
 		if err != nil {
-			handler.DisplayError(err.Error())
+			handler.DisplayError(runtimeErrorText(err))
 		}
 		handler.WriteFooter()
 		if err == nil {
@@ -167,6 +170,21 @@ func (p *PreparedQuery) runWithHandler(txn store.Transaction, handler output.Han
 	}
 	return result, err
 }
+
+// transactionError returns a deferred store decoding failure. It runs after
+// query work but before the document footer so an incomplete result becomes a
+// selected-format runtime error rather than a complete-looking response.
+func transactionError(txn store.Transaction) error {
+	if txn, ok := txn.(store.ErrorTransaction); ok {
+		return txn.Err()
+	}
+	return nil
+}
+
+// runtimeErrorText ports Web_Output::runtime_error
+// (frontend/web_output.cc:99-106). Caught errors use this framing because
+// their selected output document has already started.
+func runtimeErrorText(err error) string { return "runtime error: " + err.Error() }
 
 // RunQL prepares src and runs it with its query-selected XML or JSON format.
 func RunQL(src string, txn store.Transaction, w io.Writer, opts Options) (*Result, error) {

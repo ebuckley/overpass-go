@@ -3824,3 +3824,21 @@ serialization loops now check at the defined 256-iteration interval. Query,
 changed, user, recurse, and convert charge retained results incrementally. Query applies its tag predicate while scanning,
 so discarded scan candidates do not consume the retained-result quota.
 Existing query timeout and maxsize failures remain resource errors.
+
+## Engine streamed finalization and error parity — done (2026-08-30)
+
+Ticket 021 of `.wayfinder/map-001-query-server.md`. Engine now checks a
+transaction's optional `store.ErrorTransaction` after query work and before
+the selected XML or JSON footer. A deferred decode fault now returns as a
+selected-format `runtime error: ` remark and the document closes. Execution
+errors take precedence over a deferred decode fault, which takes precedence
+over an output write error. `dispatch` now preserves the resource-error text;
+the engine adds the C++ `runtime error: ` framing when selected output has
+already started.
+
+**Deliberate C++ difference:** `resource.Manager` has element-count limits,
+not byte-based memory accounting, and its checks do not receive the executing
+statement. Its quota remarks therefore use `"resource_manager"` at line 0 and
+say how many elements are needed. C++ `web_query.cc:171-180` names the actual
+statement and line and reports required MB of RAM. Timeout remarks otherwise
+keep the C++ sentence form and report elapsed whole seconds.

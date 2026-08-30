@@ -240,18 +240,18 @@ func TestMoveAllInwardExceptList(t *testing.T) {
 
 func TestHealthCheckPanicsOnTimeout(t *testing.T) {
 	m := NewManager(Limits{Timeout: 1 * time.Nanosecond}, diagnostics.NewErrorOutput(), nil)
-	time.Sleep(2 * time.Millisecond)
 
 	defer func() {
 		r := recover()
-		if r == nil {
-			t.Fatalf("expected HealthCheck to panic once timeout is exceeded")
+		err, ok := r.(diagnostics.ResourceError)
+		if !ok {
+			t.Fatalf("panic = %T, want diagnostics.ResourceError", r)
 		}
-		if _, ok := r.(diagnostics.ResourceError); !ok {
-			t.Fatalf("expected a diagnostics.ResourceError, got %T", r)
+		if err.Message != `Query timed out in "resource_manager" at line 0 after 1 seconds.` {
+			t.Fatalf("timeout text = %q", err.Message)
 		}
 	}()
-	m.HealthCheck(0, 0)
+	m.HealthCheck(time.Second, 0)
 }
 
 func TestHealthCheckPanicsOnElementLimit(t *testing.T) {
@@ -261,11 +261,12 @@ func TestHealthCheckPanicsOnElementLimit(t *testing.T) {
 
 	defer func() {
 		r := recover()
-		if r == nil {
-			t.Fatalf("expected HealthCheck to panic once element limit is exceeded")
+		err, ok := r.(diagnostics.ResourceError)
+		if !ok {
+			t.Fatalf("panic = %T, want diagnostics.ResourceError", r)
 		}
-		if _, ok := r.(diagnostics.ResourceError); !ok {
-			t.Fatalf("expected a diagnostics.ResourceError, got %T", r)
+		if err.Message != `Query ran out of memory in "resource_manager" at line 0. It would need at least 15 elements to continue.` {
+			t.Fatalf("memory text = %q", err.Message)
 		}
 	}()
 	m.HealthCheck(0, 10)

@@ -29,7 +29,9 @@ func RunTopLevel(statements []statement.Statement, rman *resource.Manager) (err 
 		}
 		switch e := r.(type) {
 		case diagnostics.ResourceError:
-			err = fmt.Errorf("Query run out of resources: %s", e.Message)
+			// web_query.cc:171-180 adds its own runtime framing. Keep the
+			// resource text unchanged for that caller.
+			err = fmt.Errorf("%s", e.Message)
 		case diagnostics.FileError:
 			err = fmt.Errorf("File error: %s", e.Error())
 		case diagnostics.ContextError:

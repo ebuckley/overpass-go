@@ -438,20 +438,21 @@ func (m *Manager) HealthCheckEvery(iteration uint64) {
 }
 
 // HealthCheck enforces the cooperative quota. A cancelled request context
-// wins over the query timeout and element limit. It panics with a hard error,
-// recovered only at the top-level driver.
+// wins over the query timeout and element limit. Its quota error framing ports
+// dispatch/web_query.cc:171-180. It panics with a hard error, recovered only
+// at the top-level driver.
 func (m *Manager) HealthCheck(extraTime time.Duration, extraSpace uint64) {
 	if err := m.context.Err(); err != nil {
 		panic(diagnostics.CancellationError{Cause: err})
 	}
-	if m.limits.Timeout > 0 && time.Since(m.startTime)+extraTime > m.limits.Timeout {
-		panic(diagnostics.ResourceError{Message: "Query timed out in \"resource_manager\" at timeout using " +
-			time.Since(m.startTime).String() + " of allowed " + m.limits.Timeout.String() + "."})
+	elapsed := time.Since(m.startTime) + extraTime
+	if m.limits.Timeout > 0 && elapsed > m.limits.Timeout {
+		panic(diagnostics.ResourceError{Message: "Query timed out in \"resource_manager\" at line 0 after " +
+			strconv.FormatInt(int64(elapsed.Seconds()), 10) + " seconds."})
 	}
 	if m.limits.ElementLimit > 0 && m.elements+extraSpace > m.limits.ElementLimit {
-		panic(diagnostics.ResourceError{Message: "Query ran out of memory in \"resource_manager\" using about " +
-			strconv.FormatUint(m.elements+extraSpace, 10) + " elements of allowed " +
-			strconv.FormatUint(m.limits.ElementLimit, 10) + "."})
+		panic(diagnostics.ResourceError{Message: "Query ran out of memory in \"resource_manager\" at line 0. It would need at least " +
+			strconv.FormatUint(m.elements+extraSpace, 10) + " elements to continue."})
 	}
 	m.elements += extraSpace
 }
