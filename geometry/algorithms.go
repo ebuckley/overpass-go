@@ -135,38 +135,55 @@ func pointLess(a, b geo.Point) bool {
 // (2183-2219), which compares two point lists after turning each around when
 // its last point sorts before its first — so a piece and its reverse are the
 // same piece.
-func Trace(g Geometry) Geometry {
+func Trace(g Geometry) Geometry { return TraceChecked(g, nil) }
+
+// TraceChecked is Trace with a bounded cooperative checkpoint. It checks at
+// the first primitive iteration and at least every 256 iterations, including
+// trace's piece comparison and sorting work.
+func TraceChecked(g Geometry, check func()) Geometry {
+	var iteration uint64
+	checkpoint := func() {
+		if iteration%256 == 0 && check != nil {
+			check()
+		}
+		iteration++
+	}
 	var nodes []geo.Point
 	var lines [][]geo.Point
-	collectNodesAndLines(g, &nodes, &lines)
+	collectNodesAndLinesChecked(g, &nodes, &lines, checkpoint)
 
-	sort.SliceStable(nodes, func(i, j int) bool { return pointLess(nodes[i], nodes[j]) })
-	nodes = uniquePoints(nodes)
+	sort.SliceStable(nodes, func(i, j int) bool { checkpoint(); return pointLess(nodes[i], nodes[j]) })
+	nodes = uniquePointsChecked(nodes, checkpoint)
 
 	coordCount := map[geo.Point]int{}
 	for _, p := range nodes {
+		checkpoint()
 		coordCount[p]++
 	}
 	for _, line := range lines {
+		checkpoint()
 		if len(line) == 0 {
 			continue
 		}
 		coordCount[line[0]] += 2
 		coordCount[line[len(line)-1]] += 2
 		for i := 1; i+1 < len(line); i++ {
+			checkpoint()
 			coordCount[line[i]]++
 		}
 	}
 
 	comps := make([]Geometry, 0, len(nodes)+len(lines))
 	for _, p := range nodes {
+		checkpoint()
 		comps = append(comps, Point(p.Lat, p.Lon))
 	}
 
 	var seen []([]geo.Point)
 	addPiece := func(points []geo.Point) {
 		for _, other := range seen {
-			if samePiece(points, other) {
+			checkpoint()
+			if samePieceChecked(points, other, checkpoint) {
 				return
 			}
 		}
@@ -175,11 +192,13 @@ func Trace(g Geometry) Geometry {
 	}
 
 	for _, line := range lines {
+		checkpoint()
 		if len(line) == 0 {
 			continue
 		}
 		points := []geo.Point{line[0]}
 		for i := 1; i+1 < len(line); i++ {
+			checkpoint()
 			if coordCount[line[i]] > 1 {
 				points = append(points, line[i])
 				addPiece(points)
@@ -192,6 +211,38 @@ func Trace(g Geometry) Geometry {
 	}
 
 	return Compound(comps)
+}
+
+func collectNodesAndLinesChecked(g Geometry, nodes *[]geo.Point, lines *[][]geo.Point, checkpoint func()) {
+	switch {
+	case g.HasComponents():
+		for _, c := range g.Components() {
+			checkpoint()
+			collectNodesAndLinesChecked(c, nodes, lines, checkpoint)
+		}
+	case g.HasLineGeometry():
+		*lines = append(*lines, g.LineGeometry())
+	case g.HasMultilineGeometry():
+		for _, line := range g.MultilineGeometry() {
+			checkpoint()
+			*lines = append(*lines, line)
+		}
+	default:
+		if p, ok := g.Center(); ok {
+			*nodes = append(*nodes, p)
+		}
+	}
+}
+
+func uniquePointsChecked(pts []geo.Point, checkpoint func()) []geo.Point {
+	out := pts[:0]
+	for i, p := range pts {
+		checkpoint()
+		if i == 0 || p != pts[i-1] {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 // uniquePoints is std::unique on an already sorted list: it drops a point
@@ -211,7 +262,9 @@ func uniquePoints(pts []geo.Point) []geo.Point {
 // after each has been turned around, if its last point sorts before its
 // first. The C++ keeps its pieces in a std::set and asks for strict order;
 // equality is "neither is less than the other", which is this.
-func samePiece(lhs, rhs []geo.Point) bool {
+func samePiece(lhs, rhs []geo.Point) bool { return samePieceChecked(lhs, rhs, nil) }
+
+func samePieceChecked(lhs, rhs []geo.Point, checkpoint func()) bool {
 	if len(lhs) != len(rhs) {
 		return false
 	}
@@ -224,6 +277,9 @@ func samePiece(lhs, rhs []geo.Point) bool {
 		rStart, rStep = len(rhs)-1, -1
 	}
 	for i := range lhs {
+		if checkpoint != nil {
+			checkpoint()
+		}
 		if lhs[lStart+lStep*i] != rhs[rStart+rStep*i] {
 			return false
 		}

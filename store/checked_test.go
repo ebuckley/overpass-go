@@ -36,6 +36,59 @@ func TestCheckedTransactionChecksLookupsAndScans(t *testing.T) {
 	}
 }
 
+func TestCheckedFallbackMembershipLoopsEvery256References(t *testing.T) {
+	tests := []struct {
+		name string
+		run  func(Transaction)
+	}{
+		{
+			name: "ways by node",
+			run: func(tx Transaction) {
+				for range WaysByNode(tx, []datatypes.ObjectID{9999}) {
+				}
+			},
+		},
+		{
+			name: "relations by member",
+			run: func(tx Transaction) {
+				for range RelationsByMember(tx, "node", []datatypes.ObjectID{9999}) {
+				}
+			},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			tx := NewMemTransaction()
+			refs := make([]datatypes.ObjectID, 257)
+			if tc.name == "ways by node" {
+				tx.PutWay(datatypes.WaySkeleton{ID: 1, NodeRefs: refs})
+			} else {
+				members := make([]datatypes.RelationMember, len(refs))
+				for i := range members {
+					members[i] = datatypes.RelationMember{Type: "node"}
+				}
+				tx.PutRelation(datatypes.RelationSkeleton{ID: 1, Members: members})
+			}
+			checks := 0
+			checked := CheckedTransaction(tx, func() {
+				checks++
+				if checks == 4 {
+					panic("stop")
+				}
+			})
+			defer func() {
+				if recover() != "stop" {
+					t.Fatal("membership fallback did not reach its bounded checkpoint")
+				}
+				if checks != 4 {
+					t.Fatalf("checks = %d, want 4", checks)
+				}
+			}()
+			tc.run(checked)
+		})
+	}
+}
+
 func TestCheckedTransactionPreservesOptionalCapabilities(t *testing.T) {
 	tx := indexedErrorTransaction{NewMemTransaction()}
 	checked := CheckedTransaction(tx, func() {})

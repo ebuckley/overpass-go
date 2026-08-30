@@ -153,7 +153,8 @@ func WaysByNode(txn Transaction, nodeIDs []datatypes.ObjectID) iter.Seq[datatype
 			return
 		}
 		for w := range txn.Ways(All()) {
-			for _, ref := range w.NodeRefs {
+			for i, ref := range w.NodeRefs {
+				checkpointEvery(txn, uint64(i))
 				if want[ref] {
 					if !yield(w) {
 						return
@@ -181,7 +182,8 @@ func RelationsByMember(txn Transaction, memberType string, refs []datatypes.Obje
 			return
 		}
 		for r := range txn.Relations(All()) {
-			for _, m := range r.Members {
+			for i, m := range r.Members {
+				checkpointEvery(txn, uint64(i))
 				if m.Type == memberType && want[m.Ref] {
 					if !yield(r) {
 						return

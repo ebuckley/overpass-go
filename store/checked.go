@@ -41,6 +41,11 @@ type checkedTransaction struct {
 	check func()
 }
 
+// checkpoint is intentionally private. Store fallback helpers use it to make
+// their nested membership loops cooperative without exposing a new optional
+// transaction capability to callers.
+func (t *checkedTransaction) checkpoint() { t.check() }
+
 func (t *checkedTransaction) NodeByID(id datatypes.ObjectID) (datatypes.NodeSkeleton, bool) {
 	t.check()
 	n, ok := t.txn.NodeByID(id)
@@ -82,6 +87,20 @@ func checkedSeq[T any](seq iter.Seq[T], check func()) iter.Seq[T] {
 			if !yield(value) {
 				return
 			}
+		}
+	}
+}
+
+type checkpointingTransaction interface {
+	checkpoint()
+}
+
+// checkpointEvery checks the nested work that happens between transaction
+// scan yields. An unchecked transaction deliberately remains unchanged.
+func checkpointEvery(txn Transaction, iteration uint64) {
+	if iteration%256 == 0 {
+		if checked, ok := txn.(checkpointingTransaction); ok {
+			checked.checkpoint()
 		}
 	}
 }

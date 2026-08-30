@@ -7,7 +7,10 @@ import (
 
 	"overpass-go/datatypes"
 	"overpass-go/diagnostics"
+	"overpass-go/geo"
+	"overpass-go/geometry"
 	"overpass-go/resource"
+	"overpass-go/statement"
 )
 
 type cancelAfterEvaluatorChecks struct{ checks int }
@@ -22,6 +25,19 @@ func (c *cancelAfterEvaluatorChecks) Err() error {
 	return nil
 }
 func (*cancelAfterEvaluatorChecks) Value(any) any { return nil }
+
+type fixedGeometryEvaluator struct {
+	statement.Base
+	geom geometry.Geometry
+}
+
+func (*fixedGeometryEvaluator) Name() string                                      { return "fixed-geometry" }
+func (*fixedGeometryEvaluator) ResultName() string                                { return "" }
+func (*fixedGeometryEvaluator) Execute(*resource.Manager)                         {}
+func (*fixedGeometryEvaluator) EvalString(*resource.Manager, *EvalContext) string { return "" }
+func (e *fixedGeometryEvaluator) EvalGeometry(*resource.Manager, *EvalContext) (geometry.Geometry, bool) {
+	return e.geom, true
+}
 
 func TestEvalOverChecksCancellationEvery256Elements(t *testing.T) {
 	ctx := &cancelAfterEvaluatorChecks{}
@@ -39,4 +55,27 @@ func TestEvalOverChecksCancellationEvery256Elements(t *testing.T) {
 	}()
 	evalOver(rman, &iteration, map[datatypes.Index][]int{0: elems}, func(*EvalContext) {},
 		func(datatypes.Index, *int) *EvalContext { return nil })
+}
+
+func TestGeometryEndomorphismUsesCheckedTrace(t *testing.T) {
+	ctx := &cancelAfterEvaluatorChecks{}
+	rman := resource.NewManagerWithContext(ctx, resource.Limits{}, diagnostics.NewErrorOutput(), nil)
+	points := make([]geo.Point, 1024)
+	for i := range points {
+		points[i] = geo.Point{Lat: float64(i) / 100, Lon: float64(i) / 100}
+	}
+	e := &GeometryEndomorphism{
+		name:    traceName,
+		process: geometry.TraceChecked,
+		rhs:     &fixedGeometryEvaluator{geom: geometry.Linestring(points)},
+	}
+	defer func() {
+		if _, ok := recover().(diagnostics.CancellationError); !ok {
+			t.Fatal("trace did not stop with a cancellation error")
+		}
+		if ctx.checks != 3 {
+			t.Fatalf("health checks = %d, want 3", ctx.checks)
+		}
+	}()
+	e.EvalGeometry(rman, nil)
 }

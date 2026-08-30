@@ -3818,9 +3818,9 @@ transaction's optional `ParentIndex` and corruption-error capabilities without
 making either capability appear on a backend that does not provide it. Engine
 runs release checked transaction and output references on normal completion
 and every recovered hard-error path, while keeping root results available for
-inspection. Query, changed, user, recurse, evaluator, geometry-length, sorting,
-filtering, and XML/JSON serialization loops now check at the defined
-256-iteration interval. Query, changed, user, recurse, and convert charge
-retained results incrementally. Query applies its tag predicate while scanning,
+inspection. Query, changed, user, recurse, evaluator, geometry-length and trace,
+sorting, filtering, unindexed parent-membership fallbacks, and XML/JSON
+serialization loops now check at the defined 256-iteration interval. Query,
+changed, user, recurse, and convert charge retained results incrementally. Query applies its tag predicate while scanning,
 so discarded scan candidates do not consume the retained-result quota.
 Existing query timeout and maxsize failures remain resource errors.

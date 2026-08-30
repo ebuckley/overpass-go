@@ -351,15 +351,15 @@ func childGeometry(child Evaluator, rman *resource.Manager, ctx *EvalContext) (g
 // process() that turns one geometry into another.
 type geometryEndomorphismDef struct {
 	funcName string
-	process  func(geometry.Geometry) geometry.Geometry
+	process  func(geometry.Geometry, func()) geometry.Geometry
 }
 
 // geometryEndomorphismDefs maps each C++ statement name to its function name
 // and semantics (geometry_endomorphisms.cc:28-79).
 var geometryEndomorphismDefs = map[string]geometryEndomorphismDef{
-	centerName: {"center", processCenter},
-	traceName:  {"trace", geometry.Trace},
-	hullName:   {"hull", geometry.Hull},
+	centerName: {"center", func(g geometry.Geometry, _ func()) geometry.Geometry { return processCenter(g) }},
+	traceName:  {"trace", geometry.TraceChecked},
+	hullName:   {"hull", func(g geometry.Geometry, _ func()) geometry.Geometry { return geometry.Hull(g) }},
 }
 
 // processCenter ports Evaluator_Center::process (geometry_endomorphisms.cc:
@@ -378,7 +378,7 @@ func processCenter(g geometry.Geometry) geometry.Geometry {
 type GeometryEndomorphism struct {
 	statement.Base
 	name    string
-	process func(geometry.Geometry) geometry.Geometry
+	process func(geometry.Geometry, func()) geometry.Geometry
 	rhs     Evaluator
 }
 
@@ -428,7 +428,7 @@ func (e *GeometryEndomorphism) EvalGeometry(rman *resource.Manager, ctx *EvalCon
 	if !ok {
 		return geometry.Null(), false
 	}
-	return e.process(g), true
+	return e.process(g, func() { rman.HealthCheck(0, 0) }), true
 }
 
 // ---------------------------------------------------------------------

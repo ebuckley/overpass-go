@@ -96,6 +96,8 @@ at the public instance over the same data.
 
 - [Build immutable prepared queries](tickets/019-prepared-query.md): Implemented immutable prepared QL and XML queries. Preparation parses once, snapshots diagnostics, records the selected XML or JSON format, and normal execution creates a fresh selected handler. Prepared execution no longer exposes the shared statement tree; caller-supplied handlers remain available through `RunWithHandler`.
 
+- [Build engine cancellation and checked transactions](tickets/020-engine-cancellation-and-checked-transactions.md): Added bounded cancellation checkpoints to geometry trace evaluation and unindexed parent-membership fallback loops. Added focused cancellation and cleanup tests, and updated the plan status.
+
 ## Not yet specified
 
 - **`/api/status`, `/api/kill_my_queries`, `/api/timestamp`, `/api/map`.**
