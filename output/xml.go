@@ -16,8 +16,10 @@ import (
 // C++ writes to std::cout unconditionally and ignores write failures, this
 // writes to any io.Writer and keeps the first error for Err to report.
 type XML struct {
-	w   io.Writer
-	err error
+	w          io.Writer
+	err        error
+	check      func()
+	iterations uint64
 
 	// Generator fills the <osm generator="..."> attribute. The C++ builds
 	// it as "Overpass API " + version + " " + first 8 of the source hash
@@ -34,6 +36,16 @@ func NewXML(w io.Writer) *XML {
 
 // Err reports the first write error, if any.
 func (x *XML) Err() error { return x.err }
+
+// SetCheckpoint installs the request health check used by serialization loops.
+func (x *XML) SetCheckpoint(check func()) { x.check = check }
+
+func (x *XML) checkpoint() {
+	if x.iterations%256 == 0 && x.check != nil {
+		x.check()
+	}
+	x.iterations++
+}
 
 func (x *XML) print(s string) {
 	if x.err != nil {
@@ -107,6 +119,7 @@ func (x *XML) PrintWay(skel datatypes.WaySkeleton, geom geometry.Geometry, tags 
 		// (output_xml.cc:300); a known Position is way_pos_is_valid(i).
 		pos := geom.Positions()
 		for i, ref := range skel.NodeRefs {
+			x.checkpoint()
 			x.print("    <nd ref=\"" + strconv.FormatUint(uint64(ref), 10) + "\"")
 			if i < len(pos) && pos[i].Known {
 				x.print(" lat=\"" + coord(pos[i].Lat) + "\" lon=\"" + coord(pos[i].Lon) + "\"")
@@ -136,6 +149,7 @@ func (x *XML) PrintRelation(skel datatypes.RelationSkeleton, geom geometry.Geome
 		// (output_xml.cc:329, 336).
 		comps := geom.Components()
 		for i, m := range skel.Members {
+			x.checkpoint()
 			x.print("    <member type=\"" + memberTypeName(m.Type) +
 				"\" ref=\"" + strconv.FormatUint(uint64(m.Ref), 10) +
 				"\" role=\"" + EscapeXML(m.Role) + "\"")
@@ -170,6 +184,7 @@ func (x *XML) PrintRelation(skel datatypes.RelationSkeleton, geom geometry.Geome
 func (x *XML) printWayMember(pos []geometry.Position) {
 	known := false
 	for _, p := range pos {
+		x.checkpoint()
 		known = known || p.Known
 	}
 	if !known {
@@ -178,6 +193,7 @@ func (x *XML) printWayMember(pos []geometry.Position) {
 	}
 	x.print(">\n")
 	for _, p := range pos {
+		x.checkpoint()
 		if p.Known {
 			x.print("      <nd lat=\"" + coord(p.Lat) + "\" lon=\"" + coord(p.Lon) + "\"/>\n")
 		} else {
@@ -246,6 +262,7 @@ func (x *XML) printGeometry(geom geometry.Geometry, mode Mode, innerPrinted *boo
 	case mode.Has(ModeGeometry) && geom.HasComponents():
 		x.openInner(innerPrinted)
 		for _, c := range geom.Components() {
+			x.checkpoint()
 			x.print(indent + "<group>\n")
 			x.printGeometry(c, mode, innerPrinted, indent+"  ")
 			x.print(indent + "</group>\n")
@@ -254,14 +271,17 @@ func (x *XML) printGeometry(geom geometry.Geometry, mode Mode, innerPrinted *boo
 	case mode.Has(ModeGeometry) && geom.HasLineGeometry():
 		x.openInner(innerPrinted)
 		for _, p := range geom.LineGeometry() {
+			x.checkpoint()
 			x.print(indent + "<vertex lat=\"" + coord(p.Lat) + "\" lon=\"" + coord(p.Lon) + "\"/>\n")
 		}
 
 	case mode.Has(ModeGeometry) && geom.HasMultilineGeometry():
 		x.openInner(innerPrinted)
 		for _, line := range geom.MultilineGeometry() {
+			x.checkpoint()
 			x.print(indent + "<linestring>\n")
 			for _, p := range line {
+				x.checkpoint()
 				x.print(indent + "  <vertex lat=\"" + coord(p.Lat) +
 					"\" lon=\"" + coord(p.Lon) + "\"/>\n")
 			}
@@ -296,6 +316,7 @@ func (x *XML) printTags(tags []Tag, mode Mode, innerPrinted *bool) {
 	}
 	x.openInner(innerPrinted)
 	for _, t := range tags {
+		x.checkpoint()
 		x.print("    <tag k=\"" + EscapeXML(t.K) + "\" v=\"" + EscapeXML(t.V) + "\"/>\n")
 	}
 }

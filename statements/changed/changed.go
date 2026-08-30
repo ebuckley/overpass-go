@@ -123,29 +123,28 @@ func matches(ts, sinceUnix, untilUnix int64) bool {
 // (sinceUnix, untilUnix] — see matches' doc comment.
 func (s *Statement) Execute(rman *resource.Manager) {
 	into := datatypes.NewSet()
-	var total uint64
 	if txn := rman.Transaction(); txn != nil {
 		for n := range txn.Nodes(store.All()) {
 			if matches(n.Timestamp, s.sinceUnix, s.untilUnix) {
+				rman.HealthCheck(0, 1)
 				into.Nodes[datatypes.UnindexedBucket] = append(into.Nodes[datatypes.UnindexedBucket], n)
-				total++
 			}
 		}
 		for w := range txn.Ways(store.All()) {
 			if matches(w.Timestamp, s.sinceUnix, s.untilUnix) {
+				rman.HealthCheck(0, 1)
 				into.Ways[datatypes.UnindexedBucket] = append(into.Ways[datatypes.UnindexedBucket], w)
-				total++
 			}
 		}
 		for r := range txn.Relations(store.All()) {
 			if matches(r.Timestamp, s.sinceUnix, s.untilUnix) {
+				rman.HealthCheck(0, 1)
 				into.Relations[datatypes.UnindexedBucket] = append(into.Relations[datatypes.UnindexedBucket], r)
-				total++
 			}
 		}
 	}
 	rman.SwapSet(s.into, into)
-	rman.HealthCheck(0, total)
+	rman.HealthCheck(0, 0)
 }
 
 // QueryConstraint exposes changed as a filter usable inside `query`,
@@ -168,9 +167,17 @@ func (c *constraint) DeliversData(rman *resource.Manager) statement.QueryFilterS
 // FilterExpensive applies the same (since, until] range-keep logic as
 // Execute, via datatypes.FilterMap.
 func (c *constraint) FilterExpensive(stmt statement.Statement, rman *resource.Manager, set *datatypes.Set) {
-	keepNode := func(n datatypes.NodeSkeleton) bool { return matches(n.Timestamp, c.sinceUnix, c.untilUnix) }
-	keepWay := func(w datatypes.WaySkeleton) bool { return matches(w.Timestamp, c.sinceUnix, c.untilUnix) }
+	var iteration uint64
+	check := func() {
+		if rman != nil {
+			rman.HealthCheckEvery(iteration)
+		}
+		iteration++
+	}
+	keepNode := func(n datatypes.NodeSkeleton) bool { check(); return matches(n.Timestamp, c.sinceUnix, c.untilUnix) }
+	keepWay := func(w datatypes.WaySkeleton) bool { check(); return matches(w.Timestamp, c.sinceUnix, c.untilUnix) }
 	keepRelation := func(r datatypes.RelationSkeleton) bool {
+		check()
 		return matches(r.Timestamp, c.sinceUnix, c.untilUnix)
 	}
 

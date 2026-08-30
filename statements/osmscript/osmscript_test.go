@@ -211,6 +211,14 @@ func TestGlobalBboxAndDeferredAttributesAreAccepted(t *testing.T) {
 	s.Execute(rman) // must not panic
 }
 
+func TestEmptyOutputFormatIsStaticError(t *testing.T) {
+	gs := newGS()
+	New(1, map[string]string{"output": ""}, gs)
+	if got := gs.Errors.StaticErrors(); len(got) != 1 || got[0] != "Unknown output format: " {
+		t.Fatalf("unexpected static errors: %v", got)
+	}
+}
+
 func TestGlobalBboxValidationMessages(t *testing.T) {
 	for _, tc := range []struct {
 		value     string

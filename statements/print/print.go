@@ -237,14 +237,20 @@ func (s *Statement) Execute(rman *resource.Manager) {
 		if counted == nil {
 			counted = datatypes.NewSet()
 		}
-		s.LastCounts = Counts{
+		counts := Counts{
 			Nodes:     countIndexed(counted.Nodes),
 			Ways:      countIndexed(counted.Ways),
 			Relations: countIndexed(counted.Relations),
 			Areas:     countIndexed(counted.Areas),
 			Deriveds:  countIndexed(counted.Deriveds),
 		}
-		s.printCount(rman)
+		// LastCounts is a legacy test accessor. A prepared query can run more
+		// than once, so its execution keeps this mutable detail off the parsed
+		// statement tree.
+		if rman.RecordsStatementState() {
+			s.LastCounts = counts
+		}
+		s.printCount(rman, counts)
 	} else {
 		if set == nil {
 			// print.cc:805 returns here, before the health_check that ends
@@ -307,7 +313,7 @@ func (s *Statement) clipBbox() *geometry.Bbox {
 // applies to it too and `out count 0;` prints nothing. overLimit here is what
 // keeps that. LastCounts is recorded before this point either way — it is
 // this rewrite's own accessor, and no C++ behavior depends on it.
-func (s *Statement) printCount(rman *resource.Manager) {
+func (s *Statement) printCount(rman *resource.Manager, c Counts) {
 	h := rman.OutputHandler()
 	if h == nil {
 		return
@@ -316,8 +322,8 @@ func (s *Statement) printCount(rman *resource.Manager) {
 	if s.overLimit(&count) {
 		return
 	}
-	c := s.LastCounts
 	mode := s.outputMode() | output.ModeTags
+	rman.HealthCheck(0, 0)
 	h.PrintDerived("count", 0, geometry.Null(), []output.Tag{
 		{K: "nodes", V: strconv.Itoa(c.Nodes)},
 		{K: "ways", V: strconv.Itoa(c.Ways)},
@@ -340,36 +346,41 @@ func (s *Statement) printSet(rman *resource.Manager, set *datatypes.Set) {
 	detail, clip, txn := geometryDetail(mode), s.clipBbox(), rman.Transaction()
 	count := 0
 
-	for _, n := range byID(set.Nodes, func(n datatypes.NodeSkeleton) datatypes.ObjectID { return n.ID }) {
+	for _, n := range byID(rman, set.Nodes, func(n datatypes.NodeSkeleton) datatypes.ObjectID { return n.ID }) {
 		if s.overLimit(&count) {
 			return
 		}
+		rman.HealthCheck(0, 0)
 		h.PrintNode(n, output.SortedTags(n.Tags), mode)
 	}
-	for _, w := range byID(set.Ways, func(w datatypes.WaySkeleton) datatypes.ObjectID { return w.ID }) {
+	for _, w := range byID(rman, set.Ways, func(w datatypes.WaySkeleton) datatypes.ObjectID { return w.ID }) {
 		if s.overLimit(&count) {
 			return
 		}
+		rman.HealthCheck(0, 0)
 		h.PrintWay(w, geomstore.ForWay(w, txn, clip, detail), output.SortedTags(w.Tags), mode)
 	}
-	for _, r := range byID(set.Relations, func(r datatypes.RelationSkeleton) datatypes.ObjectID { return r.ID }) {
+	for _, r := range byID(rman, set.Relations, func(r datatypes.RelationSkeleton) datatypes.ObjectID { return r.ID }) {
 		if s.overLimit(&count) {
 			return
 		}
+		rman.HealthCheck(0, 0)
 		h.PrintRelation(r, geomstore.ForRelation(r, txn, clip, detail), output.SortedTags(r.Tags), mode)
 	}
 	// print.cc routes areas through the same Derived_Skeleton printer under
 	// the fixed type name "area" (print.cc:318-323).
-	for _, a := range byID(set.Areas, func(a datatypes.Area) datatypes.ObjectID { return a.ID }) {
+	for _, a := range byID(rman, set.Areas, func(a datatypes.Area) datatypes.ObjectID { return a.ID }) {
 		if s.overLimit(&count) {
 			return
 		}
+		rman.HealthCheck(0, 0)
 		h.PrintDerived("area", a.ID, geometry.Null(), output.SortedTags(a.Tags), mode)
 	}
-	for _, d := range byID(set.Deriveds, func(d datatypes.Derived) datatypes.ObjectID { return d.ID }) {
+	for _, d := range byID(rman, set.Deriveds, func(d datatypes.Derived) datatypes.ObjectID { return d.ID }) {
 		if s.overLimit(&count) {
 			return
 		}
+		rman.HealthCheck(0, 0)
 		h.PrintDerived(d.Type, d.ID, d.Geom, output.OrderedTags(d.Tags), mode)
 	}
 }
@@ -389,12 +400,21 @@ func (s *Statement) overLimit(count *int) bool {
 // buckets — which matters here even though every bucket is currently
 // datatypes.UnindexedBucket, because Go map iteration order is random and
 // the C++'s std::map order is not.
-func byID[T any](m map[datatypes.Index][]T, id func(T) datatypes.ObjectID) []T {
+func byID[T any](rman *resource.Manager, m map[datatypes.Index][]T, id func(T) datatypes.ObjectID) []T {
 	var all []T
+	var steps uint64
 	for _, elems := range m {
-		all = append(all, elems...)
+		for _, elem := range elems {
+			rman.HealthCheckEvery(steps)
+			steps++
+			all = append(all, elem)
+		}
 	}
-	sort.SliceStable(all, func(i, j int) bool { return id(all[i]) < id(all[j]) })
+	sort.SliceStable(all, func(i, j int) bool {
+		rman.HealthCheckEvery(steps)
+		steps++
+		return id(all[i]) < id(all[j])
+	})
 	return all
 }
 

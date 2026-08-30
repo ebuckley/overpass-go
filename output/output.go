@@ -35,12 +35,18 @@
 //   - The diff/augmented-diff machinery: Feature_Action, <action>, <old>,
 //     <new>, visible="false". It needs the version history Phase 7
 //     documented as missing.
-//   - The JSON, CSV, custom and popup formats. XML is the format the C++
+//   - CSV, custom and popup formats. XML and JSON are implemented; JSON ports
+//     output_formats/output_json.cc:25-404, including JSONP framing.
+//     XML is the format the C++
 //     test fixtures are written in, so it is the one that can be compared
 //     against; the others are additive work behind the same interface.
 //   - write_http_headers, since nothing here speaks CGI.
 //
 // # Divergences inside what is ported
+//
+// JSON has the same missing changeset and uid metadata fields as XML: it
+// writes timestamp, version, and nonempty user only. It also keeps the
+// rewrite's established count-area behavior.
 //
 // PrintWay and PrintRelation take a geometry and PrintNode does not, where
 // every print_item overload takes one. The C++ passes a node's geometry
@@ -158,6 +164,12 @@ type Handler interface {
 	// Err reports the first write failure the handler met, or nil. See the
 	// package doc for why this method has no counterpart in the C++.
 	Err() error
+}
+
+// CheckpointHandler lets a request manager install cooperative cancellation
+// checks inside one element's serialization loops.
+type CheckpointHandler interface {
+	SetCheckpoint(func())
 }
 
 // OrderedTags returns a derived element's tags as they are stored, which is

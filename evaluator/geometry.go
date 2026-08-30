@@ -184,7 +184,9 @@ func (l *Length) EvalString(rman *resource.Manager, ctx *EvalContext) string {
 	if ctx == nil || (ctx.Way == nil && ctx.Relation == nil) {
 		return "0"
 	}
-	return fixedToString(geometry.Length(ElementGeometry(ctx, rman.Transaction())), 3)
+	return fixedToString(geometry.LengthChecked(ElementGeometry(ctx, rman.Transaction()), func() {
+		rman.HealthCheck(0, 0)
+	}), 3)
 }
 
 // ---------------------------------------------------------------------
@@ -514,14 +516,15 @@ func (g *GeomConcat) EvalGeometry(rman *resource.Manager, ctx *EvalContext) (geo
 		comps = append(comps, c)
 	}
 
-	evalOver(set.Nodes, consume, func(i datatypes.Index, n *datatypes.NodeSkeleton) *EvalContext { return NodeContext(i, n) })
-	evalOver(set.AtticNodes, consume, func(i datatypes.Index, n *datatypes.NodeSkeleton) *EvalContext { return NodeContext(i, n) })
-	evalOver(set.Ways, consume, func(i datatypes.Index, w *datatypes.WaySkeleton) *EvalContext { return WayContext(i, w) })
-	evalOver(set.AtticWays, consume, func(i datatypes.Index, w *datatypes.WaySkeleton) *EvalContext { return WayContext(i, w) })
-	evalOver(set.Relations, consume, func(i datatypes.Index, r *datatypes.RelationSkeleton) *EvalContext { return RelationContext(i, r) })
-	evalOver(set.AtticRelations, consume, func(i datatypes.Index, r *datatypes.RelationSkeleton) *EvalContext { return RelationContext(i, r) })
-	evalOver(set.Areas, consume, func(i datatypes.Index, a *datatypes.Area) *EvalContext { return AreaContext(i, a) })
-	evalOver(set.Deriveds, consume, func(i datatypes.Index, d *datatypes.Derived) *EvalContext { return DerivedContext(i, d) })
+	var iteration uint64
+	evalOver(rman, &iteration, set.Nodes, consume, func(i datatypes.Index, n *datatypes.NodeSkeleton) *EvalContext { return NodeContext(i, n) })
+	evalOver(rman, &iteration, set.AtticNodes, consume, func(i datatypes.Index, n *datatypes.NodeSkeleton) *EvalContext { return NodeContext(i, n) })
+	evalOver(rman, &iteration, set.Ways, consume, func(i datatypes.Index, w *datatypes.WaySkeleton) *EvalContext { return WayContext(i, w) })
+	evalOver(rman, &iteration, set.AtticWays, consume, func(i datatypes.Index, w *datatypes.WaySkeleton) *EvalContext { return WayContext(i, w) })
+	evalOver(rman, &iteration, set.Relations, consume, func(i datatypes.Index, r *datatypes.RelationSkeleton) *EvalContext { return RelationContext(i, r) })
+	evalOver(rman, &iteration, set.AtticRelations, consume, func(i datatypes.Index, r *datatypes.RelationSkeleton) *EvalContext { return RelationContext(i, r) })
+	evalOver(rman, &iteration, set.Areas, consume, func(i datatypes.Index, a *datatypes.Area) *EvalContext { return AreaContext(i, a) })
+	evalOver(rman, &iteration, set.Deriveds, consume, func(i datatypes.Index, d *datatypes.Derived) *EvalContext { return DerivedContext(i, d) })
 
 	if !any {
 		return geometry.Null(), false

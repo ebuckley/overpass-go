@@ -637,3 +637,23 @@ func TestAroundConstraintANDedWithHasKv(t *testing.T) {
 		t.Fatalf("expected only node 1 (within radius AND amenity=cafe), got %+v", got.Nodes[datatypes.UnindexedBucket])
 	}
 }
+
+func TestElementLimitStopsQueryBeforePublishingCompleteResult(t *testing.T) {
+	gs := newGS()
+	s := New(1, map[string]string{"type": "node"}, gs)
+	tx := store.NewMemTransaction()
+	for id := datatypes.ObjectID(1); id <= 3; id++ {
+		tx.PutNode(datatypes.NodeSkeleton{ID: id})
+	}
+	rman := resource.NewManager(resource.Limits{ElementLimit: 2}, gs.Errors, tx)
+
+	defer func() {
+		if _, ok := recover().(diagnostics.ResourceError); !ok {
+			t.Fatal("query did not stop with a resource error")
+		}
+		if got := rman.GetSet("_"); got != nil {
+			t.Fatal("query published a complete result before enforcing maxsize")
+		}
+	}()
+	s.Execute(rman)
+}

@@ -239,6 +239,26 @@ func TestIntegrationInsideQuery(t *testing.T) {
 	}
 }
 
+func TestElementLimitStopsChangedBeforePublishingCompleteResult(t *testing.T) {
+	gs := newGS()
+	s := New(1, map[string]string{}, gs)
+	tx := store.NewMemTransaction()
+	for id := datatypes.ObjectID(1); id <= 3; id++ {
+		tx.PutNode(datatypes.NodeSkeleton{ID: id, Timestamp: 1})
+	}
+	rman := resource.NewManager(resource.Limits{ElementLimit: 2}, gs.Errors, tx)
+
+	defer func() {
+		if _, ok := recover().(diagnostics.ResourceError); !ok {
+			t.Fatal("changed did not stop with a resource error")
+		}
+		if got := rman.GetSet("_"); got != nil {
+			t.Fatal("changed published a complete result before enforcing maxsize")
+		}
+	}()
+	s.Execute(rman)
+}
+
 func idsOfNodes(ns []datatypes.NodeSkeleton) []datatypes.ObjectID {
 	var ids []datatypes.ObjectID
 	for _, n := range ns {

@@ -1,6 +1,9 @@
 package resource
 
 import (
+	"context"
+	"errors"
+	"io"
 	"testing"
 	"time"
 
@@ -8,6 +11,7 @@ import (
 	"overpass-go/diagnostics"
 	"overpass-go/geometry"
 	"overpass-go/output"
+	"overpass-go/store"
 )
 
 func newTestManager() *Manager {
@@ -346,5 +350,59 @@ func TestNoCeilingLeavesSetLimitsAlone(t *testing.T) {
 	m.SetLimits(Limits{Timeout: time.Hour, ElementLimit: 1000})
 	if m.limits.Timeout != time.Hour || m.limits.ElementLimit != 1000 {
 		t.Errorf("got %+v", m.limits)
+	}
+}
+
+func TestHealthCheckCancellationPrecedesLimits(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	m := NewManagerWithContext(ctx, Limits{Timeout: time.Nanosecond, ElementLimit: 1}, diagnostics.NewErrorOutput(), nil)
+	defer func() {
+		got := recover()
+		err, ok := got.(diagnostics.CancellationError)
+		if !ok {
+			t.Fatalf("panic = %T, want CancellationError", got)
+		}
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("cancellation cause was not preserved: %v", err)
+		}
+	}()
+	m.HealthCheck(0, 2)
+}
+
+func TestCheckedScanStopsAtTheNextElement(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	tx := store.NewMemTransaction()
+	for i := 0; i < 300; i++ {
+		tx.PutNode(datatypes.NodeSkeleton{ID: datatypes.ObjectID(i + 1)})
+	}
+	m := NewManagerWithContext(ctx, Limits{}, diagnostics.NewErrorOutput(), tx)
+	seen := 0
+	defer func() {
+		if _, ok := recover().(diagnostics.CancellationError); !ok {
+			t.Fatalf("scan did not stop with CancellationError")
+		}
+		if seen != 1 {
+			t.Fatalf("scan yielded %d elements after cancellation, want 1", seen)
+		}
+	}()
+	for range m.Transaction().Nodes(store.All()) {
+		seen++
+		cancel()
+	}
+}
+
+func TestReleaseKeepsRootResultAndDropsRequestReferences(t *testing.T) {
+	m := NewManager(Limits{}, diagnostics.NewErrorOutput(), store.NewMemTransaction())
+	m.SwapSet("_", datatypes.NewSet())
+	m.PushStackFrame()
+	m.SetOutputHandler(output.NewXML(io.Discard))
+	m.Release()
+	if m.Transaction() != nil || m.OutputHandler() != nil {
+		t.Fatal("release retained a request-local reference")
+	}
+	if m.GetSet("_") == nil {
+		t.Fatal("release lost the completed root result")
 	}
 }

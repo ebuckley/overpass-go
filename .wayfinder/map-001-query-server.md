@@ -79,6 +79,23 @@ at the public instance over the same data.
   to 2 active queries, 8 queued queries, and 30-second queue, write-idle, and
   graceful-drain periods, followed by a 5-second cancellation drain.
 
+- [Who chooses the output format, and when?](tickets/006-format-negotiation.md):
+  query preparation selects XML or JSON once and exposes an `output.Format`
+  before success headers. Unsupported formats and invalid JSONP return 400
+  XHTML; HTTP `Accept` does not select or override the format.
+
+- [How is the server tested, and how is the live differential gated?](tickets/007-acceptance-harness.md): This resolution defines two separate acceptance instruments:
+
+- [Which real client is the bar, and what does it demand?](tickets/008-real-client-bar.md): The real-client acceptance bar is **`overpy==0.7`**. The dependency must use this exact PyPI version. The corresponding upstream tag is commit `1f10a27f3fff20b5bf4d34c99a394f1db7229da2`.
+
+- [What shape is cmd/overpass-server?](tickets/009-server-binary.md): This resolution uses the decisions in tickets 004 and 005 as constraints. It also uses the current `cmd/overpass`, `engine.Options`, `resource.Manager.SetLimitCeiling`, and `boltstore.Open` behavior. No repository files were changed.
+
+- [Build output formats and JSON serialization](tickets/018-output-formats-json.md):
+  added closed XML and JSON formats, C++-compatible JSON and JSONP handlers,
+  shared format selection, and typed pre-output diagnostics.
+
+- [Build immutable prepared queries](tickets/019-prepared-query.md): Implemented immutable prepared QL and XML queries. Preparation parses once, snapshots diagnostics, records the selected XML or JSON format, and normal execution creates a fresh selected handler. Prepared execution no longer exposes the shared statement tree; caller-supplied handlers remain available through `RunWithHandler`.
+
 ## Not yet specified
 
 - **`/api/status`, `/api/kill_my_queries`, `/api/timestamp`, `/api/map`.**

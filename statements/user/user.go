@@ -157,36 +157,35 @@ func (s *Statement) ResultName() string { return s.into }
 // set.
 func (s *Statement) Execute(rman *resource.Manager) {
 	into := datatypes.NewSet()
-	var total uint64
 	txn := rman.Transaction()
 	if txn != nil {
 		if s.typ&Node != 0 {
 			for n := range txn.Nodes(store.All()) {
 				if s.match[n.User] {
+					rman.HealthCheck(0, 1)
 					into.Nodes[datatypes.UnindexedBucket] = append(into.Nodes[datatypes.UnindexedBucket], n)
-					total++
 				}
 			}
 		}
 		if s.typ&Way != 0 {
 			for w := range txn.Ways(store.All()) {
 				if s.match[w.User] {
+					rman.HealthCheck(0, 1)
 					into.Ways[datatypes.UnindexedBucket] = append(into.Ways[datatypes.UnindexedBucket], w)
-					total++
 				}
 			}
 		}
 		if s.typ&Relation != 0 {
 			for r := range txn.Relations(store.All()) {
 				if s.match[r.User] {
+					rman.HealthCheck(0, 1)
 					into.Relations[datatypes.UnindexedBucket] = append(into.Relations[datatypes.UnindexedBucket], r)
-					total++
 				}
 			}
 		}
 	}
 	rman.SwapSet(s.into, into)
-	rman.HealthCheck(0, total)
+	rman.HealthCheck(0, 0)
 }
 
 // QueryConstraint exposes user as a filter usable inside `query`.
@@ -211,9 +210,16 @@ func (c *constraint) DeliversData(rman *resource.Manager) statement.QueryFilterS
 // transaction lookups needed, so it belongs in the cheap phase rather than
 // the expensive one.
 func (c *constraint) FilterCheap(rman *resource.Manager, set *datatypes.Set) {
-	keepNode := func(n datatypes.NodeSkeleton) bool { return c.match[n.User] }
-	keepWay := func(w datatypes.WaySkeleton) bool { return c.match[w.User] }
-	keepRelation := func(r datatypes.RelationSkeleton) bool { return c.match[r.User] }
+	var iteration uint64
+	check := func() {
+		if rman != nil {
+			rman.HealthCheckEvery(iteration)
+		}
+		iteration++
+	}
+	keepNode := func(n datatypes.NodeSkeleton) bool { check(); return c.match[n.User] }
+	keepWay := func(w datatypes.WaySkeleton) bool { check(); return c.match[w.User] }
+	keepRelation := func(r datatypes.RelationSkeleton) bool { check(); return c.match[r.User] }
 
 	set.Nodes = datatypes.FilterMap(set.Nodes, keepNode)
 	set.AtticNodes = datatypes.FilterMap(set.AtticNodes, keepNode)

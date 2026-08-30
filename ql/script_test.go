@@ -67,26 +67,50 @@ func TestSettingsHeader(t *testing.T) {
 	}
 }
 
-// A format the C++ does not know either keeps the C++ message text; one the
-// C++ knows but this rewrite has not implemented is reported as that gap.
-// Both are static errors, so neither run writes XML for a query that asked
-// for something else.
+// An unavailable format is a QL parse diagnostic. It prevents execution
+// before any handler can write the wrong format.
 func TestUnknownOutputFormat(t *testing.T) {
 	_, gs := parseScript(`[out:qwerty];out;`)
-	errs := gs.Errors.StaticErrors()
+	errs := gs.Errors.ParseErrors()
 	if len(errs) != 1 || errs[0] != "Unknown output format: qwerty" {
 		t.Fatalf("expected the C++ message, got %v", errs)
 	}
 }
 
-func TestUnimplementedOutputFormat(t *testing.T) {
-	for _, format := range []string{"json", "csv", "custom", "popup"} {
+func TestOutputFormatAvailability(t *testing.T) {
+	_, gs := parseScript(`[out:json];out;`)
+	requireNoStaticErrors(t, gs)
+	for _, format := range []string{"", "csv", "custom", "popup"} {
 		_, gs := parseScript(`[out:` + format + `];out;`)
-		errs := gs.Errors.StaticErrors()
-		want := `The output format "` + format + `" is not implemented in this rewrite; only "xml" is.`
-		if len(errs) != 1 || errs[0] != want {
-			t.Errorf("[out:%s]: expected one gap report, got %v", format, errs)
+		errs := gs.Errors.ParseErrors()
+		if len(errs) != 1 || errs[0] != "Unknown output format: "+format {
+			t.Errorf("[out:%s]: expected unavailable-format parse error, got %v", format, errs)
 		}
+		if len(gs.Errors.StaticErrors()) != 0 {
+			t.Errorf("[out:%s]: unexpected cascading static errors: %v", format, gs.Errors.StaticErrors())
+		}
+	}
+}
+
+// XML and JSON factories ignore setup content through the closing bracket,
+// including for a format that is unavailable (map_ql_parser.cc:396-416).
+func TestOutputSetupConsumesExtraTokens(t *testing.T) {
+	_, gs := parseScript(`[out:csv(foo)];out;`)
+	if got := gs.Errors.ParseErrors(); len(got) != 1 || got[0] != "Unknown output format: csv" {
+		t.Fatalf("unexpected parse errors: %v", got)
+	}
+	if got := gs.Errors.StaticErrors(); len(got) != 0 {
+		t.Fatalf("unexpected cascading static errors: %v", got)
+	}
+}
+
+func TestSyntaxErrorsAreParseDiagnostics(t *testing.T) {
+	_, gs := parseScript(`node(1) out;`)
+	if got := gs.Errors.ParseErrors(); len(got) != 1 || got[0] != "';' expected - 'out' found." {
+		t.Fatalf("unexpected parse errors: %v", got)
+	}
+	if got := gs.Errors.StaticErrors(); len(got) != 0 {
+		t.Fatalf("syntax error was recorded as static: %v", got)
 	}
 }
 

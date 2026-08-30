@@ -528,6 +528,13 @@ func requireStaticError(t *testing.T, gs *statement.GlobalSettings, want string)
 	}
 }
 
+func requireParseError(t *testing.T, gs *statement.GlobalSettings, want string) {
+	t.Helper()
+	if !slices.Contains(gs.Errors.ParseErrors(), want) {
+		t.Fatalf("expected %q among parse errors, got %v", want, gs.Errors.ParseErrors())
+	}
+}
+
 func TestUnknownTypeKeyword(t *testing.T) {
 	_, gs := parseQL(`bogus[amenity=cafe];`)
 	requireStaticError(t, gs, `Unknown type "bogus"`)
@@ -574,17 +581,17 @@ func TestMissingKeyIsStaticError(t *testing.T) {
 // one turns up.
 func TestUnclosedBracketRecovers(t *testing.T) {
 	_, gs := parseQL(`node[amenity=cafe;`)
-	requireStaticError(t, gs, "']' expected - ';' found.")
+	requireParseError(t, gs, "']' expected - ';' found.")
 }
 
 // TestExpectAfterHittingEndOfInput covers expectAfter's two exhausted-input
 // paths: nothing left at all, and nothing matching left after recovery began.
 func TestExpectAfterHittingEndOfInput(t *testing.T) {
 	_, gs := parseQL(`node[amenity=cafe]`)
-	requireStaticError(t, gs, "';' expected - '' found.")
+	requireParseError(t, gs, "';' expected - '' found.")
 
 	_, gs2 := parseQL(`node[amenity=cafe`)
-	requireStaticError(t, gs2, "']' expected - '' found.")
+	requireParseError(t, gs2, "']' expected - '' found.")
 }
 
 func TestIntoWithoutASetNameIsStaticError(t *testing.T) {

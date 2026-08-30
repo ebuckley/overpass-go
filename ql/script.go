@@ -11,6 +11,7 @@
 package ql
 
 import (
+	"overpass-go/output"
 	"overpass-go/statement"
 )
 
@@ -25,16 +26,18 @@ func ParseScript(src string, gs *statement.GlobalSettings) statement.Statement {
 	lex := New(src)
 
 	attrs := map[string]string{}
+	hasSetup := false
 	for {
 		tok, ok := lex.Peek()
 		if !ok || tok.Text != "[" {
 			break
 		}
+		hasSetup = true
 		parseSetup(lex, gs, attrs)
 	}
 
 	root := statement.Create("osm-script", currentLine(lex), attrs, gs)
-	if len(attrs) > 0 {
+	if hasSetup {
 		expectAfter(lex, gs.Errors, ";")
 	}
 
@@ -59,40 +62,47 @@ func ParseScript(src string, gs *statement.GlobalSettings) statement.Statement {
 // (maxsize -> element-limit, out -> output, diff/adiff -> from plus date and,
 // for adiff, augmented=deletions). It writes what it parsed into attrs.
 //
-// Documented divergence: the C++ resolves `[out:<format>]` through
-// Output_Handler_Parser::get_format_parser (map_ql_parser.cc:396-404) and
-// then stores the handler's own dump_config() as an "output-config"
-// attribute. This rewrite has one format, XML (package output), and no
-// dump_config, so no output-config attribute is produced. The format name
-// itself is validated here, in two steps: a name the C++ does not know
-// either gets its exact "Unknown output format: X" text, and one the C++
-// knows but this rewrite has not implemented is reported as the gap it is.
-// Accepting the name silently would be worse than either, because the run
-// would then write XML while the query asked for JSON.
-// cppOutputFormats are the `[out:<format>]` names the C++ registers a
-// format parser for (output_formats/output_*_factory.cc). Only "xml" has an
-// implementation in this rewrite.
-var cppOutputFormats = map[string]bool{
-	"xml": true, "json": true, "csv": true, "custom": true, "popup": true,
-}
+// Output format lookup ports Output_Handler_Parser::get_format_parser
+// (map_ql_parser.cc:396-404). XML and JSON factories consume no setup tokens,
+// so parseSetup consumes the rest of this clause through its closing bracket.
 
 func parseSetup(lex *Lexer, gs *statement.GlobalSettings, attrs map[string]string) {
 	lex.Next() // consume "["
 
 	key := readIdentifierToken(lex, gs.Errors, "Keyword")
 	expectOneOf(lex, gs.Errors, []string{":", "]"}, true)
-	value := readTextToken(lex, gs.Errors, "Value")
+	value := ""
+	// An empty out value is an unavailable format, not a missing grammar
+	// token. The C++ format lookup reports its one format error and clears
+	// this setup through its closing bracket (map_ql_parser.cc:396-416).
+	if key != "out" {
+		value = readTextToken(lex, gs.Errors, "Value")
+	} else if tok, ok := lex.Peek(); !ok || tok.Text != "]" {
+		value = readTextToken(lex, gs.Errors, "Value")
+	}
 
 	switch key {
 	case "out":
-		expectAfter(lex, gs.Errors, "]")
-		if !cppOutputFormats[value] {
-			gs.Errors.AddStaticError("Unknown output format: " + value)
-		} else if value != "xml" {
-			gs.Errors.AddStaticError(`The output format "` + value +
-				`" is not implemented in this rewrite; only "xml" is.`)
+		// Factories for XML and JSON ignore setup tokens. Do the same for an
+		// unavailable name so a following token cannot cause a second error.
+		for {
+			tok, ok := lex.Peek()
+			if !ok || tok.Text == "]" {
+				break
+			}
+			lex.Next()
 		}
-		attrs["output"] = value
+		expectAfter(lex, gs.Errors, "]")
+		format, ok := output.Lookup(value)
+		if !ok {
+			gs.Errors.AddParseError("Unknown output format: " + value)
+			// Do not pass an unavailable name to osm-script: QL owns this parse
+			// diagnostic. ParseScript tracks the settings header separately so
+			// it still consumes the required semicolon.
+		} else {
+			gs.OutputFormat = format
+			attrs["output"] = value
+		}
 
 	case "diff", "adiff":
 		if key == "adiff" {

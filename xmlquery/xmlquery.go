@@ -30,11 +30,10 @@
 //
 // # The differences from the C++, all of them
 //
-//   - **A parse error is a static error.** The C++ has three construction-time
-//     channels (encoding errors, parse errors, static errors) and stops
-//     execution if any of them is not empty; diagnostics.ErrorOutput has one,
-//     and package ql already folds its own parse errors into it. The message
-//     of a malformed document is therefore Go's encoding/xml text, not
+//   - **A parse error keeps its own diagnostic channel.** The C++ has three
+//     construction-time channels (encoding errors, parse errors, static
+//     errors), and diagnostics.ErrorOutput now preserves all three. The
+//     message of a malformed document is still Go's encoding/xml text, not
 //     expat's XML_ErrorString.
 //   - **Text that is not XML at all is refused, not run as QL.** The C++'s
 //     parse_and_validate (scripting_core.cc:148-153) reads the first
@@ -103,7 +102,7 @@ func ParseScript(src string, gs *statement.GlobalSettings) statement.Statement {
 			// (scripting_core.cc:193-198). Everything parsed so far is kept,
 			// as it is there.
 			line, _ := dec.InputPos()
-			gs.Errors.AddStaticError(parseErrorText(err, line))
+			gs.Errors.AddParseError(parseErrorText(err, line))
 			break
 		}
 
@@ -166,10 +165,10 @@ func parseErrorText(err error, line int) string {
 // substring test is deliberately that crude in the C++ — a query with the
 // word in a tag value takes the other branch — and is kept.
 //
-// The C++ writes the two remarks as encoding remarks and the two failures as
-// encoding errors. This rewrite has neither channel, so a remark becomes a
-// static remark and an error becomes a static error, which is what stops
-// execution here (§1.8.1) as display_encoding_errors does there.
+// The C++ writes the two remarks as encoding remarks and the failures as
+// encoding errors. This rewrite has no encoding-remark channel, so remarks
+// stay static remarks; encoding errors retain their own channel and stop
+// execution before the root runs (§1.8.1).
 func autocomplete(input string, errs *diagnostics.ErrorOutput) (string, bool) {
 	pos, lineNumber := 0, 1
 	for pos < len(input) && isSpace(input[pos]) {
@@ -181,9 +180,9 @@ func autocomplete(input string, errs *diagnostics.ErrorOutput) (string, bool) {
 
 	if pos == len(input) {
 		if pos == 0 {
-			errs.AddStaticError("Your input is empty.")
+			errs.AddEncodingError("Your input is empty.")
 		} else {
-			errs.AddStaticError("Your input contains only whitespace.")
+			errs.AddEncodingError("Your input contains only whitespace.")
 		}
 		return "", false
 	}
@@ -191,7 +190,7 @@ func autocomplete(input string, errs *diagnostics.ErrorOutput) (string, bool) {
 	if input[pos] != '<' {
 		// The C++ hands this to the map-QL parser instead; see the package
 		// doc comment for why this front door refuses it.
-		errs.AddStaticError("Your input does not start with a tag. Only an XML query can be parsed here.")
+		errs.AddEncodingError("Your input does not start with a tag. Only an XML query can be parsed here.")
 		return "", false
 	}
 	if strings.HasPrefix(input[pos:], "<?") {

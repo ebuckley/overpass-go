@@ -51,6 +51,14 @@ func requireStaticError(t *testing.T, gs *statement.GlobalSettings, want string)
 	}
 }
 
+func requireEncodingError(t *testing.T, gs *statement.GlobalSettings, want string) {
+	t.Helper()
+	got := gs.Errors.EncodingErrors()
+	if len(got) != 1 || got[0] != want {
+		t.Fatalf("encoding errors: want exactly [%q], got %q", want, got)
+	}
+}
+
 // TestAFragmentGetsTheRootTagAndRuns is autocomplete's main job: a query
 // written without <osm-script> is wrapped in one, and the tree that comes out
 // executes like any other.
@@ -200,19 +208,19 @@ func TestInputThatIsNotADocument(t *testing.T) {
 		if root != nil {
 			t.Errorf("%q: expected no root statement", tc.src)
 		}
-		requireStaticError(t, gs, tc.want)
+		requireEncodingError(t, gs, tc.want)
 	}
 }
 
 // TestAMalformedDocument pins that a document the XML parser refuses becomes a
-// static error naming the line, and that what was parsed before it survives —
+// parse error naming the line, and that what was parsed before it survives —
 // which is what the C++ does with its Parse_Error (scripting_core.cc:193-198).
 func TestAMalformedDocument(t *testing.T) {
 	root, gs := parse("<print/>\n<union>\n")
 	if root == nil || root.Name() != "osm-script" {
 		t.Fatalf("expected the wrapped root, got %v", root)
 	}
-	errs := gs.Errors.StaticErrors()
+	errs := gs.Errors.ParseErrors()
 	if len(errs) != 1 || !strings.HasPrefix(errs[0], "line ") ||
 		!strings.Contains(errs[0], "parse error: ") {
 		t.Fatalf("expected one line-numbered parse error, got %q", errs)

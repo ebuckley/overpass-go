@@ -5,10 +5,17 @@
 // driver). Errors never travel through a Set.
 package diagnostics
 
+import (
+	"context"
+	"errors"
+)
+
 // ErrorOutput accumulates static and runtime diagnostics for one parsed
 // query. It never panics or returns an error itself — every method here is
 // the non-throwing kind described in §1.8.1/§1.8.2.
 type ErrorOutput struct {
+	parseErrors    []string
+	encodingErrors []string
 	staticErrors   []string
 	staticRemarks  []string
 	runtimeErrors  []string
@@ -35,6 +42,29 @@ func (e *ErrorOutput) SetSink(s Sink) { e.sink = s }
 func NewErrorOutput() *ErrorOutput {
 	return &ErrorOutput{}
 }
+
+// Clone returns a diagnostic snapshot without its live output sink. The
+// snapshot can safely describe preparation while a later execution records
+// its own runtime diagnostics.
+func (e *ErrorOutput) Clone() *ErrorOutput {
+	if e == nil {
+		return NewErrorOutput()
+	}
+	return &ErrorOutput{
+		parseErrors:    append([]string(nil), e.parseErrors...),
+		encodingErrors: append([]string(nil), e.encodingErrors...),
+		staticErrors:   append([]string(nil), e.staticErrors...),
+		staticRemarks:  append([]string(nil), e.staticRemarks...),
+		runtimeErrors:  append([]string(nil), e.runtimeErrors...),
+		runtimeRemarks: append([]string(nil), e.runtimeRemarks...),
+	}
+}
+
+// AddParseError records a syntax error found while parsing query text.
+func (e *ErrorOutput) AddParseError(msg string) { e.parseErrors = append(e.parseErrors, msg) }
+
+// AddEncodingError records an input or format-option encoding error.
+func (e *ErrorOutput) AddEncodingError(msg string) { e.encodingErrors = append(e.encodingErrors, msg) }
 
 // AddStaticError records a construction-time error. Per §1.1/§1.8.1, a
 // statement whose constructor calls this must still finish constructing
@@ -71,9 +101,11 @@ func (e *ErrorOutput) RuntimeRemark(msg string) {
 // driver must check this after parsing and before calling Execute on any
 // top-level statement.
 func (e *ErrorOutput) HasStaticError() bool {
-	return len(e.staticErrors) > 0
+	return len(e.parseErrors) > 0 || len(e.encodingErrors) > 0 || len(e.staticErrors) > 0
 }
 
+func (e *ErrorOutput) ParseErrors() []string    { return e.parseErrors }
+func (e *ErrorOutput) EncodingErrors() []string { return e.encodingErrors }
 func (e *ErrorOutput) StaticErrors() []string   { return e.staticErrors }
 func (e *ErrorOutput) StaticRemarks() []string  { return e.staticRemarks }
 func (e *ErrorOutput) RuntimeErrors() []string  { return e.runtimeErrors }
@@ -113,3 +145,18 @@ type ExitError struct {
 }
 
 func (e ExitError) Error() string { return "exit requested" }
+
+// CancellationError is a hard error raised when a request context ends. It
+// keeps the context cause available to errors.Is after dispatch recovers it.
+type CancellationError struct {
+	Cause error
+}
+
+func (e CancellationError) Error() string {
+	if errors.Is(e.Cause, context.DeadlineExceeded) {
+		return "Query timed out."
+	}
+	return "Query cancelled."
+}
+
+func (e CancellationError) Unwrap() error { return e.Cause }

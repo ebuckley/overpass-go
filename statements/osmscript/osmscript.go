@@ -9,9 +9,8 @@
 //   - the diff-mode paths of execute() (comparison_timestamp/desired_timestamp,
 //     start_diff/switch_diff_rhs) — nothing in this rewrite reads diff mode,
 //     the same gap Phase 7 already documented for changed/compare.
-//   - Output_Handler_Parser and the resulting global-output-handler wiring —
-//     no output-handler subsystem exists in this rewrite (see statements/print's
-//     package doc for the matching gap on the output side).
+//   - global-output-handler wiring — format lookup now records the selected
+//     output.Format in GlobalSettings, while engine constructs the handler.
 //
 // "output", "output-config", "date", "from", and "augmented" are still
 // accepted as plain string attributes (so a real query using them doesn't
@@ -29,6 +28,7 @@ import (
 	"strings"
 	"time"
 
+	"overpass-go/output"
 	"overpass-go/resource"
 	"overpass-go/statement"
 )
@@ -81,9 +81,19 @@ func New(lineNumber int, attributes map[string]string, gs *statement.GlobalSetti
 		parseGlobalBBox(full["bbox"], gs)
 	}
 
-	// output/output-config/date/from/augmented: accepted, unvalidated, and
-	// unwired — see the package doc.
+	// XML root format selection ports osm_script.cc:67-113. An absent
+	// attribute selects XML; a present empty attribute is an unavailable
+	// format and is a static error.
+	if name, present := attributes["output"]; present {
+		format, ok := output.Lookup(name)
+		if !ok {
+			gs.Errors.AddStaticError("Unknown output format: " + name)
+		} else {
+			gs.OutputFormat = format
+		}
+	}
 
+	// output-config/date/from/augmented remain accepted but unwired.
 	return s
 }
 

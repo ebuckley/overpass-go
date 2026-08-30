@@ -180,6 +180,7 @@ func buildRing(rman *resource.Manager, ways []datatypes.WaySkeleton) []geo.Point
 	chain := append([]datatypes.ObjectID(nil), ways[0].NodeRefs...)
 	used[0] = true
 	remaining := len(ways) - 1
+	var steps uint64
 
 	for remaining > 0 && (len(chain) == 0 || chain[0] != chain[len(chain)-1]) {
 		if len(chain) == 0 {
@@ -188,6 +189,8 @@ func buildRing(rman *resource.Manager, ways []datatypes.WaySkeleton) []geo.Point
 		openEnd := chain[len(chain)-1]
 		attached := false
 		for i, w := range ways {
+			rman.HealthCheckEvery(steps)
+			steps++
 			if used[i] || len(w.NodeRefs) == 0 {
 				continue
 			}
@@ -233,7 +236,8 @@ func buildRing(rman *resource.Manager, ways []datatypes.WaySkeleton) []geo.Point
 		return nil
 	}
 	points := make([]geo.Point, 0, len(chain))
-	for _, nodeID := range chain {
+	for i, nodeID := range chain {
+		rman.HealthCheckEvery(uint64(i))
 		n, ok := txn.NodeByID(nodeID)
 		if !ok {
 			rman.Errors().RuntimeRemark(fmt.Sprintf("make-area: node %d referenced by a way could not be resolved; producing an area with no rings.", nodeID))

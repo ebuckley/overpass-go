@@ -143,7 +143,7 @@ func (s *Statement) Execute(rman *resource.Manager) {
 	convertContainer(rman, s, src.Deriveds, declaredKeys, into, evaluator.DerivedContext)
 
 	rman.SwapSet(s.into, into)
-	rman.HealthCheck(0, uint64(len(into.Deriveds[datatypes.UnindexedBucket])))
+	rman.HealthCheck(0, 0)
 }
 
 // convertContainer walks one container of the source set (in Index-sorted
@@ -158,9 +158,12 @@ func convertContainer[T any](rman *resource.Manager, s *Statement, source map[da
 	}
 	slices.Sort(indices)
 
+	var steps uint64
 	for _, idx := range indices {
 		elems := source[idx]
 		for i := range elems {
+			rman.HealthCheckEvery(steps)
+			steps++
 			ctx := contextOf(idx, &elems[i])
 
 			result := datatypes.Derived{Type: s.typ}
@@ -172,6 +175,7 @@ func convertContainer[T any](rman *resource.Manager, s *Statement, source map[da
 				result.ID = rman.DispenseDerivedID()
 			}
 
+			rman.HealthCheck(0, 1)
 			into.Deriveds[datatypes.UnindexedBucket] = append(into.Deriveds[datatypes.UnindexedBucket], result)
 		}
 	}

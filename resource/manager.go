@@ -5,6 +5,7 @@
 package resource
 
 import (
+	"context"
 	"strconv"
 	"time"
 
@@ -41,22 +42,41 @@ type Manager struct {
 	elements    uint64
 	errors      *diagnostics.ErrorOutput
 	txn         store.Transaction
+	context     context.Context
 	derivedNext datatypes.ObjectID
 	outputs     output.Handler
+	// recordStatementState preserves legacy statement-test observability.
+	// Prepared engine runs disable it so a parsed statement tree stays read-only.
+	recordStatementState bool
 }
 
 // NewManager returns a Manager with a single top-level frame, ready to
 // execute the root statement list. txn may be nil for tests that never
 // touch data-fetching statements.
 func NewManager(limits Limits, errs *diagnostics.ErrorOutput, txn store.Transaction) *Manager {
-	return &Manager{
-		frames:    []*frame{newFrame()},
-		limits:    limits,
-		startTime: time.Now(),
-		errors:    errs,
-		txn:       txn,
-	}
+	return NewManagerWithContext(context.Background(), limits, errs, txn)
 }
+
+// NewManagerWithContext returns a Manager whose checkpoints also observe ctx.
+// A nil context is equivalent to context.Background.
+func NewManagerWithContext(ctx context.Context, limits Limits, errs *diagnostics.ErrorOutput, txn store.Transaction) *Manager {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	m := &Manager{
+		frames:               []*frame{newFrame()},
+		limits:               limits,
+		startTime:            time.Now(),
+		errors:               errs,
+		context:              ctx,
+		recordStatementState: true,
+	}
+	m.txn = store.CheckedTransaction(txn, func() { m.HealthCheck(0, 0) })
+	return m
+}
+
+// Context returns the request context that controls this execution.
+func (m *Manager) Context() context.Context { return m.context }
 
 // Errors returns the ErrorOutput this Manager was constructed with, so
 // statements can record runtime soft errors/remarks during Execute.
@@ -101,7 +121,13 @@ func (m *Manager) Transaction() store.Transaction {
 // the handler and forwards each remark to display_remark as it is raised
 // (see diagnostics.ErrorOutput.SetSink).
 func (m *Manager) SetOutputHandler(h output.Handler) {
+	if checked, ok := m.outputs.(output.CheckpointHandler); ok {
+		checked.SetCheckpoint(nil)
+	}
 	m.outputs = h
+	if checked, ok := h.(output.CheckpointHandler); ok {
+		checked.SetCheckpoint(func() { m.HealthCheck(0, 0) })
+	}
 	if m.errors == nil {
 		return
 	}
@@ -114,6 +140,29 @@ func (m *Manager) SetOutputHandler(h output.Handler) {
 
 // OutputHandler returns the installed handler, or nil if none is.
 func (m *Manager) OutputHandler() output.Handler { return m.outputs }
+
+// SetStatementStateRecording controls legacy statement fields that expose
+// execution details to direct statement tests. Prepared engine runs disable
+// it: execution details then stay in their request-local Manager, not in the
+// parsed statement tree.
+func (m *Manager) SetStatementStateRecording(enabled bool) {
+	m.recordStatementState = enabled
+}
+
+// RecordsStatementState reports whether statements may update their legacy
+// execution-detail fields.
+func (m *Manager) RecordsStatementState() bool { return m.recordStatementState }
+
+// Release drops request-local references after execution. It keeps the root
+// frame so callers can inspect the completed result, but discards nested
+// frames, the checked transaction, and the output sink on every exit path.
+func (m *Manager) Release() {
+	if len(m.frames) > 1 {
+		m.frames = m.frames[:1]
+	}
+	m.txn = nil
+	m.SetOutputHandler(nil)
+}
 
 // SetLimits replaces the quota configuration in place — the Go analogue of
 // Resource_Manager::set_limits, which the real engine's osm-script root
@@ -380,12 +429,21 @@ func (m *Manager) MoveAllInward(except ...string) {
 	}
 }
 
-// HealthCheck enforces the cooperative quota: statements looping over
-// potentially-large data must call this at the same granularity the C++
-// engine does, or the timeout/element-limit quota stops working. It panics
-// with a diagnostics.ResourceError (not a Go error return) when the budget
-// is exceeded, to be recovered only at the top-level driver.
+// HealthCheckEvery checks at the first iteration and every 256 iterations.
+// Nested CPU loops use it when a store scan cannot provide their checkpoint.
+func (m *Manager) HealthCheckEvery(iteration uint64) {
+	if iteration%256 == 0 {
+		m.HealthCheck(0, 0)
+	}
+}
+
+// HealthCheck enforces the cooperative quota. A cancelled request context
+// wins over the query timeout and element limit. It panics with a hard error,
+// recovered only at the top-level driver.
 func (m *Manager) HealthCheck(extraTime time.Duration, extraSpace uint64) {
+	if err := m.context.Err(); err != nil {
+		panic(diagnostics.CancellationError{Cause: err})
+	}
 	if m.limits.Timeout > 0 && time.Since(m.startTime)+extraTime > m.limits.Timeout {
 		panic(diagnostics.ResourceError{Message: "Query timed out in \"resource_manager\" at timeout using " +
 			time.Since(m.startTime).String() + " of allowed " + m.limits.Timeout.String() + "."})

@@ -114,6 +114,28 @@ func TestEmptyCompoundIsStillACompound(t *testing.T) {
 
 // TestLengthOfALine measures one degree of latitude, which the engine's own
 // Earth model puts at a tenth of the pole-to-equator distance.
+func TestLengthCheckedStopsEvery256Segments(t *testing.T) {
+	points := make([]geo.Point, 1025)
+	for i := range points {
+		points[i] = geo.Point{Lat: float64(i) / 100000, Lon: 0}
+	}
+	checks := 0
+	defer func() {
+		if recover() == nil {
+			t.Fatal("length did not stop at a bounded checkpoint")
+		}
+		if checks != 3 {
+			t.Fatalf("health checks = %d, want 3", checks)
+		}
+	}()
+	geometry.LengthChecked(geometry.Linestring(points), func() {
+		checks++
+		if checks == 3 {
+			panic("stop")
+		}
+	})
+}
+
 func TestLengthOfALine(t *testing.T) {
 	got := geometry.Length(geometry.Linestring([]geo.Point{pt(51, 7), pt(52, 7)}))
 	if math.Abs(got-10000000.0/90) > 1e-3 {

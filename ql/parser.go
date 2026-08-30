@@ -517,11 +517,11 @@ func expectOneOf(lex *Lexer, errs *diagnostics.ErrorOutput, targets []string, co
 
 	tok, ok := lex.Peek()
 	if !ok {
-		errs.AddStaticError(expectationOf(targets) + " expected - '' found.")
+		errs.AddParseError(expectationOf(targets) + " expected - '' found.")
 		return
 	}
 	if !matches(tok.Text) {
-		errs.AddStaticError(expectationOf(targets) + " expected - '" + tok.Text + "' found.")
+		errs.AddParseError(expectationOf(targets) + " expected - '" + tok.Text + "' found.")
 		lex.Next()
 		for {
 			tok, ok = lex.Peek()

@@ -147,9 +147,9 @@ func TestForeachAcceptsBothBlockSpellings(t *testing.T) {
 	}
 }
 
-func TestBlockWithoutAnOpenerIsStaticError(t *testing.T) {
+func TestBlockWithoutAnOpenerIsParseError(t *testing.T) {
 	_, gs := parseQL(`foreach.a;`)
-	requireStaticError(t, gs, "'(' or '{' expected - ';' found.")
+	requireParseError(t, gs, "'(' or '{' expected - ';' found.")
 }
 
 // --- complete -------------------------------------------------------------
@@ -220,10 +220,10 @@ func TestNestingDepthLimit(t *testing.T) {
 // the opener probe finding nothing to open, and a body that never closes.
 func TestBlockAtEndOfInput(t *testing.T) {
 	_, gs := parseQL(`foreach.a`)
-	requireStaticError(t, gs, "'(' or '{' expected - '' found.")
+	requireParseError(t, gs, "'(' or '{' expected - '' found.")
 
 	stmt, gs2 := parseQL(`(node[amenity=cafe];`)
-	requireStaticError(t, gs2, "';' expected - '' found.")
+	requireParseError(t, gs2, "';' expected - '' found.")
 	if stmt == nil || stmt.Name() != "union" {
 		t.Fatalf("expected an unterminated union to still yield a union statement, got %v", stmt)
 	}

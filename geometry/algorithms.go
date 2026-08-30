@@ -26,28 +26,46 @@ import (
 // known, so a gap in a partial way contributes nothing rather than a jump
 // across it. The second and the third branch overlap for a complete way, and
 // the second wins, which gives the same answer.
-func Length(g Geometry) float64 {
-	result := 0.0
-	switch {
-	case g.HasComponents():
-		for _, c := range g.Components() {
-			result += Length(c)
+func Length(g Geometry) float64 { return LengthChecked(g, nil) }
+
+// LengthChecked is Length with a bounded cooperative checkpoint. It calls
+// check at the first primitive iteration and at least every 256 iterations.
+func LengthChecked(g Geometry, check func()) float64 {
+	var iteration uint64
+	var length func(Geometry) float64
+	checkpoint := func() {
+		if iteration%256 == 0 && check != nil {
+			check()
 		}
-	case g.HasLineGeometry():
-		line := g.LineGeometry()
-		for i := 1; i < len(line); i++ {
-			result += geo.GreatCircleDist(line[i-1], line[i])
-		}
-	case g.kind == KindWay:
-		// has_faithful_way_geometry(): only the two way classes answer true.
-		pts := g.pts
-		for i := 1; i < len(pts); i++ {
-			if pts[i-1].Known && pts[i].Known {
-				result += geo.GreatCircleDist(pts[i-1].Point(), pts[i].Point())
+		iteration++
+	}
+	length = func(g Geometry) float64 {
+		result := 0.0
+		switch {
+		case g.HasComponents():
+			for _, c := range g.Components() {
+				checkpoint()
+				result += length(c)
+			}
+		case g.HasLineGeometry():
+			line := g.LineGeometry()
+			for i := 1; i < len(line); i++ {
+				checkpoint()
+				result += geo.GreatCircleDist(line[i-1], line[i])
+			}
+		case g.kind == KindWay:
+			// has_faithful_way_geometry(): only the two way classes answer true.
+			pts := g.pts
+			for i := 1; i < len(pts); i++ {
+				checkpoint()
+				if pts[i-1].Known && pts[i].Known {
+					result += geo.GreatCircleDist(pts[i-1].Point(), pts[i].Point())
+				}
 			}
 		}
+		return result
 	}
-	return result
+	return length(g)
 }
 
 // collectNodesAndLines ports the first collect_components

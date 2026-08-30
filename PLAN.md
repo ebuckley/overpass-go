@@ -3779,3 +3779,48 @@ A QL element query with no tag or explicit criterion is valid when the global
 bbox supplies its constraint. Tests run the same store with and without the
 setting through both front ends and prove that the setting returns fewer
 elements. The 503 C++ engine cases keep their existing expected files.
+
+## Output formats — JSON — done (2026-08-14)
+
+`output.Format` now owns the closed XML/JSON names, exact content types,
+format-option validation, and fresh handler construction. `output.JSON` ports
+`output_json.cc:25-404`: field order, seven-decimal coordinates, OSM and
+derived geometry, ordered tags, delayed remarks, valid empty closure, and
+JSONP framing. QL and XML root settings share format lookup; unavailable QL
+formats are parse diagnostics and unavailable XML formats are static
+diagnostics. The existing direct engine entry points select the parsed format;
+`PreparedQuery` remains ticket 019 work.
+
+## Immutable prepared queries — done (2026-08-30)
+
+Ticket 019 of `.wayfinder/map-001-query-server.md`. `engine.PrepareQL` and
+`engine.PrepareXML` parse once into an immutable `PreparedQuery`. It exposes
+snapshot diagnostics and the query-selected closed `output.Format` without
+exposing a parser or statement root. Normal `PreparedQuery.Run` creates a new
+selected XML or JSON handler for each execution. `RunWithHandler` is the
+explicit low-level override for tests and embedding; `RunQL` and `RunXML` now
+prepare then use normal selected execution. A failed preparation writes and
+executes nothing. There are no new deliberate behavior differences.
+
+Known data-model differences remain deliberate: JSON metadata omits changeset
+and uid, and count always includes areas, as XML already does.
+
+## Engine cancellation and checked transactions — done (2026-08-30)
+
+Ticket 020 of `.wayfinder/map-001-query-server.md`. `engine.Options.Context`
+now controls each request-local manager. A nil context uses
+`context.Background`; each `HealthCheck` tests context cancellation before the
+query timeout and element limit. `diagnostics.CancellationError` preserves the
+context cause for `errors.Is` and has stable cancellation and deadline text.
+
+`store.CheckedTransaction` checks every scan yield and ID lookup. It retains a
+transaction's optional `ParentIndex` and corruption-error capabilities without
+making either capability appear on a backend that does not provide it. Engine
+runs release checked transaction and output references on normal completion
+and every recovered hard-error path, while keeping root results available for
+inspection. Query, changed, user, recurse, evaluator, geometry-length, sorting,
+filtering, and XML/JSON serialization loops now check at the defined
+256-iteration interval. Query, changed, user, recurse, and convert charge
+retained results incrementally. Query applies its tag predicate while scanning,
+so discarded scan candidates do not consume the retained-result quota.
+Existing query timeout and maxsize failures remain resource errors.

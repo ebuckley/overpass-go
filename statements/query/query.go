@@ -59,7 +59,6 @@ package query
 
 import (
 	"regexp"
-	"slices"
 	"strconv"
 
 	"overpass-go/datatypes"
@@ -453,7 +452,7 @@ func (s *Statement) Execute(rman *resource.Manager) {
 	}
 
 	rman.SwapSet(s.into, result)
-	rman.HealthCheck(0, elementCount(result))
+	rman.HealthCheck(0, 0)
 }
 
 // isClosedWay is filter_elems_for_closed_ways' own test
@@ -496,9 +495,9 @@ func (s *Statement) processType(rman *resource.Manager, txn store.Transaction, e
 	if !s.collectViaConstraints(rman, elemType, set) {
 		// Step 2: id-restrict-or-full-scan.
 		if ids, ok := s.restrictedIDs(rman, elemType); ok {
-			s.fetchByIDs(txn, elemType, ids, set)
+			s.fetchByIDs(rman, txn, elemType, ids, set)
 		} else if txn != nil {
-			s.fullScan(txn, elemType, set)
+			s.fullScan(rman, txn, elemType, set)
 		}
 	}
 
@@ -517,7 +516,7 @@ func (s *Statement) processType(rman *resource.Manager, txn store.Transaction, e
 	}
 
 	// Step 4: the AND'd has-kv tag predicate.
-	s.applyTagFilters(set)
+	s.applyTagFilters(rman, set)
 
 	// Step 5: FilterExpensive.
 	for _, c := range s.constraints {
@@ -598,53 +597,73 @@ func intersectIDs(a, b []datatypes.ObjectID) []datatypes.ObjectID {
 // (query.cc:1141-1160). Every id list that reaches this point came from
 // id-query's constraint and is therefore already ascending, so a scan
 // delivers them in the order the per-id loop before it did.
-func (s *Statement) fetchByIDs(txn store.Transaction, elemType int, ids []datatypes.ObjectID, set *datatypes.Set) {
+func (s *Statement) fetchByIDs(rman *resource.Manager, txn store.Transaction, elemType int, ids []datatypes.ObjectID, set *datatypes.Set) {
 	if txn == nil {
 		return
 	}
 	switch elemType {
 	case Node:
 		for n := range store.NodesByIDs(txn, ids) {
-			set.Nodes[datatypes.UnindexedBucket] = append(set.Nodes[datatypes.UnindexedBucket], n)
+			if s.pred.empty() || s.pred.matches(n.Tags) {
+				rman.HealthCheck(0, 1)
+				set.Nodes[datatypes.UnindexedBucket] = append(set.Nodes[datatypes.UnindexedBucket], n)
+			}
 		}
 	case Way:
 		for w := range store.WaysByIDs(txn, ids) {
-			set.Ways[datatypes.UnindexedBucket] = append(set.Ways[datatypes.UnindexedBucket], w)
+			if s.pred.empty() || s.pred.matches(w.Tags) {
+				rman.HealthCheck(0, 1)
+				set.Ways[datatypes.UnindexedBucket] = append(set.Ways[datatypes.UnindexedBucket], w)
+			}
 		}
 	case Relation:
-		for r := range store.RelationsByIDs(txn, ids) {
-			set.Relations[datatypes.UnindexedBucket] = append(set.Relations[datatypes.UnindexedBucket], r)
+		for rel := range store.RelationsByIDs(txn, ids) {
+			if s.pred.empty() || s.pred.matches(rel.Tags) {
+				rman.HealthCheck(0, 1)
+				set.Relations[datatypes.UnindexedBucket] = append(set.Relations[datatypes.UnindexedBucket], rel)
+			}
 		}
 	}
 }
 
-func (s *Statement) fullScan(txn store.Transaction, elemType int, set *datatypes.Set) {
+func (s *Statement) fullScan(rman *resource.Manager, txn store.Transaction, elemType int, set *datatypes.Set) {
 	switch elemType {
 	case Node:
-		if all := slices.Collect(txn.Nodes(store.All())); len(all) > 0 {
-			set.Nodes[datatypes.UnindexedBucket] = all
+		for n := range txn.Nodes(store.All()) {
+			if s.pred.empty() || s.pred.matches(n.Tags) {
+				rman.HealthCheck(0, 1)
+				set.Nodes[datatypes.UnindexedBucket] = append(set.Nodes[datatypes.UnindexedBucket], n)
+			}
 		}
 	case Way:
-		if all := slices.Collect(txn.Ways(store.All())); len(all) > 0 {
-			set.Ways[datatypes.UnindexedBucket] = all
+		for w := range txn.Ways(store.All()) {
+			if s.pred.empty() || s.pred.matches(w.Tags) {
+				rman.HealthCheck(0, 1)
+				set.Ways[datatypes.UnindexedBucket] = append(set.Ways[datatypes.UnindexedBucket], w)
+			}
 		}
 	case Relation:
-		if all := slices.Collect(txn.Relations(store.All())); len(all) > 0 {
-			set.Relations[datatypes.UnindexedBucket] = all
+		for rel := range txn.Relations(store.All()) {
+			if s.pred.empty() || s.pred.matches(rel.Tags) {
+				rman.HealthCheck(0, 1)
+				set.Relations[datatypes.UnindexedBucket] = append(set.Relations[datatypes.UnindexedBucket], rel)
+			}
 		}
 	}
 }
 
-func (s *Statement) applyTagFilters(set *datatypes.Set) {
+func (s *Statement) applyTagFilters(rman *resource.Manager, set *datatypes.Set) {
 	if s.pred.empty() {
 		return
 	}
-	set.Nodes = datatypes.FilterMap(set.Nodes, func(n datatypes.NodeSkeleton) bool { return s.pred.matches(n.Tags) })
-	set.AtticNodes = datatypes.FilterMap(set.AtticNodes, func(n datatypes.NodeSkeleton) bool { return s.pred.matches(n.Tags) })
-	set.Ways = datatypes.FilterMap(set.Ways, func(w datatypes.WaySkeleton) bool { return s.pred.matches(w.Tags) })
-	set.AtticWays = datatypes.FilterMap(set.AtticWays, func(w datatypes.WaySkeleton) bool { return s.pred.matches(w.Tags) })
-	set.Relations = datatypes.FilterMap(set.Relations, func(r datatypes.RelationSkeleton) bool { return s.pred.matches(r.Tags) })
-	set.AtticRelations = datatypes.FilterMap(set.AtticRelations, func(r datatypes.RelationSkeleton) bool { return s.pred.matches(r.Tags) })
+	var iteration uint64
+	check := func() { rman.HealthCheckEvery(iteration); iteration++ }
+	set.Nodes = datatypes.FilterMap(set.Nodes, func(n datatypes.NodeSkeleton) bool { check(); return s.pred.matches(n.Tags) })
+	set.AtticNodes = datatypes.FilterMap(set.AtticNodes, func(n datatypes.NodeSkeleton) bool { check(); return s.pred.matches(n.Tags) })
+	set.Ways = datatypes.FilterMap(set.Ways, func(w datatypes.WaySkeleton) bool { check(); return s.pred.matches(w.Tags) })
+	set.AtticWays = datatypes.FilterMap(set.AtticWays, func(w datatypes.WaySkeleton) bool { check(); return s.pred.matches(w.Tags) })
+	set.Relations = datatypes.FilterMap(set.Relations, func(rel datatypes.RelationSkeleton) bool { check(); return s.pred.matches(rel.Tags) })
+	set.AtticRelations = datatypes.FilterMap(set.AtticRelations, func(rel datatypes.RelationSkeleton) bool { check(); return s.pred.matches(rel.Tags) })
 }
 
 func mergeTypeInto(result *datatypes.Set, elemType int, set *datatypes.Set) {

@@ -1,8 +1,10 @@
 package recurse
 
 import (
+	"context"
 	"sort"
 	"testing"
+	"time"
 
 	"overpass-go/datatypes"
 	"overpass-go/diagnostics"
@@ -14,6 +16,39 @@ import (
 
 func newGS() *statement.GlobalSettings {
 	return &statement.GlobalSettings{Errors: diagnostics.NewErrorOutput()}
+}
+
+type cancelAfterChecks struct{ checks int }
+
+func (*cancelAfterChecks) Deadline() (time.Time, bool) { return time.Time{}, false }
+func (*cancelAfterChecks) Done() <-chan struct{}       { return nil }
+func (c *cancelAfterChecks) Err() error {
+	c.checks++
+	if c.checks >= 3 {
+		return context.Canceled
+	}
+	return nil
+}
+func (*cancelAfterChecks) Value(any) any { return nil }
+
+func TestWayCountChecksCancellationEvery256References(t *testing.T) {
+	ctx := &cancelAfterChecks{}
+	gs := newGS()
+	rman := resource.NewManagerWithContext(ctx, resource.Limits{}, gs.Errors, nil)
+	refs := make([]datatypes.ObjectID, 1024)
+	for i := range refs {
+		refs[i] = datatypes.ObjectID(i + 1)
+	}
+
+	defer func() {
+		if _, ok := recover().(diagnostics.CancellationError); !ok {
+			t.Fatal("way-count did not stop with a cancellation error")
+		}
+		if ctx.checks != 3 {
+			t.Fatalf("health checks = %d, want 3", ctx.checks)
+		}
+	}()
+	wayCountNodeIDs(rman, []datatypes.WaySkeleton{{ID: 1, NodeRefs: refs}}, 0, 1024)
 }
 
 func newRman(gs *statement.GlobalSettings, tx store.Transaction) *resource.Manager {

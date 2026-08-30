@@ -16,7 +16,7 @@ import (
 // before calling this — per §1.1/§1.8.1, Execute is never called on any
 // statement if a static error was recorded anywhere in the tree.
 //
-// A hard error (ResourceError/FileError/ContextError/ExitError) raised via
+// A hard error (ResourceError/FileError/ContextError/ExitError/CancellationError) raised via
 // panic anywhere in the call stack is recovered exactly once here and turned
 // into a returned error, matching the C++ engine's try/catch in
 // dispatch/web_query.cc and dispatch/osm3s_query.cc. Any other panic is not
@@ -36,6 +36,8 @@ func RunTopLevel(statements []statement.Statement, rman *resource.Manager) (err 
 			err = fmt.Errorf("Context error: %s", e.Message)
 		case diagnostics.ExitError:
 			err = fmt.Errorf("exit requested with code %d", e.Code)
+		case diagnostics.CancellationError:
+			err = e
 		default:
 			panic(r)
 		}

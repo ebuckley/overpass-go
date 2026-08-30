@@ -102,9 +102,11 @@ func (s *Statement) Execute(rman *resource.Manager) {
 		tiles := geomstore.Areas(candidates, txn)
 
 		covering := map[int]bool{}
-		for _, p := range points {
+		for pointIndex, p := range points {
+			rman.HealthCheckEvery(uint64(pointIndex))
 			idx, lower := geomstore.PointIndex(p.Lat, p.Lon)
-			for _, ref := range tiles.CoveringRefs(idx, lower) {
+			for refIndex, ref := range tiles.CoveringRefs(idx, lower) {
+				rman.HealthCheckEvery(uint64(refIndex))
 				covering[ref] = true
 			}
 		}
@@ -114,18 +116,21 @@ func (s *Statement) Execute(rman *resource.Manager) {
 			refs = append(refs, ref)
 		}
 		sort.Ints(refs)
-		for _, ref := range refs {
+		for i, ref := range refs {
+			rman.HealthCheckEvery(uint64(i))
 			into.Ways[datatypes.UnindexedBucket] = append(into.Ways[datatypes.UnindexedBucket], candidates[ref])
 		}
 	}
 
 	// The invented named-set half; see the package doc comment.
 	seen := map[datatypes.ObjectID]bool{}
-	for _, area := range flattenAreas(rman.GetSet(s.areas)) {
+	for areaIndex, area := range flattenAreas(rman.GetSet(s.areas)) {
+		rman.HealthCheckEvery(uint64(areaIndex))
 		if seen[area.ID] {
 			continue
 		}
-		for _, p := range points {
+		for pointIndex, p := range points {
+			rman.HealthCheckEvery(uint64(pointIndex))
 			if geo.PointInRings(p, area.Rings) {
 				into.Areas[datatypes.UnindexedBucket] = append(into.Areas[datatypes.UnindexedBucket], area)
 				seen[area.ID] = true

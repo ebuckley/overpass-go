@@ -35,6 +35,7 @@ import (
 	"cmp"
 	"math"
 	"slices"
+	"sort"
 
 	"overpass-go/datatypes"
 	"overpass-go/resource"
@@ -146,14 +147,15 @@ func (a *Aggregator) EvalString(rman *resource.Manager, ctx *EvalContext) string
 
 	// The container order is the C++'s own, and the attic containers are in it
 	// even though this rewrite's store never fills them (PLAN.md phase 7).
-	evalOver(set.Nodes, eval, func(i datatypes.Index, n *datatypes.NodeSkeleton) *EvalContext { return NodeContext(i, n) })
-	evalOver(set.AtticNodes, eval, func(i datatypes.Index, n *datatypes.NodeSkeleton) *EvalContext { return NodeContext(i, n) })
-	evalOver(set.Ways, eval, func(i datatypes.Index, w *datatypes.WaySkeleton) *EvalContext { return WayContext(i, w) })
-	evalOver(set.AtticWays, eval, func(i datatypes.Index, w *datatypes.WaySkeleton) *EvalContext { return WayContext(i, w) })
-	evalOver(set.Relations, eval, func(i datatypes.Index, r *datatypes.RelationSkeleton) *EvalContext { return RelationContext(i, r) })
-	evalOver(set.AtticRelations, eval, func(i datatypes.Index, r *datatypes.RelationSkeleton) *EvalContext { return RelationContext(i, r) })
-	evalOver(set.Areas, eval, func(i datatypes.Index, a *datatypes.Area) *EvalContext { return AreaContext(i, a) })
-	evalOver(set.Deriveds, eval, func(i datatypes.Index, d *datatypes.Derived) *EvalContext { return DerivedContext(i, d) })
+	var iteration uint64
+	evalOver(rman, &iteration, set.Nodes, eval, func(i datatypes.Index, n *datatypes.NodeSkeleton) *EvalContext { return NodeContext(i, n) })
+	evalOver(rman, &iteration, set.AtticNodes, eval, func(i datatypes.Index, n *datatypes.NodeSkeleton) *EvalContext { return NodeContext(i, n) })
+	evalOver(rman, &iteration, set.Ways, eval, func(i datatypes.Index, w *datatypes.WaySkeleton) *EvalContext { return WayContext(i, w) })
+	evalOver(rman, &iteration, set.AtticWays, eval, func(i datatypes.Index, w *datatypes.WaySkeleton) *EvalContext { return WayContext(i, w) })
+	evalOver(rman, &iteration, set.Relations, eval, func(i datatypes.Index, r *datatypes.RelationSkeleton) *EvalContext { return RelationContext(i, r) })
+	evalOver(rman, &iteration, set.AtticRelations, eval, func(i datatypes.Index, r *datatypes.RelationSkeleton) *EvalContext { return RelationContext(i, r) })
+	evalOver(rman, &iteration, set.Areas, eval, func(i datatypes.Index, a *datatypes.Area) *EvalContext { return AreaContext(i, a) })
+	evalOver(rman, &iteration, set.Deriveds, eval, func(i datatypes.Index, d *datatypes.Derived) *EvalContext { return DerivedContext(i, d) })
 
 	return agg.value()
 }
@@ -162,17 +164,23 @@ func (a *Aggregator) EvalString(rman *resource.Manager, ctx *EvalContext) string
 // element of one container and hand each to eval under its own context. The
 // C++ walks a std::map and is therefore in Index order; a Go map has no order,
 // so the indices are sorted first, the same way foreach does it.
-func evalOver[T any](elems map[datatypes.Index][]T, eval func(*EvalContext),
+func evalOver[T any](rman *resource.Manager, iteration *uint64, elems map[datatypes.Index][]T, eval func(*EvalContext),
 	contextOf func(datatypes.Index, *T) *EvalContext) {
+	check := func() {
+		rman.HealthCheckEvery(*iteration)
+		*iteration++
+	}
 	indices := make([]datatypes.Index, 0, len(elems))
 	for idx := range elems {
+		check()
 		indices = append(indices, idx)
 	}
-	slices.Sort(indices)
+	sort.Slice(indices, func(i, j int) bool { check(); return indices[i] < indices[j] })
 
 	for _, idx := range indices {
 		bucket := elems[idx]
 		for i := range bucket {
+			check()
 			eval(contextOf(idx, &bucket[i]))
 		}
 	}

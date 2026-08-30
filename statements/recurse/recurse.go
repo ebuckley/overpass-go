@@ -81,6 +81,7 @@ package recurse
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -277,7 +278,14 @@ func (s *Statement) ResultName() string { return s.into }
 func (s *Statement) Execute(rman *resource.Manager) {
 	into := s.compute(rman)
 	rman.SwapSet(s.into, into)
-	rman.HealthCheck(0, elementCount(into))
+	rman.HealthCheck(0, 0)
+}
+
+func checkpoint(rman *resource.Manager, iteration *uint64) {
+	if rman != nil {
+		rman.HealthCheckEvery(*iteration)
+	}
+	*iteration++
 }
 
 func elementCount(set *datatypes.Set) uint64 {
@@ -311,59 +319,59 @@ func (s *Statement) compute(rman *resource.Manager) *datatypes.Set {
 	}
 	txn := rman.Transaction()
 
-	inputNodes := flatten(input.Nodes)
-	inputWays := flatten(input.Ways)
-	inputRelations := flatten(input.Relations)
+	inputNodes := flatten(rman, input.Nodes)
+	inputWays := flatten(rman, input.Ways)
+	inputRelations := flatten(rman, input.Relations)
 
 	var role *string
 	if s.restrictToRole {
 		role = &s.role
 	}
 
-	acc := newAccumulator()
+	acc := newAccumulator(rman)
 
 	switch s.typ {
 	case typeRelationRelation:
-		acc.addRelationIDs(txn, membersOfType(inputRelations, "relation", role))
+		acc.addRelationIDs(txn, membersOfType(rman, inputRelations, "relation", role))
 	case typeRelationBackwards:
-		acc.addRelationObjs(parentRelations(txn, "relation", relationIDs(inputRelations), role))
+		acc.addRelationObjs(parentRelations(rman, txn, "relation", relationIDs(rman, inputRelations), role))
 	case typeRelationWay:
-		acc.addWayIDs(txn, membersOfType(inputRelations, "way", role))
+		acc.addWayIDs(txn, membersOfType(rman, inputRelations, "way", role))
 	case typeRelationNode:
-		acc.addNodeIDs(txn, membersOfType(inputRelations, "node", role))
+		acc.addNodeIDs(txn, membersOfType(rman, inputRelations, "node", role))
 	case typeRelationNWR, typeRelationNW, typeRelationWR, typeRelationNR:
 		if s.typ == typeRelationNWR || s.typ == typeRelationWR || s.typ == typeRelationNR {
-			acc.addRelationIDs(txn, membersOfType(inputRelations, "relation", role))
+			acc.addRelationIDs(txn, membersOfType(rman, inputRelations, "relation", role))
 		}
 		if s.typ == typeRelationNWR || s.typ == typeRelationNW || s.typ == typeRelationWR {
-			acc.addWayIDs(txn, membersOfType(inputRelations, "way", role))
+			acc.addWayIDs(txn, membersOfType(rman, inputRelations, "way", role))
 		}
 		if s.typ == typeRelationNWR || s.typ == typeRelationNW || s.typ == typeRelationNR {
-			acc.addNodeIDs(txn, membersOfType(inputRelations, "node", role))
+			acc.addNodeIDs(txn, membersOfType(rman, inputRelations, "node", role))
 		}
 	case typeWayNode:
-		acc.addNodeIDs(txn, wayNodeRefs(inputWays, s.pos))
+		acc.addNodeIDs(txn, wayNodeRefs(rman, inputWays, s.pos))
 	case typeWayCount:
-		acc.addNodeIDs(txn, wayCountNodeIDs(inputWays, s.lower, s.upper))
+		acc.addNodeIDs(txn, wayCountNodeIDs(rman, inputWays, s.lower, s.upper))
 	case typeWayLink:
-		acc.addNodeIDs(txn, wayLinkNodeIDs(inputWays, s.lower, s.upper))
+		acc.addNodeIDs(txn, wayLinkNodeIDs(rman, inputWays, s.lower, s.upper))
 	case typeWayRelation:
-		acc.addRelationObjs(parentRelations(txn, "way", wayIDs(inputWays), role))
+		acc.addRelationObjs(parentRelations(rman, txn, "way", wayIDs(rman, inputWays), role))
 	case typeNodeRelation:
-		acc.addRelationObjs(parentRelations(txn, "node", nodeIDs(inputNodes), role))
+		acc.addRelationObjs(parentRelations(rman, txn, "node", nodeIDs(rman, inputNodes), role))
 	case typeNodeWay:
-		acc.addWayObjs(parentWays(txn, nodeIDs(inputNodes), s.pos))
+		acc.addWayObjs(parentWays(rman, txn, nodeIDs(rman, inputNodes), s.pos))
 	case typeNodeWR:
-		acc.addWayObjs(parentWays(txn, nodeIDs(inputNodes), s.pos))
-		acc.addRelationObjs(parentRelations(txn, "node", nodeIDs(inputNodes), nil))
+		acc.addWayObjs(parentWays(rman, txn, nodeIDs(rman, inputNodes), s.pos))
+		acc.addRelationObjs(parentRelations(rman, txn, "node", nodeIDs(rman, inputNodes), nil))
 	case typeDown:
-		computeDown(acc, txn, inputWays, inputRelations)
+		computeDown(rman, acc, txn, inputWays, inputRelations)
 	case typeDownRel:
-		computeDownRel(acc, txn, inputWays, inputRelations)
+		computeDownRel(rman, acc, txn, inputWays, inputRelations)
 	case typeUp:
-		computeUp(acc, txn, inputNodes, inputWays, inputRelations, false)
+		computeUp(rman, acc, txn, inputNodes, inputWays, inputRelations, false)
 	case typeUpRel:
-		computeUp(acc, txn, inputNodes, inputWays, inputRelations, true)
+		computeUp(rman, acc, txn, inputNodes, inputWays, inputRelations, true)
 	}
 
 	return acc.toSet()
@@ -374,14 +382,14 @@ func (s *Statement) compute(rman *resource.Manager) *datatypes.Set {
 // every way in scope (input's own ways union the relations' way members)
 // expands to its node refs. Relations never appear in the result (`>` is
 // not transitive over relation-relation membership; that's `>>`).
-func computeDown(acc *accumulator, txn store.Transaction, inputWays []datatypes.WaySkeleton, inputRelations []datatypes.RelationSkeleton) {
-	relWays := fetchWays(txn, membersOfType(inputRelations, "way", nil))
+func computeDown(rman *resource.Manager, acc *accumulator, txn store.Transaction, inputWays []datatypes.WaySkeleton, inputRelations []datatypes.RelationSkeleton) {
+	relWays := fetchWays(rman, txn, membersOfType(rman, inputRelations, "way", nil))
 	acc.addWayObjs(relWays)
 
-	acc.addNodeIDs(txn, membersOfType(inputRelations, "node", nil))
+	acc.addNodeIDs(txn, membersOfType(rman, inputRelations, "node", nil))
 
-	sourceWays := unionWaysByID(inputWays, relWays)
-	acc.addNodeIDs(txn, wayNodeRefs(sourceWays, nil))
+	sourceWays := unionWaysByID(rman, inputWays, relWays)
+	acc.addNodeIDs(txn, wayNodeRefs(rman, sourceWays, nil))
 }
 
 // computeDownRel ports RECURSE_DOWN_REL (`>>`): like computeDown, but first
@@ -396,16 +404,16 @@ func computeDown(acc *accumulator, txn store.Transaction, inputWays []datatypes.
 // RECURSE_DOWN_REL/QUERY_WAY branch) swaps into.ways out, unions it into a
 // throwaway source_ways used only to seed node computation, then swaps it
 // back untouched — so input's own ways never leak into a down-rel result.)
-func computeDownRel(acc *accumulator, txn store.Transaction, inputWays []datatypes.WaySkeleton, inputRelations []datatypes.RelationSkeleton) {
-	closure := relationsLoop(txn, inputRelations)
+func computeDownRel(rman *resource.Manager, acc *accumulator, txn store.Transaction, inputWays []datatypes.WaySkeleton, inputRelations []datatypes.RelationSkeleton) {
+	closure := relationsLoop(rman, txn, inputRelations)
 	acc.addRelationObjs(closure)
 
-	relWays := fetchWays(txn, membersOfType(closure, "way", nil))
+	relWays := fetchWays(rman, txn, membersOfType(rman, closure, "way", nil))
 	acc.addWayObjs(relWays)
 
-	sourceWays := unionWaysByID(inputWays, relWays)
-	acc.addNodeIDs(txn, membersOfType(closure, "node", nil))
-	acc.addNodeIDs(txn, wayNodeRefs(sourceWays, nil))
+	sourceWays := unionWaysByID(rman, inputWays, relWays)
+	acc.addNodeIDs(txn, membersOfType(rman, closure, "node", nil))
+	acc.addNodeIDs(txn, wayNodeRefs(rman, sourceWays, nil))
 }
 
 // constraintDownNodes ports recurse_down_nodes (recurse.cc), the node
@@ -417,16 +425,16 @@ func computeDownRel(acc *accumulator, txn store.Transaction, inputWays []datatyp
 // derives nodes purely from the (optionally transitively-closed) relations'
 // own way/node members. transitive selects RECURSE_DOWN_REL's relationsLoop
 // closure vs. RECURSE_DOWN's plain inputRelations.
-func constraintDownNodes(txn store.Transaction, inputRelations []datatypes.RelationSkeleton, transitive bool) []datatypes.NodeSkeleton {
+func constraintDownNodes(rman *resource.Manager, txn store.Transaction, inputRelations []datatypes.RelationSkeleton, transitive bool) []datatypes.NodeSkeleton {
 	closure := inputRelations
 	if transitive {
-		closure = relationsLoop(txn, inputRelations)
+		closure = relationsLoop(rman, txn, inputRelations)
 	}
-	relWays := fetchWays(txn, membersOfType(closure, "way", nil))
+	relWays := fetchWays(rman, txn, membersOfType(rman, closure, "way", nil))
 
-	acc := newAccumulator()
-	acc.addNodeIDs(txn, membersOfType(closure, "node", nil))
-	acc.addNodeIDs(txn, wayNodeRefs(relWays, nil))
+	acc := newAccumulator(rman)
+	acc.addNodeIDs(txn, membersOfType(rman, closure, "node", nil))
+	acc.addNodeIDs(txn, wayNodeRefs(rman, relWays, nil))
 	return acc.toSet().Nodes[datatypes.UnindexedBucket]
 }
 
@@ -435,48 +443,52 @@ func constraintDownNodes(txn store.Transaction, inputRelations []datatypes.Relat
 // ways, then up from both those ways and input's own ways/nodes to every
 // parent relation; transitive additionally closes that relation set over
 // relation-backwards membership (relationsUpLoop) until it stops growing.
-func computeUp(acc *accumulator, txn store.Transaction, inputNodes []datatypes.NodeSkeleton, inputWays []datatypes.WaySkeleton, inputRelations []datatypes.RelationSkeleton, transitive bool) {
-	nIDs := nodeIDs(inputNodes)
-	nodeParentWays := parentWays(txn, nIDs, nil)
+func computeUp(rman *resource.Manager, acc *accumulator, txn store.Transaction, inputNodes []datatypes.NodeSkeleton, inputWays []datatypes.WaySkeleton, inputRelations []datatypes.RelationSkeleton, transitive bool) {
+	nIDs := nodeIDs(rman, inputNodes)
+	nodeParentWays := parentWays(rman, txn, nIDs, nil)
 	acc.addWayObjs(nodeParentWays)
 
-	relWays := unionWaysByID(inputWays, nodeParentWays)
+	relWays := unionWaysByID(rman, inputWays, nodeParentWays)
 
 	relRels := make(map[datatypes.ObjectID]datatypes.RelationSkeleton, len(inputRelations))
+	var iteration uint64
 	for _, r := range inputRelations {
+		checkpoint(rman, &iteration)
 		relRels[r.ID] = r
 	}
-	for _, r := range parentRelations(txn, "way", wayIDs(relWays), nil) {
+	for _, r := range parentRelations(rman, txn, "way", wayIDs(rman, relWays), nil) {
 		relRels[r.ID] = r
 	}
-	for _, r := range parentRelations(txn, "node", nIDs, nil) {
+	for _, r := range parentRelations(rman, txn, "node", nIDs, nil) {
 		relRels[r.ID] = r
 	}
 
 	if transitive {
-		relRels = relationsUpLoop(txn, relRels)
+		relRels = relationsUpLoop(rman, txn, relRels)
 	}
-	for _, r := range relRels {
-		acc.rels[r.ID] = r
-	}
+	acc.addRelationObjs(slices.Collect(maps.Values(relRels)))
 }
 
 // relationsLoop transitively closes seed over forward relation-relation
 // membership (a relation's "relation" members), fixpoint-iterating until no
 // new relation is found — recurse.cc's relations_loop. The result includes
 // seed itself.
-func relationsLoop(txn store.Transaction, seed []datatypes.RelationSkeleton) []datatypes.RelationSkeleton {
+func relationsLoop(rman *resource.Manager, txn store.Transaction, seed []datatypes.RelationSkeleton) []datatypes.RelationSkeleton {
 	working := make(map[datatypes.ObjectID]datatypes.RelationSkeleton, len(seed))
+	var iteration uint64
 	for _, r := range seed {
+		checkpoint(rman, &iteration)
 		working[r.ID] = r
 	}
 	for {
+		checkpoint(rman, &iteration)
 		current := make([]datatypes.RelationSkeleton, 0, len(working))
 		for _, r := range working {
+			checkpoint(rman, &iteration)
 			current = append(current, r)
 		}
 		grew := false
-		for _, id := range membersOfType(current, "relation", nil) {
+		for _, id := range membersOfType(rman, current, "relation", nil) {
 			if _, ok := working[id]; ok || txn == nil {
 				continue
 			}
@@ -491,6 +503,7 @@ func relationsLoop(txn store.Transaction, seed []datatypes.RelationSkeleton) []d
 	}
 	out := make([]datatypes.RelationSkeleton, 0, len(working))
 	for _, r := range working {
+		checkpoint(rman, &iteration)
 		out = append(out, r)
 	}
 	return out
@@ -500,14 +513,17 @@ func relationsLoop(txn store.Transaction, seed []datatypes.RelationSkeleton) []d
 // relation-relation membership (which relations have any of working AS a
 // member), fixpoint-iterating until no new relation is found —
 // recurse.cc's relations_up_loop.
-func relationsUpLoop(txn store.Transaction, working map[datatypes.ObjectID]datatypes.RelationSkeleton) map[datatypes.ObjectID]datatypes.RelationSkeleton {
+func relationsUpLoop(rman *resource.Manager, txn store.Transaction, working map[datatypes.ObjectID]datatypes.RelationSkeleton) map[datatypes.ObjectID]datatypes.RelationSkeleton {
+	var iteration uint64
 	for {
+		checkpoint(rman, &iteration)
 		ids := make([]datatypes.ObjectID, 0, len(working))
 		for id := range working {
+			checkpoint(rman, &iteration)
 			ids = append(ids, id)
 		}
 		grew := false
-		for _, r := range parentRelations(txn, "relation", ids, nil) {
+		for _, r := range parentRelations(rman, txn, "relation", ids, nil) {
 			if _, ok := working[r.ID]; !ok {
 				working[r.ID] = r
 				grew = true
@@ -523,11 +539,13 @@ func relationsUpLoop(txn store.Transaction, working map[datatypes.ObjectID]datat
 // membersOfType returns the deduplicated Ref ids of every member of type
 // memberType across rels, optionally restricted to members whose Role
 // equals *role.
-func membersOfType(rels []datatypes.RelationSkeleton, memberType string, role *string) []datatypes.ObjectID {
+func membersOfType(rman *resource.Manager, rels []datatypes.RelationSkeleton, memberType string, role *string) []datatypes.ObjectID {
 	seen := make(map[datatypes.ObjectID]bool)
 	var out []datatypes.ObjectID
+	var iteration uint64
 	for _, r := range rels {
 		for _, m := range r.Members {
+			checkpoint(rman, &iteration)
 			if m.Type != memberType {
 				continue
 			}
@@ -552,11 +570,13 @@ func membersOfType(rels []datatypes.RelationSkeleton, memberType string, role *s
 // answers with the full scan this function used to do itself. The role test
 // stays here either way: it is not part of the index, and a backend is
 // allowed to deliver more than was asked for.
-func parentRelations(txn store.Transaction, memberType string, ids []datatypes.ObjectID, role *string) []datatypes.RelationSkeleton {
+func parentRelations(rman *resource.Manager, txn store.Transaction, memberType string, ids []datatypes.ObjectID, role *string) []datatypes.RelationSkeleton {
 	var out []datatypes.RelationSkeleton
-	want := toIDSet(ids)
+	want := toIDSet(rman, ids)
+	var iteration uint64
 	for r := range store.RelationsByMember(txn, memberType, ids) {
 		for _, m := range r.Members {
+			checkpoint(rman, &iteration)
 			if m.Type != memberType || !want[m.Ref] {
 				continue
 			}
@@ -579,15 +599,17 @@ func parentRelations(txn store.Transaction, memberType string, ids []datatypes.O
 // why the test below stays here. The position restriction is the reason it
 // especially has to: a way that holds the node at the wrong position is a
 // parent to the index and not to this statement.
-func parentWays(txn store.Transaction, nodeIDs []datatypes.ObjectID, pos []int) []datatypes.WaySkeleton {
-	want := toIDSet(nodeIDs)
+func parentWays(rman *resource.Manager, txn store.Transaction, nodeIDs []datatypes.ObjectID, pos []int) []datatypes.WaySkeleton {
+	want := toIDSet(rman, nodeIDs)
 	var out []datatypes.WaySkeleton
+	var iteration uint64
 	for w := range store.WaysByNode(txn, nodeIDs) {
 		refs := w.NodeRefs
 		if len(pos) > 0 {
-			refs = wayNodesAtPositions(w, pos)
+			refs = wayNodesAtPositions(rman, w, pos)
 		}
 		for _, ref := range refs {
+			checkpoint(rman, &iteration)
 			if want[ref] {
 				out = append(out, w)
 				break
@@ -602,20 +624,24 @@ func parentWays(txn store.Transaction, nodeIDs []datatypes.ObjectID, pos []int) 
 // (-1 = last node); pos must be pre-sorted ascending (New sorts s.pos).
 // A pos entry of exactly 0 or out of range is silently skipped, matching
 // the C++ bounds checks.
-func wayNodesAtPositions(w datatypes.WaySkeleton, pos []int) []datatypes.ObjectID {
+func wayNodesAtPositions(rman *resource.Manager, w datatypes.WaySkeleton, pos []int) []datatypes.ObjectID {
 	n := len(w.NodeRefs)
 	var out []datatypes.ObjectID
 	i := 0
+	var iteration uint64
 	for i < len(pos) && pos[i] < 0 {
+		checkpoint(rman, &iteration)
 		if pos[i]+n >= 0 {
 			out = append(out, w.NodeRefs[pos[i]+n])
 		}
 		i++
 	}
 	for i < len(pos) && pos[i] == 0 {
+		checkpoint(rman, &iteration)
 		i++
 	}
 	for i < len(pos) {
+		checkpoint(rman, &iteration)
 		if pos[i] < n+1 {
 			out = append(out, w.NodeRefs[pos[i]-1])
 		}
@@ -626,15 +652,17 @@ func wayNodesAtPositions(w datatypes.WaySkeleton, pos []int) []datatypes.ObjectI
 
 // wayNodeRefs returns the deduplicated node ids referenced by ways (across
 // all of them), optionally restricted per-way to the given positions.
-func wayNodeRefs(ways []datatypes.WaySkeleton, pos []int) []datatypes.ObjectID {
+func wayNodeRefs(rman *resource.Manager, ways []datatypes.WaySkeleton, pos []int) []datatypes.ObjectID {
 	seen := make(map[datatypes.ObjectID]bool)
 	var out []datatypes.ObjectID
+	var iteration uint64
 	for _, w := range ways {
 		refs := w.NodeRefs
 		if len(pos) > 0 {
-			refs = wayNodesAtPositions(w, pos)
+			refs = wayNodesAtPositions(rman, w, pos)
 		}
 		for _, id := range refs {
+			checkpoint(rman, &iteration)
 			if !seen[id] {
 				seen[id] = true
 				out = append(out, id)
@@ -647,11 +675,13 @@ func wayNodeRefs(ways []datatypes.WaySkeleton, pos []int) []datatypes.ObjectID {
 // wayCountNodeIDs ports way_cnt_nd_ids: for each node, count the number of
 // distinct ways (in ways) that reference it at least once, and keep it iff
 // that count is in [lower,upper].
-func wayCountNodeIDs(ways []datatypes.WaySkeleton, lower, upper uint) []datatypes.ObjectID {
+func wayCountNodeIDs(rman *resource.Manager, ways []datatypes.WaySkeleton, lower, upper uint) []datatypes.ObjectID {
 	counts := make(map[datatypes.ObjectID]uint)
+	var iteration uint64
 	for _, w := range ways {
 		seenInWay := make(map[datatypes.ObjectID]bool, len(w.NodeRefs))
 		for _, ref := range w.NodeRefs {
+			checkpoint(rman, &iteration)
 			if !seenInWay[ref] {
 				seenInWay[ref] = true
 				counts[ref]++
@@ -660,6 +690,7 @@ func wayCountNodeIDs(ways []datatypes.WaySkeleton, lower, upper uint) []datatype
 	}
 	var out []datatypes.ObjectID
 	for id, c := range counts {
+		checkpoint(rman, &iteration)
 		if c >= lower && c <= upper {
 			out = append(out, id)
 		}
@@ -675,11 +706,13 @@ func wayCountNodeIDs(ways []datatypes.WaySkeleton, lower, upper uint) []datatype
 // per way; a node that's a way's endpoint (but not shared with another way
 // there) scores 1; a closed way's start/end node scores 0 from that way
 // alone (both occurrences also count as first/last).
-func wayLinkNodeIDs(ways []datatypes.WaySkeleton, lower, upper uint) []datatypes.ObjectID {
+func wayLinkNodeIDs(rman *resource.Manager, ways []datatypes.WaySkeleton, lower, upper uint) []datatypes.ObjectID {
 	occurrences := make(map[datatypes.ObjectID]int)
 	firstLast := make(map[datatypes.ObjectID]int)
+	var iteration uint64
 	for _, w := range ways {
 		for _, ref := range w.NodeRefs {
+			checkpoint(rman, &iteration)
 			occurrences[ref]++
 		}
 		if len(w.NodeRefs) > 0 {
@@ -689,6 +722,7 @@ func wayLinkNodeIDs(ways []datatypes.WaySkeleton, lower, upper uint) []datatypes
 	}
 	var out []datatypes.ObjectID
 	for id, occ := range occurrences {
+		checkpoint(rman, &iteration)
 		score := 2*occ - firstLast[id]
 		if score >= 0 && uint(score) >= lower && uint(score) <= upper {
 			out = append(out, id)
@@ -698,16 +732,19 @@ func wayLinkNodeIDs(ways []datatypes.WaySkeleton, lower, upper uint) []datatypes
 	return out
 }
 
-func unionWaysByID(a, b []datatypes.WaySkeleton) []datatypes.WaySkeleton {
+func unionWaysByID(rman *resource.Manager, a, b []datatypes.WaySkeleton) []datatypes.WaySkeleton {
 	seen := make(map[datatypes.ObjectID]bool, len(a)+len(b))
 	out := make([]datatypes.WaySkeleton, 0, len(a)+len(b))
+	var iteration uint64
 	for _, w := range a {
+		checkpoint(rman, &iteration)
 		if !seen[w.ID] {
 			seen[w.ID] = true
 			out = append(out, w)
 		}
 	}
 	for _, w := range b {
+		checkpoint(rman, &iteration)
 		if !seen[w.ID] {
 			seen[w.ID] = true
 			out = append(out, w)
@@ -721,50 +758,64 @@ func unionWaysByID(a, b []datatypes.WaySkeleton) []datatypes.WaySkeleton {
 // hands the list to the accumulator, which keys by id, or to unionWaysByID,
 // whose own result is only ever read for its node references — so no answer
 // depends on this order.
-func fetchWays(txn store.Transaction, ids []datatypes.ObjectID) []datatypes.WaySkeleton {
+func fetchWays(rman *resource.Manager, txn store.Transaction, ids []datatypes.ObjectID) []datatypes.WaySkeleton {
 	var out []datatypes.WaySkeleton
+	var iteration uint64
 	for w := range store.WaysByIDs(txn, ids) {
+		checkpoint(rman, &iteration)
 		out = append(out, w)
 	}
 	return out
 }
 
-func toIDSet(ids []datatypes.ObjectID) map[datatypes.ObjectID]bool {
+func toIDSet(rman *resource.Manager, ids []datatypes.ObjectID) map[datatypes.ObjectID]bool {
 	m := make(map[datatypes.ObjectID]bool, len(ids))
+	var iteration uint64
 	for _, id := range ids {
+		checkpoint(rman, &iteration)
 		m[id] = true
 	}
 	return m
 }
 
-func nodeIDs(nodes []datatypes.NodeSkeleton) []datatypes.ObjectID {
+func nodeIDs(rman *resource.Manager, nodes []datatypes.NodeSkeleton) []datatypes.ObjectID {
 	out := make([]datatypes.ObjectID, len(nodes))
+	var iteration uint64
 	for i, n := range nodes {
+		checkpoint(rman, &iteration)
 		out[i] = n.ID
 	}
 	return out
 }
 
-func wayIDs(ways []datatypes.WaySkeleton) []datatypes.ObjectID {
+func wayIDs(rman *resource.Manager, ways []datatypes.WaySkeleton) []datatypes.ObjectID {
 	out := make([]datatypes.ObjectID, len(ways))
+	var iteration uint64
 	for i, w := range ways {
+		checkpoint(rman, &iteration)
 		out[i] = w.ID
 	}
 	return out
 }
 
-func relationIDs(rels []datatypes.RelationSkeleton) []datatypes.ObjectID {
+func relationIDs(rman *resource.Manager, rels []datatypes.RelationSkeleton) []datatypes.ObjectID {
 	out := make([]datatypes.ObjectID, len(rels))
+	var iteration uint64
 	for i, r := range rels {
+		checkpoint(rman, &iteration)
 		out[i] = r.ID
 	}
 	return out
 }
 
-func flatten[T any](m map[datatypes.Index][]T) []T {
+func flatten[T any](rman *resource.Manager, m map[datatypes.Index][]T) []T {
 	var out []T
+	var iteration uint64
 	for _, v := range m {
-		out = append(out, v...)
+		for _, elem := range v {
+			checkpoint(rman, &iteration)
+			out = append(out, elem)
+		}
 	}
 	return out
 }
@@ -775,16 +826,24 @@ func flatten[T any](m map[datatypes.Index][]T) []T {
 // newly-found parent relations), then flushes to a fresh, sorted
 // (deterministic) datatypes.Set.
 type accumulator struct {
+	rman  *resource.Manager
 	nodes map[datatypes.ObjectID]datatypes.NodeSkeleton
 	ways  map[datatypes.ObjectID]datatypes.WaySkeleton
 	rels  map[datatypes.ObjectID]datatypes.RelationSkeleton
 }
 
-func newAccumulator() *accumulator {
+func newAccumulator(rman *resource.Manager) *accumulator {
 	return &accumulator{
+		rman:  rman,
 		nodes: make(map[datatypes.ObjectID]datatypes.NodeSkeleton),
 		ways:  make(map[datatypes.ObjectID]datatypes.WaySkeleton),
 		rels:  make(map[datatypes.ObjectID]datatypes.RelationSkeleton),
+	}
+}
+
+func (a *accumulator) retain(present bool) {
+	if !present && a.rman != nil {
+		a.rman.HealthCheck(0, 1)
 	}
 }
 
@@ -794,56 +853,72 @@ func newAccumulator() *accumulator {
 // does not matter: the accumulator keys by element id and toSet sorts.
 func (a *accumulator) addNodeIDs(txn store.Transaction, ids []datatypes.ObjectID) {
 	for n := range store.NodesByIDs(txn, ids) {
+		_, present := a.nodes[n.ID]
+		a.retain(present)
 		a.nodes[n.ID] = n
 	}
 }
 
 func (a *accumulator) addWayIDs(txn store.Transaction, ids []datatypes.ObjectID) {
-	a.addWayObjs(fetchWays(txn, ids))
+	a.addWayObjs(fetchWays(a.rman, txn, ids))
 }
 
 func (a *accumulator) addRelationIDs(txn store.Transaction, ids []datatypes.ObjectID) {
 	for r := range store.RelationsByIDs(txn, ids) {
+		_, present := a.rels[r.ID]
+		a.retain(present)
 		a.rels[r.ID] = r
 	}
 }
 
 func (a *accumulator) addWayObjs(ways []datatypes.WaySkeleton) {
+	var iteration uint64
 	for _, w := range ways {
+		checkpoint(a.rman, &iteration)
+		_, present := a.ways[w.ID]
+		a.retain(present)
 		a.ways[w.ID] = w
 	}
 }
 
 func (a *accumulator) addRelationObjs(rels []datatypes.RelationSkeleton) {
+	var iteration uint64
 	for _, r := range rels {
+		checkpoint(a.rman, &iteration)
+		_, present := a.rels[r.ID]
+		a.retain(present)
 		a.rels[r.ID] = r
 	}
 }
 
 func (a *accumulator) toSet() *datatypes.Set {
 	result := datatypes.NewSet()
+	var iteration uint64
 	if len(a.nodes) > 0 {
 		nodes := make([]datatypes.NodeSkeleton, 0, len(a.nodes))
 		for _, n := range a.nodes {
+			checkpoint(a.rman, &iteration)
 			nodes = append(nodes, n)
 		}
-		sort.Slice(nodes, func(i, j int) bool { return nodes[i].ID < nodes[j].ID })
+		sort.Slice(nodes, func(i, j int) bool { checkpoint(a.rman, &iteration); return nodes[i].ID < nodes[j].ID })
 		result.Nodes[datatypes.UnindexedBucket] = nodes
 	}
 	if len(a.ways) > 0 {
 		ways := make([]datatypes.WaySkeleton, 0, len(a.ways))
 		for _, w := range a.ways {
+			checkpoint(a.rman, &iteration)
 			ways = append(ways, w)
 		}
-		sort.Slice(ways, func(i, j int) bool { return ways[i].ID < ways[j].ID })
+		sort.Slice(ways, func(i, j int) bool { checkpoint(a.rman, &iteration); return ways[i].ID < ways[j].ID })
 		result.Ways[datatypes.UnindexedBucket] = ways
 	}
 	if len(a.rels) > 0 {
 		rels := make([]datatypes.RelationSkeleton, 0, len(a.rels))
 		for _, r := range a.rels {
+			checkpoint(a.rman, &iteration)
 			rels = append(rels, r)
 		}
-		sort.Slice(rels, func(i, j int) bool { return rels[i].ID < rels[j].ID })
+		sort.Slice(rels, func(i, j int) bool { checkpoint(a.rman, &iteration); return rels[i].ID < rels[j].ID })
 		result.Relations[datatypes.UnindexedBucket] = rels
 	}
 	return result
@@ -875,12 +950,12 @@ func (c *constraint) CollectNodes(rman *resource.Manager, into *datatypes.Set, i
 		if input == nil {
 			return true
 		}
-		nodes = constraintDownNodes(rman.Transaction(), flatten(input.Relations), c.stmt.typ == typeDownRel)
+		nodes = constraintDownNodes(rman, rman.Transaction(), flatten(rman, input.Relations), c.stmt.typ == typeDownRel)
 	} else {
 		nodes = c.stmt.compute(rman).Nodes[datatypes.UnindexedBucket]
 	}
 	if len(ids) > 0 {
-		nodes = filterNodesByID(nodes, ids, invertIDs)
+		nodes = filterNodesByID(rman, nodes, ids, invertIDs)
 	}
 	if len(nodes) > 0 {
 		into.Nodes[datatypes.UnindexedBucket] = append(into.Nodes[datatypes.UnindexedBucket], nodes...)
@@ -927,36 +1002,42 @@ func (c *constraint) FilterCheap(rman *resource.Manager, set *datatypes.Set) {
 	}
 	computed := c.stmt.compute(rman)
 
-	nodeIDs := idsOf(computed.Nodes[datatypes.UnindexedBucket], func(n datatypes.NodeSkeleton) datatypes.ObjectID { return n.ID })
-	set.Nodes = datatypes.FilterMap(set.Nodes, func(n datatypes.NodeSkeleton) bool { return nodeIDs[n.ID] })
-	set.AtticNodes = datatypes.FilterMap(set.AtticNodes, func(n datatypes.NodeSkeleton) bool { return nodeIDs[n.ID] })
+	var iteration uint64
+	check := func() { checkpoint(rman, &iteration) }
+	nodeIDs := idsOf(rman, computed.Nodes[datatypes.UnindexedBucket], func(n datatypes.NodeSkeleton) datatypes.ObjectID { return n.ID })
+	set.Nodes = datatypes.FilterMap(set.Nodes, func(n datatypes.NodeSkeleton) bool { check(); return nodeIDs[n.ID] })
+	set.AtticNodes = datatypes.FilterMap(set.AtticNodes, func(n datatypes.NodeSkeleton) bool { check(); return nodeIDs[n.ID] })
 
-	wayIDs := idsOf(computed.Ways[datatypes.UnindexedBucket], func(w datatypes.WaySkeleton) datatypes.ObjectID { return w.ID })
-	set.Ways = datatypes.FilterMap(set.Ways, func(w datatypes.WaySkeleton) bool { return wayIDs[w.ID] })
-	set.AtticWays = datatypes.FilterMap(set.AtticWays, func(w datatypes.WaySkeleton) bool { return wayIDs[w.ID] })
+	wayIDs := idsOf(rman, computed.Ways[datatypes.UnindexedBucket], func(w datatypes.WaySkeleton) datatypes.ObjectID { return w.ID })
+	set.Ways = datatypes.FilterMap(set.Ways, func(w datatypes.WaySkeleton) bool { check(); return wayIDs[w.ID] })
+	set.AtticWays = datatypes.FilterMap(set.AtticWays, func(w datatypes.WaySkeleton) bool { check(); return wayIDs[w.ID] })
 
 	if c.stmt.typ == typeUp || c.stmt.typ == typeUpRel {
 		return
 	}
-	relIDs := idsOf(computed.Relations[datatypes.UnindexedBucket], func(r datatypes.RelationSkeleton) datatypes.ObjectID { return r.ID })
-	set.Relations = datatypes.FilterMap(set.Relations, func(r datatypes.RelationSkeleton) bool { return relIDs[r.ID] })
-	set.AtticRelations = datatypes.FilterMap(set.AtticRelations, func(r datatypes.RelationSkeleton) bool { return relIDs[r.ID] })
+	relIDs := idsOf(rman, computed.Relations[datatypes.UnindexedBucket], func(r datatypes.RelationSkeleton) datatypes.ObjectID { return r.ID })
+	set.Relations = datatypes.FilterMap(set.Relations, func(r datatypes.RelationSkeleton) bool { check(); return relIDs[r.ID] })
+	set.AtticRelations = datatypes.FilterMap(set.AtticRelations, func(r datatypes.RelationSkeleton) bool { check(); return relIDs[r.ID] })
 }
 
 // idsOf is the id set of one element container, the Id_Predicate the C++
 // builds for each of its filter steps.
-func idsOf[T any](elems []T, idOf func(T) datatypes.ObjectID) map[datatypes.ObjectID]bool {
+func idsOf[T any](rman *resource.Manager, elems []T, idOf func(T) datatypes.ObjectID) map[datatypes.ObjectID]bool {
 	ids := make(map[datatypes.ObjectID]bool, len(elems))
+	var iteration uint64
 	for _, e := range elems {
+		checkpoint(rman, &iteration)
 		ids[idOf(e)] = true
 	}
 	return ids
 }
 
-func filterNodesByID(nodes []datatypes.NodeSkeleton, ids []datatypes.ObjectID, invert bool) []datatypes.NodeSkeleton {
-	want := toIDSet(ids)
+func filterNodesByID(rman *resource.Manager, nodes []datatypes.NodeSkeleton, ids []datatypes.ObjectID, invert bool) []datatypes.NodeSkeleton {
+	want := toIDSet(rman, ids)
 	var out []datatypes.NodeSkeleton
+	var iteration uint64
 	for _, n := range nodes {
+		checkpoint(rman, &iteration)
 		if want[n.ID] != invert {
 			out = append(out, n)
 		}

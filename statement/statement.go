@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"overpass-go/diagnostics"
+	"overpass-go/output"
 	"overpass-go/resource"
 )
 
@@ -29,8 +30,9 @@ func (b Bbox) Valid() bool {
 // constructor (Parsed_Query in the C++ engine). GlobalBBox is nil when the
 // root statement did not set a query-wide bbox.
 type GlobalSettings struct {
-	Errors     *diagnostics.ErrorOutput
-	GlobalBBox *Bbox
+	Errors       *diagnostics.ErrorOutput
+	GlobalBBox   *Bbox
+	OutputFormat output.Format
 }
 
 // Statement is the required virtual surface from statement.h. Execute is the
