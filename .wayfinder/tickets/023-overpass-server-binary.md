@@ -3,8 +3,8 @@ id: 023
 title: "Build the overpass server binary"
 labels: [wayfinder:build]
 parent: 001
-status: open
-assignee:
+status: closed
+assignee: wayfinder-work
 blocked-by: [022]
 ---
 
@@ -48,6 +48,53 @@ Requirements:
 - [ ] `gofmt`, `go build ./...`, `go vet ./...`, `go test ./...`, and required
       race-enabled concurrency tests pass.
 
+## Failed review finding
+
+The bind-failure cleanup test must observe that `run` closed its database.
+Opening the same database read-only does not prove closure because bbolt permits
+concurrent read-only opens. Use an effective closure assertion.
+
+Normal and cooperative shutdown must wait for `DB.Close` after request
+transactions close. Only the non-cooperative forced-close path may abandon a
+blocked close to keep process exit bounded. Test both behaviors.
+
 ## Blocked by
 
 - Ticket 022 - Build the interpreter HTTP handler.
+
+## Resolution
+
+Implemented and reviewed by `wayfinder-work` in separate Herdr agents.
+
+### Implementer report
+
+## Completed
+Implemented the `overpass-server` command lifecycle and corrected database shutdown ownership. Normal and cooperative shutdown now wait for request transactions before database close; only forced shutdown leaves a blocked close in the background.
+
+## Files Changed
+- cmd/overpass-server/main.go - server flags, database/listener lifecycle, endpoint mounting, and staged signal shutdown.
+- cmd/overpass-server/main_test.go - lifecycle, cleanup, deadline, and signal tests.
+- PLAN.md - recorded the server binary status and database-close behavior.
+
+## Acceptance Criteria
+- [x] Flag validation and defaults, startup database failures, and bind-failure cleanup are tested.
+- [x] Tests prove one process-lifetime database, no path-based hot reload, and transaction and permit cleanup through shutdown paths.
+- [x] First and second signal behavior, graceful completion, forced cancellation, connection close, and bounded process exit are tested.
+- [x] Network read, idle, and refreshed write-idle deadlines are tested without making write idle a total response deadline.
+- [x] `gofmt`, `go build ./...`, `go vet ./...`, `go test ./...`, and required race-enabled concurrency tests pass.
+
+## Notes
+Passed: `go build ./...`, `go vet ./...`, `go test ./...`, `go test ./ql/ -run TestColonShape`, `go test ./engine/`, and `go test -race ./...`.
+
+### Reviewer verdict
+
+VERDICT: PASS
+
+## Spec
+All criteria satisfied.
+
+## Standards
+No standards violations found.
+
+## Build and Test
+Passed: `gofmt -d` on changed Go files, `git diff --check`, `go build ./...`, `go vet ./...`, `go test ./...`, `go test ./ql/ -run TestColonShape`, `go test ./engine/`, `go test -race ./...`, and `go test -count=20 ./cmd/overpass-server ./interpreter`.

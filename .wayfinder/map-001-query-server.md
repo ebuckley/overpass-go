@@ -102,6 +102,8 @@ at the public instance over the same data.
 
 - [Build the interpreter HTTP handler](tickets/022-interpreter-http-handler.md): Implemented the `interpreter` HTTP handler with bounded preparation and execution admission, request decoding, streamed selected XML/JSON output, XHTML pre-output errors, CORS, HEAD, OPTIONS, JSONP, and transaction lifecycle handling. Fixed empty POST diagnostics and added post-output cancellation and deadline closure tests.
 
+- [Build the overpass server binary](tickets/023-overpass-server-binary.md): Implemented the `overpass-server` command lifecycle and corrected database shutdown ownership. Normal and cooperative shutdown now wait for request transactions before database close; only forced shutdown leaves a blocked close in the background.
+
 ## Not yet specified
 
 - **`/api/status`, `/api/kill_my_queries`, `/api/timestamp`, `/api/map`.**

@@ -1,11 +1,13 @@
 package interpreter
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -317,6 +319,75 @@ func TestHandlerAdmissionClassifications(t *testing.T) {
 	}
 }
 
+func TestHandlerShutdownAndForcedWriteReleaseTransactionAndPermit(t *testing.T) {
+	shutdown, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	h := New(testDB(t), Options{Context: shutdown, MaxConcurrent: 1}).(*handler)
+	tx := &testTransaction{Transaction: store.NewMemTransaction()}
+	h.read = func() (readTransaction, error) { return tx, nil }
+	started := make(chan struct{})
+	release := make(chan struct{})
+	writer := &shutdownResponseWriter{header: make(http.Header), started: started, release: release}
+	done := make(chan struct{})
+	go func() {
+		h.ServeHTTP(writer, httptest.NewRequest(http.MethodGet, "/?data=out%3B", nil))
+		close(done)
+	}()
+	<-started
+	cancel()
+	close(release)
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("cancelled handler did not exit after forced write release")
+	}
+	if tx.closed.Load() != 1 {
+		t.Fatalf("transaction closes = %d, want 1", tx.closed.Load())
+	}
+	if got := h.execute.acquire(t.Context()); got != admissionAcquired {
+		t.Fatalf("execution permit was not released: %v", got)
+	}
+	h.execute.release()
+}
+
+type shutdownResponseWriter struct {
+	header  http.Header
+	started chan struct{}
+	release chan struct{}
+	once    atomic.Bool
+}
+
+func (w *shutdownResponseWriter) Header() http.Header { return w.header }
+func (w *shutdownResponseWriter) WriteHeader(int)     {}
+func (w *shutdownResponseWriter) Write([]byte) (int, error) {
+	if w.once.CompareAndSwap(false, true) {
+		close(w.started)
+	}
+	<-w.release
+	return 0, io.ErrClosedPipe
+}
+
+func TestHandlerShutdownCancelsQueuedRequestWithoutTransaction(t *testing.T) {
+	shutdown, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	h := New(testDB(t), Options{Context: shutdown, MaxConcurrent: 1, MaxQueued: 1}).(*handler)
+	if got := h.execute.acquire(t.Context()); got != admissionAcquired {
+		t.Fatalf("occupy gate = %v", got)
+	}
+	defer h.execute.release()
+	var reads atomic.Int32
+	h.read = func() (readTransaction, error) {
+		reads.Add(1)
+		return nil, errors.New("must not read")
+	}
+	cancel()
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/?data=out%3B", nil))
+	if w.Code != http.StatusServiceUnavailable || reads.Load() != 0 {
+		t.Fatalf("shutdown status %d, reads %d", w.Code, reads.Load())
+	}
+}
+
 func TestGateRejectsAndTimesOut(t *testing.T) {
 	g := newGate(1, 1, 15*time.Millisecond)
 	if got := g.acquire(t.Context()); got != admissionAcquired {
@@ -382,17 +453,47 @@ func (w *deadlineResponseWriter) SetWriteDeadline(t time.Time) error {
 	return nil
 }
 
-func TestResponseWriterFlushesWithWriteIdleDeadline(t *testing.T) {
-	response := &deadlineResponseWriter{header: make(http.Header)}
-	writer := &responseWriter{w: response, response: response, cancel: func() {}, idle: time.Second}
-	if _, err := writer.Write([]byte("payload")); err != nil {
+func TestResponseWriterRefreshesWriteIdleDeadline(t *testing.T) {
+	idle := 20 * time.Millisecond
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
 		t.Fatal(err)
 	}
-	if response.flushes != 1 {
-		t.Fatalf("flushes = %d, want 1", response.flushes)
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		writer := &responseWriter{w: w, response: w, cancel: func() {}, idle: idle}
+		for range 3 {
+			if _, err := writer.Write([]byte("x")); err != nil {
+				t.Errorf("write response progress: %v", err)
+				return
+			}
+			time.Sleep(2 * idle)
+		}
+	})}
+	go func() { _ = srv.Serve(listener) }()
+	t.Cleanup(func() { _ = srv.Close() })
+
+	conn, err := net.Dial("tcp", listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
 	}
-	if len(response.deadlines) != 2 || response.deadlines[0].IsZero() || !response.deadlines[1].IsZero() {
-		t.Fatalf("deadlines = %#v, want active then cleared", response.deadlines)
+	defer conn.Close()
+	if _, err := io.WriteString(conn, "GET / HTTP/1.1\r\nHost: test\r\n\r\n"); err != nil {
+		t.Fatal(err)
+	}
+	response, err := http.ReadResponse(bufio.NewReader(conn), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	first := time.Now()
+	for range 3 {
+		var progress [1]byte
+		if _, err := io.ReadFull(response.Body, progress[:]); err != nil || progress[0] != 'x' {
+			t.Fatalf("response progress: byte %q, error %v", progress, err)
+		}
+	}
+	if elapsed := time.Since(first); elapsed <= 2*idle {
+		t.Fatalf("response did not progress across idle periods: %s", elapsed)
 	}
 }
 

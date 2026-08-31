@@ -29,6 +29,9 @@ const maxRequestBytes = 16 << 20
 // Options is operator policy for one interpreter endpoint. Zero values use
 // one active query and no queue. Negative values are invalid.
 type Options struct {
+	// Context is cancelled when the owning server begins forced shutdown.
+	// Nil uses a context that never cancels.
+	Context       context.Context
 	Limits        resource.Limits
 	MaxConcurrent int
 	MaxQueued     int
@@ -47,6 +50,9 @@ func New(db *boltstore.DB, opts Options) http.Handler {
 	}
 	if opts.MaxConcurrent == 0 {
 		opts.MaxConcurrent = 1
+	}
+	if opts.Context == nil {
+		opts.Context = context.Background()
 	}
 	return &handler{
 		db:      db,
@@ -132,7 +138,9 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	admission := h.execute.acquire(r.Context())
+	executionContext, stopExecution := h.executionContext(r.Context())
+	defer stopExecution()
+	admission := h.execute.acquire(executionContext)
 	if admission == admissionRejected {
 		h.writeError(w, http.StatusTooManyRequests, "runtime error: The server is too busy to accept this request.")
 		return
@@ -142,6 +150,9 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if admission == admissionCancelled {
+		if h.opts.Context.Err() != nil {
+			h.writeError(w, http.StatusServiceUnavailable, "runtime error: The server is shutting down.")
+		}
 		return
 	}
 	defer h.execute.release()
@@ -156,7 +167,7 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", format.ContentType())
 	w.WriteHeader(http.StatusOK)
-	ctx, cancel := context.WithCancel(r.Context())
+	ctx, cancel := context.WithCancel(executionContext)
 	defer cancel()
 	writer := &responseWriter{w: w, response: w, cancel: cancel, idle: h.opts.WriteIdle}
 	_, runErr := prepared.Run(tx, writer, engine.Options{Context: ctx, Timestamp: h.db.OSMBase(), Limits: h.opts.Limits, JSONP: input.parameters["jsonp"]})
@@ -164,6 +175,18 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// Output can already be partial. The selected document cannot safely be
 		// replaced with an XHTML error at this point.
 		cancel()
+	}
+}
+
+// executionContext stops a request for either client cancellation or process
+// shutdown. The request context remains the parent so client disconnects keep
+// their ordinary no-second-response behavior while queued.
+func (h *handler) executionContext(request context.Context) (context.Context, func()) {
+	ctx, cancel := context.WithCancelCause(request)
+	stop := context.AfterFunc(h.opts.Context, func() { cancel(context.Cause(h.opts.Context)) })
+	return ctx, func() {
+		stop()
+		cancel(nil)
 	}
 }
 

@@ -3864,3 +3864,21 @@ A small OSM XML fixture and handler tests cover all decoding forms and
 precedence, selected formats, diagnostics, admission status, transaction
 lifecycle and corruption, selected-document runtime closure, streaming, and
 write failures. There are no new deliberate behavior differences.
+
+## Overpass server binary — done (2026-08-30)
+
+Ticket 023 of `.wayfinder/map-001-query-server.md`. The new
+`cmd/overpass-server` opens one existing read-only bbolt database before it
+listens, mounts only `/api/interpreter`, and configures request-read,
+keep-alive, and refreshable write-idle limits from command flags. It holds one
+database handle until normal shutdown and does not reload a replaced path.
+
+The command uses the interpreter admission and execution policy unchanged. On
+the first termination signal it stops new connections and drains work. After
+the graceful period it cancels query contexts, then forces connections closed
+after the cancellation period. A second signal cancels and closes connections
+immediately. Database close waits after normal and cooperative shutdown,
+after request transactions close. Only a non-cooperative forced-close path leaves a blocked
+close for process exit, which reclaims the read-only mapping.
+`http.Server.WriteTimeout` remains unset: interpreter refreshes its write-idle
+deadline for each write, so response progress has no total deadline.
