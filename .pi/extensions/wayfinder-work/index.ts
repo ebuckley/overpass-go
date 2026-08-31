@@ -134,10 +134,10 @@ wrong.`;
 type TicketKind = "build" | "research" | "grilling";
 
 const defaultModelByRole: Record<AgentRole, string> = {
-	implement: "gpt-5.6-terra",
-	review: "gpt-5.6-terra",
-	research: "gpt-5.6-sol",
-	grilling: "gpt-5.6-sol",
+	implement: "openai-codex/gpt-5.6-terra",
+	review: "openai-codex/gpt-5.6-terra",
+	research: "openai-codex/gpt-5.6-sol",
+	grilling: "openai-codex/gpt-5.6-sol",
 };
 
 function modelForRole(role: AgentRole, override?: string): string {
@@ -394,7 +394,7 @@ const WayfinderWorkParams = Type.Object({
 	map: Type.Optional(
 		Type.String({ description: "Map reference or path, such as @.wayfinder/map-010-nz-ingest.md. Use it alone to select its frontier ticket." }),
 	),
-	model: Type.Optional(Type.String({ description: "Model to use for every Herdr agent in this ticket flow. By default: Sol for grilling and research; Terra for implementation and review." })),
+	model: Type.Optional(Type.String({ description: "Provider-qualified model to use for every Herdr agent in this ticket flow. By default: OpenAI Codex Sol for grilling and research; OpenAI Codex Terra for implementation and review." })),
 });
 
 export default function (pi: ExtensionAPI) {

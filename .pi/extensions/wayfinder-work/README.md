@@ -13,9 +13,11 @@ Other wayfinder ticket types are not supported yet.
 
 ## Models
 
-By default, grilling and research agents use `gpt-5.6-sol`. Implementation and
-review agents use `gpt-5.6-terra`. The `model` field on the `wayfinder_work`
-tool overrides the default for every agent in that one flow.
+By default, grilling and research agents use `openai-codex/gpt-5.6-sol`.
+Implementation and review agents use `openai-codex/gpt-5.6-terra`. The
+provider-qualified names prevent Pi from selecting an OpenRouter model with
+the same model ID. The `model` field on the `wayfinder_work` tool overrides the
+default for every agent in that one flow.
 
 ## Requirements
 
