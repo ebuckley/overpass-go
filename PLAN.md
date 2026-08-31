@@ -3842,3 +3842,25 @@ statement. Its quota remarks therefore use `"resource_manager"` at line 0 and
 say how many elements are needed. C++ `web_query.cc:171-180` names the actual
 statement and line and reports required MB of RAM. Timeout remarks otherwise
 keep the C++ sentence form and report elapsed whole seconds.
+
+## Interpreter HTTP handler — done (2026-08-30)
+
+Ticket 022 of `.wayfinder/map-001-query-server.md`. The new `interpreter`
+package supplies `New(*boltstore.DB, Options) http.Handler` for one mounted
+interpreter endpoint. It bounds request preparation at `MaxConcurrent +
+MaxQueued`, decodes GET, form, and raw QL/XML input with the C++ GET-over-body
+rule, prepares once, and streams the query-selected XML or JSON document from
+one read transaction per admitted request. Its execution gate gives full
+queues 429 and queue waits 504; invalid input remains 400 and transaction
+start failures remain 500. Query failures after selected output begins remain
+200 with the engine's closed selected document.
+
+The handler sets exact selected content types, conditional CORS headers, HEAD,
+OPTIONS, JSONP validation (from either query string or form body), and a
+refreshed write deadline when the underlying HTTP writer supports it.
+Pre-output errors use the C++ XHTML document shape from `basic_formats.cc`,
+including its doctype, language attributes, meta element, and error framing.
+A small OSM XML fixture and handler tests cover all decoding forms and
+precedence, selected formats, diagnostics, admission status, transaction
+lifecycle and corruption, selected-document runtime closure, streaming, and
+write failures. There are no new deliberate behavior differences.

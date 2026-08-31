@@ -100,6 +100,8 @@ at the public instance over the same data.
 
 - [Finalize streamed engine output before its footer](tickets/021-engine-streaming-finalization-and-error-parity.md): Added pre-footer transaction error checking for streamed XML and JSON output. Caught execution errors now use C++ `runtime error: ` framing. Resource quota remarks use the C++ sentence structure, with tests for error precedence and document closure.
 
+- [Build the interpreter HTTP handler](tickets/022-interpreter-http-handler.md): Implemented the `interpreter` HTTP handler with bounded preparation and execution admission, request decoding, streamed selected XML/JSON output, XHTML pre-output errors, CORS, HEAD, OPTIONS, JSONP, and transaction lifecycle handling. Fixed empty POST diagnostics and added post-output cancellation and deadline closure tests.
+
 ## Not yet specified
 
 - **`/api/status`, `/api/kill_my_queries`, `/api/timestamp`, `/api/map`.**
