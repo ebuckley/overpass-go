@@ -9,3 +9,6 @@
 # Scratch worktrees an agent session creates. They are checkouts of this
 # same repository, not content of it.
 .claude/worktrees/
+
+nz.osm.pbf
+nz.osm.pbf.db

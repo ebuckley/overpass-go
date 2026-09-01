@@ -83,11 +83,15 @@ func fixturePBF() []byte {
 	return out
 }
 
-// buildHeaderBlock is the HeaderBlock message: only field 32, the
-// replication timestamp. The other header fields are not needed for the
-// fixture.
+// buildHeaderBlock is the HeaderBlock message used by the fixture.
 func buildHeaderBlock() []byte {
 	var h []byte
+	var bbox []byte
+	bbox = putVarintField(bbox, 1, zigzag(-174_780_000_000))
+	bbox = putVarintField(bbox, 2, zigzag(174_790_000_000))
+	bbox = putVarintField(bbox, 3, zigzag(-41_290_000_000))
+	bbox = putVarintField(bbox, 4, zigzag(-41_310_000_000))
+	h = putBytesField(h, 1, bbox)
 	h = putVarintField(h, 32, replicationTS)
 	return h
 }
@@ -435,8 +439,24 @@ func formatID(id datatypes.ObjectID) string {
 // TestReadReturnsOSMBase pins the header's replication timestamp becoming
 // the <meta osm_base> stamp, as peekOSMBase does on the XML path.
 func TestReadReturnsOSMBase(t *testing.T) {
+	base, err := HeaderTimestamp(bytes.NewReader(fixturePBF()))
+	if err != nil {
+		t.Fatalf("reading PBF header: %v", err)
+	}
+	if base != "2026-08-27T20:21:06Z" {
+		t.Fatalf("header osm_base = %q, want 2026-08-27T20:21:06Z", base)
+	}
+	header, err := ReadHeader(bytes.NewReader(fixturePBF()))
+	if err != nil {
+		t.Fatalf("reading PBF header info: %v", err)
+	}
+	wantBBox := HeaderBBox{South: -41_310_000_000, West: -174_780_000_000, North: -41_290_000_000, East: 174_790_000_000}
+	if header.BBox == nil || *header.BBox != wantBBox {
+		t.Fatalf("header bbox = %#v, want %#v", header.BBox, wantBBox)
+	}
+
 	tx := store.NewMemTransaction()
-	base, err := Read(bytes.NewReader(fixturePBF()), tx)
+	base, err = Read(bytes.NewReader(fixturePBF()), tx)
 	if err != nil {
 		t.Fatalf("reading PBF: %v", err)
 	}

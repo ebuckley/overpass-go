@@ -3882,3 +3882,21 @@ after request transactions close. Only a non-cooperative forced-close path leave
 close for process exit, which reclaims the read-only mapping.
 `http.Server.WriteTimeout` remains unset: interpreter refreshes its write-idle
 deadline for each write, so response progress has no total deadline.
+
+## Overpass live differential command — done (2026-08-30)
+
+Ticket 024 of `.wayfinder/map-001-query-server.md`. `cmd/overpass-diff` is an
+explicit manual gate. It reads a checked-in frozen-data and query manifest,
+checks PBF bytes, SHA-256, exact header bounding box, header timestamp, local
+`osm_base`, and streamed sentinel presence before it sends any request to the
+public interpreter. It
+runs cases in order, compares status and content type before structural XML or
+JSON values, checks all remaining fields after it ignores each exact approved
+path, and writes raw, normalized, machine-readable, and human-readable
+artifacts for the first strict difference and every known absence. Public
+network and admission faults are `INFRASTRUCTURE_FAILURE`; failed identity is
+`DATA_MISMATCH`; unmatched strict documents are `IMPLEMENTATION_DIFFERENCE`;
+exact field paths and named result-level probes are visible `KNOWN_ABSENCE`
+warnings. The manifest records `data` as the required local-PBF path parameter
+and includes downward recursion from both ways and relations. The command is
+not a Go test and no ordinary build or test starts network work.

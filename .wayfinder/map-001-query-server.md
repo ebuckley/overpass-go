@@ -104,6 +104,8 @@ at the public instance over the same data.
 
 - [Build the overpass server binary](tickets/023-overpass-server-binary.md): Implemented the `overpass-server` command lifecycle and corrected database shutdown ownership. Normal and cooperative shutdown now wait for request transactions before database close; only forced shutdown leaves a blocked close in the background.
 
+- [Build the Overpass live differential command](tickets/024-overpass-live-differential.md): Added the manual `overpass-diff` gate with frozen-data preflight, sequential local and public comparisons, strict structural checks, narrow known-absence rules, and complete failure artifacts.
+
 ## Not yet specified
 
 - **`/api/status`, `/api/kill_my_queries`, `/api/timestamp`, `/api/map`.**

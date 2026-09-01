@@ -26,9 +26,11 @@
 // extract's own stamp. Read returns it as the <meta osm_base> stamp, which
 // is the exact analogue of peekOSMBase on the XML path, and for the same
 // stated reason: a document made here and a document made by a public
-// instance are then comparable. Field 5, Sort.Type_then_ID, is the file's
-// own claim that it ascends; the reader does not need it (the writer's
-// ordering hint pays on it automatically), so it is read and ignored.
+// instance are then comparable. ReadHeader also preserves HeaderBBox in
+// nanodegrees for callers that verify frozen extract identity. Field 5,
+// Sort.Type_then_ID, is the file's own claim that it ascends; the reader does
+// not need it (the writer's ordering hint pays on it automatically), so it is
+// read and ignored.
 //
 // # What it drops
 //
@@ -91,6 +93,48 @@ func Is(r *bufio.Reader) bool {
 	}
 	blobType, _, err := readBlobHeader(bufio.NewReader(bytes.NewReader(head)))
 	return err == nil && blobType == "OSMHeader"
+}
+
+// HeaderBBox is an OSM PBF HeaderBlock bounding box in nanodegrees.
+// Integer coordinates preserve the exact values in the PBF header.
+type HeaderBBox struct {
+	South, West, North, East int64
+}
+
+// HeaderInfo is the identity data in the first OSMHeader block. BBox is nil
+// when the header has no bounding box.
+type HeaderInfo struct {
+	OSMBase string
+	BBox    *HeaderBBox
+}
+
+// ReadHeader reads the first OSMHeader block. It does not read OSMData blocks.
+func ReadHeader(r io.Reader) (HeaderInfo, error) {
+	br := bufio.NewReader(r)
+	blobType, dataSize, err := readBlobHeader(br)
+	if err != nil {
+		return HeaderInfo{}, err
+	}
+	if blobType != "OSMHeader" {
+		return HeaderInfo{}, errors.New("pbf: first blob is not OSMHeader")
+	}
+	blob, err := readBlob(br, dataSize)
+	if err != nil {
+		return HeaderInfo{}, err
+	}
+	data, err := inflate(blob)
+	if err != nil {
+		return HeaderInfo{}, err
+	}
+	return parseHeaderInfo(data)
+}
+
+// HeaderTimestamp reads the first OSMHeader block and returns its
+// osmosis_replication_timestamp as an RFC 3339 osm_base value. It does not
+// read OSMData blocks.
+func HeaderTimestamp(r io.Reader) (string, error) {
+	header, err := ReadHeader(r)
+	return header.OSMBase, err
 }
 
 // Read reads an OSM PBF file from r into sink, one element at a time, and
@@ -293,32 +337,89 @@ func inflate(blob []byte) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-// parseHeader reads the osmosis_replication_timestamp out of a HeaderBlock
-// and formats it the way peekOSMBase formats the XML stamp. The other header
-// fields — the bbox, the feature lists, the sort order — are read and
-// ignored.
+// parseHeader reads the osmosis_replication_timestamp out of a HeaderBlock.
 func parseHeader(data []byte) (string, error) {
-	var osmBase string
+	header, err := parseHeaderInfo(data)
+	return header.OSMBase, err
+}
+
+// parseHeaderInfo reads the identity fields from a HeaderBlock and formats
+// its timestamp the way peekOSMBase formats the XML stamp.
+func parseHeaderInfo(data []byte) (HeaderInfo, error) {
+	var header HeaderInfo
 	m := &msg{data: data}
 	for {
 		num, wire, err := m.next()
 		if err == io.EOF {
-			return osmBase, nil
+			return header, nil
 		}
 		if err != nil {
-			return "", err
+			return HeaderInfo{}, err
 		}
 		switch {
+		case num == 1 && wire == 2: // bbox
+			data, err := m.bytesField()
+			if err != nil {
+				return HeaderInfo{}, err
+			}
+			bbox, err := parseHeaderBBox(data)
+			if err != nil {
+				return HeaderInfo{}, err
+			}
+			header.BBox = &bbox
 		case num == 32 && wire == 0: // osmosis_replication_timestamp
 			v, err := m.varintField()
 			if err != nil {
-				return "", err
+				return HeaderInfo{}, err
 			}
-			osmBase = time.Unix(int64(v), 0).UTC().Format(time.RFC3339)
+			header.OSMBase = time.Unix(int64(v), 0).UTC().Format(time.RFC3339)
 		default:
 			if err := m.skip(wire); err != nil {
-				return "", err
+				return HeaderInfo{}, err
 			}
+		}
+	}
+}
+
+// parseHeaderBBox reads HeaderBBox's required sint64 fields. The file format
+// stores them in nanodegrees, so no floating-point conversion occurs here.
+func parseHeaderBBox(data []byte) (HeaderBBox, error) {
+	var bbox HeaderBBox
+	var have [4]bool
+	m := &msg{data: data}
+	for {
+		num, wire, err := m.next()
+		if err == io.EOF {
+			for _, ok := range have {
+				if !ok {
+					return HeaderBBox{}, errors.New("pbf: incomplete header bbox")
+				}
+			}
+			return bbox, nil
+		}
+		if err != nil {
+			return HeaderBBox{}, err
+		}
+		if wire != 0 || num < 1 || num > 4 {
+			if err := m.skip(wire); err != nil {
+				return HeaderBBox{}, err
+			}
+			continue
+		}
+		v, err := m.varintField()
+		if err != nil {
+			return HeaderBBox{}, err
+		}
+		coordinate := zigzag64(v)
+		switch num {
+		case 1:
+			bbox.West, have[0] = coordinate, true
+		case 2:
+			bbox.East, have[1] = coordinate, true
+		case 3:
+			bbox.North, have[2] = coordinate, true
+		case 4:
+			bbox.South, have[3] = coordinate, true
 		}
 	}
 }

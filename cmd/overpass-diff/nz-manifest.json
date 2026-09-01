@@ -1,0 +1,280 @@
+{
+  "name": "Geofabrik New Zealand 2026-08-27 frozen extract",
+  "data": {
+    "path_parameter": "data",
+    "bytes": 402091726,
+    "sha256": "71ac093282ad1d094a4a97bea8dd2ed7757ed5c93964bd4d137c6d85ba38abf6",
+    "osm_base": "2026-08-27T20:21:06Z",
+    "boundary": "-56.752675,-179.989019,-28.487996,179.999900"
+  },
+  "sentinels": [
+    {
+      "type": "node",
+      "id": 269299577,
+      "parents": [
+        {
+          "type": "way",
+          "id": 30536998
+        }
+      ]
+    },
+    {
+      "type": "way",
+      "id": 30536998,
+      "parents": [
+        {
+          "type": "relation",
+          "id": 278211
+        }
+      ]
+    },
+    {
+      "type": "relation",
+      "id": 278211,
+      "parents": []
+    }
+  ],
+  "cases": [
+    {
+      "name": "node-tag-bbox-xml",
+      "labels": [
+        "node",
+        "bbox",
+        "body",
+        "xml"
+      ],
+      "language": "ql",
+      "format": "xml",
+      "comparison": "strict",
+      "query": "[date:\"2026-08-27T20:21:06Z\"][out:xml];node[place](-41.31,174.76,-41.29,174.79);out body;",
+      "volatile_paths": [
+        "/attrs/|generator"
+      ],
+      "known_absence_paths": [
+        "/children/1/attrs/|areas"
+      ]
+    },
+    {
+      "name": "node-tag-bbox-json",
+      "labels": [
+        "node",
+        "bbox",
+        "body",
+        "json",
+        "xml-json-pair"
+      ],
+      "language": "ql",
+      "format": "json",
+      "comparison": "strict",
+      "query": "[date:\"2026-08-27T20:21:06Z\"][out:json];node[place](-41.31,174.76,-41.29,174.79);out body;",
+      "volatile_paths": [
+        "/generator"
+      ],
+      "known_absence_paths": [
+        "/osm3s/timestamp_areas_base"
+      ]
+    },
+    {
+      "name": "way-regex-negation",
+      "labels": [
+        "way",
+        "regex",
+        "negation",
+        "ids"
+      ],
+      "language": "ql",
+      "format": "xml",
+      "comparison": "strict",
+      "query": "[date:\"2026-08-27T20:21:06Z\"][out:xml];way[highway~\"^(primary|secondary)$\"][name!~\"^$\"](-41.31,174.76,-41.29,174.79);out ids;",
+      "known_absence_paths": [
+        "/children/1/attrs/|areas"
+      ]
+    },
+    {
+      "name": "relation-tag",
+      "labels": [
+        "relation",
+        "body"
+      ],
+      "language": "ql",
+      "format": "xml",
+      "comparison": "strict",
+      "query": "[date:\"2026-08-27T20:21:06Z\"][out:xml];relation[type=route](-41.31,174.76,-41.29,174.79);out body;",
+      "known_absence_paths": [
+        "/children/1/attrs/|areas"
+      ]
+    },
+    {
+      "name": "nwr-global-bbox",
+      "labels": [
+        "nwr",
+        "global-bbox",
+        "count"
+      ],
+      "language": "ql",
+      "format": "xml",
+      "comparison": "strict",
+      "query": "[date:\"2026-08-27T20:21:06Z\"][bbox:-41.31,174.76,-41.29,174.79][out:xml];nwr[amenity];out count;",
+      "known_absence_paths": [
+        "/children/1/attrs/|areas"
+      ]
+    },
+    {
+      "name": "downward-recurse-way",
+      "labels": [
+        "downward-recursion",
+        "way",
+        "geom"
+      ],
+      "language": "ql",
+      "format": "xml",
+      "comparison": "strict",
+      "query": "[date:\"2026-08-27T20:21:06Z\"][out:xml];way(30536998);>;out geom;",
+      "known_absence_paths": [
+        "/children/1/attrs/|areas"
+      ]
+    },
+    {
+      "name": "downward-recurse-relation",
+      "labels": [
+        "downward-recursion",
+        "relation",
+        "geom"
+      ],
+      "language": "ql",
+      "format": "xml",
+      "comparison": "strict",
+      "query": "[date:\"2026-08-27T20:21:06Z\"][out:xml];relation(278211);>;out geom;",
+      "known_absence_paths": [
+        "/children/1/attrs/|areas"
+      ]
+    },
+    {
+      "name": "upward-recurse",
+      "labels": [
+        "upward-recursion",
+        "body"
+      ],
+      "language": "ql",
+      "format": "xml",
+      "comparison": "strict",
+      "query": "[date:\"2026-08-27T20:21:06Z\"][out:xml];node(269299577);<;out body;",
+      "known_absence_paths": [
+        "/children/1/attrs/|areas"
+      ]
+    },
+    {
+      "name": "around",
+      "labels": [
+        "around",
+        "center"
+      ],
+      "language": "ql",
+      "format": "xml",
+      "comparison": "strict",
+      "query": "[date:\"2026-08-27T20:21:06Z\"][out:xml];way(around:100,-41.30,174.78);out center;",
+      "known_absence_paths": [
+        "/children/1/attrs/|areas"
+      ]
+    },
+    {
+      "name": "poly",
+      "labels": [
+        "poly",
+        "bb"
+      ],
+      "language": "ql",
+      "format": "xml",
+      "comparison": "strict",
+      "query": "[date:\"2026-08-27T20:21:06Z\"][out:xml];node(poly:\"-41.31 174.76 -41.31 174.79 -41.29 174.79 -41.29 174.76\");out body;",
+      "known_absence_paths": [
+        "/children/1/attrs/|areas"
+      ]
+    },
+    {
+      "name": "way-output-bounds",
+      "labels": [
+        "way",
+        "bb"
+      ],
+      "language": "ql",
+      "format": "xml",
+      "comparison": "strict",
+      "query": "[date:\"2026-08-27T20:21:06Z\"][out:xml];way(30536998);out bb;",
+      "known_absence_paths": [
+        "/children/1/attrs/|areas"
+      ]
+    },
+    {
+      "name": "union-difference",
+      "labels": [
+        "union",
+        "difference",
+        "block"
+      ],
+      "language": "ql",
+      "format": "xml",
+      "comparison": "strict",
+      "query": "[date:\"2026-08-27T20:21:06Z\"][out:xml];(node[amenity](-41.31,174.76,-41.29,174.79);-node[amenity=bench](-41.31,174.76,-41.29,174.79););out body;",
+      "known_absence_paths": [
+        "/children/1/attrs/|areas"
+      ]
+    },
+    {
+      "name": "ql-xml-equivalent",
+      "labels": [
+        "xml-parser",
+        "ql-xml-equivalent"
+      ],
+      "language": "xml",
+      "format": "xml",
+      "comparison": "strict",
+      "query": "<osm-script date=\"2026-08-27T20:21:06Z\" output=\"xml\"><query type=\"node\"><has-kv k=\"place\"/><bbox-query s=\"-41.31\" w=\"174.76\" n=\"-41.29\" e=\"174.79\"/></query><print mode=\"body\"/></osm-script>",
+      "known_absence_paths": [
+        "/children/1/attrs/|areas"
+      ]
+    },
+    {
+      "name": "metadata",
+      "labels": [
+        "metadata",
+        "known-absence"
+      ],
+      "language": "ql",
+      "format": "xml",
+      "comparison": "strict",
+      "known_absence_paths": [
+        "/children/2/attrs/|changeset",
+        "/children/2/attrs/|uid",
+        "/children/1/attrs/|areas"
+      ],
+      "query": "[date:\"2026-08-27T20:21:06Z\"][out:xml];node(269299577);out meta;"
+    },
+    {
+      "name": "history",
+      "labels": [
+        "history",
+        "known-absence"
+      ],
+      "language": "ql",
+      "format": "xml",
+      "comparison": "strict",
+      "known_absence_probe": true,
+      "known_absence_result_path": "/children/2",
+      "query": "[date:\"2026-08-27T20:21:06Z\"][out:xml];retro(\"2020-01-01T00:00:00Z\"){node(269299577);out meta;};"
+    },
+    {
+      "name": "prepared-area",
+      "labels": [
+        "prepared-area",
+        "known-absence"
+      ],
+      "language": "ql",
+      "format": "xml",
+      "comparison": "strict",
+      "known_absence_probe": true,
+      "known_absence_result_path": "/children/2",
+      "query": "[date:\"2026-08-27T20:21:06Z\"][out:xml];area[name];out;"
+    }
+  ]
+}
