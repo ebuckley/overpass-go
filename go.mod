@@ -1,6 +1,6 @@
 module overpass-go
 
-go 1.25.5
+go 1.26.7
 
 require go.etcd.io/bbolt v1.5.0
 

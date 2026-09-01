@@ -24,15 +24,14 @@ Read these sources before you change behavior:
 ## Commands
 
 ```sh
-go build ./...
-go vet ./...
-go test ./...
+./ci.sh
 go test ./ql/ -run TestColonShape
 go test ./engine/
 ```
 
-Finish each phase with build, vet, and all tests clean. There is no separate
-linter or build script.
+Use targeted tests while you work. Finish each phase with `./ci.sh` clean. The
+script runs build, vet, all tests, and the repository-wide coverage gate. On a
+failure, read the reported log in `.ci/` if the printed log tail is not enough.
 
 ## Architecture
 

@@ -1,4 +1,5 @@
 /bin/
+/.ci/
 *.test
 *.out
 
