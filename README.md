@@ -18,6 +18,26 @@ curl -X POST \
   http://localhost:8080/api/interpreter
 ```
 
+## Overpy acceptance
+
+This manual acceptance check uses only the local server. It does not run from
+Go tests. Build a database from the checked-in interpreter fixture, start the
+server in a separate terminal, then run the pinned client:
+
+```sh
+go run ./cmd/overpass -data interpreter/testdata/small.osm -index /tmp/overpy-small.db
+go run ./cmd/overpass-server -data /tmp/overpy-small.db -listen 127.0.0.1:8080
+
+python3 -m venv /tmp/overpy-acceptance-venv
+/tmp/overpy-acceptance-venv/bin/python -m pip install -r acceptance/overpy/requirements.txt
+/tmp/overpy-acceptance-venv/bin/python acceptance/overpy/run.py
+```
+
+The final command sends JSON and XML queries to
+`http://127.0.0.1:8080/api/interpreter`. Use `--url` to select another local
+server address. Dependency installation can use a package cache or other
+local package source; the runner contacts only the server URL.
+
 ## Live differential
 
 Run the local server with the frozen database before this command. The command

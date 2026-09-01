@@ -3900,3 +3900,14 @@ exact field paths and named result-level probes are visible `KNOWN_ABSENCE`
 warnings. The manifest records `data` as the required local-PBF path parameter
 and includes downward recursion from both ways and relations. The command is
 not a Go test and no ordinary build or test starts network work.
+
+## Pinned Overpy acceptance runner — done (2026-08-30)
+
+Ticket 025 of `.wayfinder/map-001-query-server.md`. The explicit
+`acceptance/overpy/run.py` manual gate uses exactly `overpy==0.7` against a
+separately started local `overpass-server`. It queries a database built from
+the checked-in interpreter fixture. The JSON case checks a selected bounded
+way, its tags, ordered node references, and node coordinates after Overpy
+parsing, including downward recursion. The XML case checks a selected node
+through the same client. Normal Go build and test commands do not install
+Python or run this gate.

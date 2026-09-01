@@ -106,6 +106,8 @@ at the public instance over the same data.
 
 - [Build the Overpass live differential command](tickets/024-overpass-live-differential.md): Added the manual `overpass-diff` gate with frozen-data preflight, sequential local and public comparisons, strict structural checks, narrow known-absence rules, and complete failure artifacts.
 
+- [Build the pinned Overpy acceptance runner](tickets/025-overpy-acceptance-runner.md): Added an explicit, pinned Overpy 0.7 acceptance runner. It checks the fixture way JSON response, recursion node order and coordinates, plus an XML node response through a separately started local server.
+
 ## Not yet specified
 
 - **`/api/status`, `/api/kill_my_queries`, `/api/timestamp`, `/api/map`.**
