@@ -61,10 +61,12 @@ Run the complete local CI gate with one command:
 ./ci.sh
 ```
 
-The script builds, vets, and tests all packages. It measures repository-wide
-statement coverage and requires at least 85%. Successful steps produce one
-summary line. A failed step prints the end of its log. Complete logs and the
-coverage profile are in `.ci/`.
+The script builds, vets, lints, and tests all packages. It runs the pinned
+golangci-lint v2.13.2 suite for duplication, function length, and
+maintainability. Go downloads the pinned linter on the first run. The script
+measures repository-wide statement coverage and requires
+at least 85%. Successful steps produce one summary line. A failed step prints
+the end of its log. Complete logs and the coverage profile are in `.ci/`.
 
 Use `CI_COVERAGE_MIN` only to test a proposed coverage threshold. Do not lower
 the normal gate to make a change pass.

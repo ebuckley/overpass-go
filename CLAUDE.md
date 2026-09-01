@@ -30,8 +30,9 @@ go test ./engine/
 ```
 
 Use targeted tests while you work. Finish each phase with `./ci.sh` clean. The
-script runs build, vet, all tests, and the repository-wide coverage gate. On a
-failure, read the reported log in `.ci/` if the printed log tail is not enough.
+script runs build, vet, golangci-lint, all tests, and the repository-wide
+coverage gate. On a failure, read the reported log in `.ci/` if the printed log
+tail is not enough.
 
 ## Architecture
 

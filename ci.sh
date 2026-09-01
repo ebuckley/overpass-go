@@ -9,6 +9,7 @@ readonly COVERAGE_REPORT="$ARTIFACT_DIR/coverage.txt"
 readonly COVERAGE_MIN="${CI_COVERAGE_MIN:-85.0}"
 readonly FAILURE_LINES="${CI_FAILURE_LINES:-200}"
 readonly GO="${GO:-go}"
+readonly GOLANGCI_LINT="github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.13.2"
 
 unexpected_error() {
 	local status=$?
@@ -66,6 +67,7 @@ printf 'CI: artifacts=%s coverage-min=%s%%\n' "$ARTIFACT_DIR" "$COVERAGE_MIN"
 
 run_step build "$GO" build ./...
 run_step vet "$GO" vet ./...
+run_step lint "$GO" run "$GOLANGCI_LINT" run ./...
 run_step test "$GO" test ./... -coverpkg=./... -covermode=atomic -coverprofile="$COVERAGE_PROFILE"
 run_step coverage-report "$GO" tool cover -func="$COVERAGE_PROFILE"
 
