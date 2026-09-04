@@ -3924,6 +3924,33 @@ metadata transaction writes the node completion marker and count. Ways and
 relations still scan because parent postings are deferred. ADR 0001 records
 the storage decision.
 
+## Format-3 quadtile read optimizations — done (2026-09-04)
+
+The no-schema slices in `docs/plans/quadtile-optimizations.md` now reuse one
+posting cursor across ordered ranges, reuse one primary cursor across indexed
+node IDs, decode coordinates before allocating user and tag fields, reject
+border-tile false positives with the exact predicate owned by package `geo`,
+and avoid a second candidate-ID clone and sort. The public `store.Selection`
+seam and format version 3 are unchanged. Fixed before/after real-data runs
+improved an empty-ocean query 2.1 times and a Wellington CBD query 1.4 times.
+Prefix counts remained deferred because they change the persisted format.
+
+## Format-4 record-valued node postings — implemented (2026-09-04)
+
+The Bolt `nodes_by_quadtile` bucket now stores the encoded node as its value,
+not an empty posting. Spatial reads sort record references by node ID and
+decode them directly, so they do not perform one ID-keyed bucket lookup per
+candidate. The ID-keyed `nodes` bucket remains the source for `NodeByID` and
+ascending full scans. The writer still buffers only fixed 12-byte posting
+keys, then copies values from the primary bucket while it writes the sorted
+index. Format version 4 requires a rebuild. Unit, store conformance, and engine
+tests pass.
+
+Fixed NZ measurements found 15-20% lower populated-city query time, 18-20%
+higher broad-NZ query time, 56.3% higher ingestion time, 9.8% higher peak RSS,
+and 22.6% larger storage than format 3. The gain is below the plan's 1.5 to 2
+times hypothesis and is not uniform. A format-4 CPU profile remains pending.
+
 ## Pinned Overpy acceptance runner — done (2026-08-30)
 
 Ticket 025 of `.wayfinder/map-001-query-server.md`. The explicit

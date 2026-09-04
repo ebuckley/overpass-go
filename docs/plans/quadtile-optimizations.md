@@ -67,6 +67,42 @@ ranges use about 73% of its CPU; `quadtile.CalcRanges` uses about 14%. The New
 Zealand bbox compiles to 5,570 ranges and can traverse millions of postings
 before the current work budget selects a full scan.
 
+## No-schema optimization result (2026-09-04)
+
+The optimizations that keep format 3 unchanged are complete:
+
+1. Posting traversal now carries one cursor position across ordered ranges. It
+   seeks only when the retained key is before the next range and does not
+   restart after cursor exhaustion.
+2. Indexed node reads reuse one primary-bucket cursor instead of creating one
+   bbolt cursor for each ID.
+3. The Bolt-private indexed path decodes the coordinate prefix first and calls
+   `geo.BboxMatches` before it decodes allocating user and tag fields. The
+   exact rule stays in `geo`; the store interface did not change.
+4. The private path consumes the already sorted, compacted posting IDs without
+   cloning and sorting them again.
+
+The fixed real-data harness used one open transaction and one prepared query,
+discarded output, ran two warm-ups, and took the median of ten runs. With the
+same database and query in each before/after pair:
+
+| Query | Before | After | Result |
+|---|---:|---:|---:|
+| Empty ocean | 81.2 us | 38.9 us | 2.1 times faster |
+| Wellington CBD | 99.7 ms | 70.7 ms | 1.4 times faster |
+
+These supplemental values use the implementation harness without output
+serialization, so they must not replace the original baseline table. The
+synthetic boundary-heavy `BenchmarkNodesSmallBox` median improved from 208 us,
+88,608 B, and 325 allocations to 48.8 us, 71,464 B, and 34 allocations. The
+coordinate-prefix decoder itself has zero allocations.
+
+At this stage, prefix counts and record-valued postings were not implemented
+because both change the persisted database structure. Tag interning and a
+replacement sort were not attempted: the profile gives sorting only about 3
+percent, while interning adds retained-memory risk. Reprofile before doing
+more CPU work.
+
 ## Optimization slices
 
 ### 1. Reuse one posting cursor across ordered ranges
@@ -130,23 +166,59 @@ Acceptance:
 - allocation profiles improve on a case with many border-tile false positives;
 - `./ci.sh` passes.
 
-### 4. Evaluate records in the node posting bucket
+### 4. Evaluate records in the node posting bucket — implementation complete
 
-Prototype this node-only layout:
+Format 4 implements this node-only layout:
 
 ```text
 nodes_by_quadtile: quadtile(4) || node ID(8) -> encoded node record
 ```
 
-Keep the ID-keyed `nodes` bucket for `NodeByID`. Traverse spatial records
-sequentially, restore ascending ID order, and then decode or yield without a
-primary bucket lookup.
+The ID-keyed `nodes` bucket remains the source for `NodeByID` and ascending
+full scans. Spatial reads collect record references from the quadtile bucket,
+restore ascending ID order, remove duplicate IDs, and decode directly from
+those records without a primary-bucket lookup. The writer buffers only the
+fixed 12-byte posting keys. After it sorts those keys, it copies each value
+from the ID-keyed bucket into the quadtile bucket. Thus, ingestion does not
+retain a second variable-size node record in heap memory.
 
 This duplicates node records, but each node has exactly one quadtile posting.
-Do not apply this design automatically to ways or relations, which can have
-different posting and geometry costs.
+The design does not apply to ways or relations, which can have different
+posting and geometry costs. Format 4 has a new ADR because the persisted
+record duplication and rebuild requirement are durable trade-offs.
 
-This is a format change. Record a new ADR only if measurements select it.
+#### Format-4 record-posting result (2026-09-05)
+
+The format-3 and format-4 databases were rebuilt from the same `nz.osm.pbf`
+on the same machine. `/usr/bin/time -v` measured the complete ingestion:
+
+| Format | Ingestion | Peak RSS | Database size |
+|---|---:|---:|---:|
+| 3, empty postings | 2m43.7s | 5,963,992 KiB | 7,515,893,760 bytes |
+| 4, encoded-node postings | 4m15.9s | 6,547,816 KiB | 9,217,372,160 bytes |
+| Change | 56.3% slower | 9.8% larger | 22.6% larger |
+
+The query harness used one open read transaction per database. It streamed
+nodes without retaining or serializing the result, applied the exact
+`geo.BboxMatches` predicate, ran two warm-ups, and reported the upper median
+of ten timed runs. Format 3 used the completed no-schema reader described
+above. Both formats returned the same result count for every box.
+
+| Query and bbox `(south,west,north,east)` | Result | Format 3 | Format 4 | Change |
+|---|---:|---:|---:|---:|
+| Wellington CBD `(-41.31,174.75,-41.27,174.81)` | 261,863 | 82.0 ms | 67.0 ms | 1.22 times faster |
+| Wellington metro `(-41.45,174.60,-41.10,175.00)` | 2,345,272 | 578 ms | 489 ms | 1.18 times faster |
+| Christchurch `(-43.65,172.45,-43.40,172.80)` | 3,500,572 | 896 ms | 717 ms | 1.25 times faster |
+| Auckland `(-37.10,174.50,-36.65,175.00)` | 7,427,326 | 1.890 s | 1.527 s | 1.24 times faster |
+| Empty ocean `(-10,100,-9,101)` | 0 | 21.4 us | 21.7 us | no material change |
+| New Zealand `(-47.5,166,-34,179.5)` | 55,646,234 | 3.912 s | 4.708 s | 20.4% slower |
+
+Record-valued postings give populated city queries a 15-20% wall-time
+reduction. This is below the 1.5 to 2 times hypothesis. The broad full-scan
+case was 20.4% slower even though it reads the ID-keyed bucket; a second
+format-3-then-format-4 run confirmed an 18.5% regression. A CPU profile is
+needed before assigning a cause. The selective gain comes with substantial
+ingestion and storage costs, not a uniform speed increase.
 
 Acceptance for the prototype:
 

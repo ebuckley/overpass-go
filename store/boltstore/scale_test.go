@@ -439,7 +439,7 @@ func TestTheFiveCosts(t *testing.T) {
 //
 // A box which the seam refuses becomes All(), and a measurement of All()
 // under the name of a bbox would report the cell index as free while it did
-// nothing at all. A box past the bail-out of nodesInBbox would do the same
+// nothing at all. A box past the bail-out of nodeRecordsInBbox would do the same
 // the other way round.
 func TestTheCitySelectionIsSelective(t *testing.T) {
 	sel := citySelection()
@@ -450,11 +450,11 @@ func TestTheCitySelectionIsSelective(t *testing.T) {
 	// The share it should name, checked against the store the spike
 	// actually reads: a small one of the same generator.
 	tx := worldStore(t, 20000)
-	ids, ok := tx.nodesInBbox(*sel.Bbox)
+	records, ok := tx.nodeRecordsInBbox(*sel.Bbox)
 	if !ok {
 		t.Fatal("the city box gave up on the cell index: cost 3 would measure a full scan")
 	}
-	if len(ids)*4 > tx.nodeCount {
-		t.Errorf("the city box named %d of %d nodes, which is past the bail-out", len(ids), tx.nodeCount)
+	if len(records)*4 > tx.nodeCount {
+		t.Errorf("the city box named %d of %d nodes, which is past the bail-out", len(records), tx.nodeCount)
 	}
 }

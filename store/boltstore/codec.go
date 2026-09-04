@@ -82,6 +82,20 @@ func decodeNode(id datatypes.ObjectID, value []byte) (datatypes.NodeSkeleton, er
 	return n, nil
 }
 
+// decodeNodeCoordinates reads only the fixed prefix needed for a spatial
+// predicate. It does not reach the user or tags, so rejected candidates do
+// not allocate strings or a tag map.
+func decodeNodeCoordinates(id datatypes.ObjectID, value []byte) (float64, float64, error) {
+	r := reader{buf: value}
+	r.uvarint() // version
+	lat := math.Float64frombits(r.uint64())
+	lon := math.Float64frombits(r.uint64())
+	if r.err != nil {
+		return 0, 0, fmt.Errorf("decoding node %d: %w", id, r.err)
+	}
+	return lat, lon, nil
+}
+
 // encodeWay appends the value form of w to dst.
 func encodeWay(dst []byte, w datatypes.WaySkeleton) []byte {
 	dst = binary.AppendUvarint(dst, uint64(w.Version))

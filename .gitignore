@@ -12,4 +12,4 @@
 .claude/worktrees/
 
 nz.osm.pbf
-nz.osm.pbf.db
+nz.osm.pbf.*

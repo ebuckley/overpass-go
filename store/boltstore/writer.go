@@ -71,8 +71,12 @@ import (
 //     cost is:
 //
 //     nodes_by_quadtile 12 bytes per node
-//     way_by_node     16 bytes per node reference of a way
-//     rel_by_member   17 bytes per member of a relation
+//     way_by_node       16 bytes per node reference of a way
+//     rel_by_member     17 bytes per member of a relation
+//
+// The first number is only the buffered key. The encoded node record is
+// copied from the primary bucket when the sorted index is written, so the
+// writer does not retain a second variable-size node record in its heap.
 //
 // For New Zealand — 56.0 M nodes, 63.3 M way node references, about 0.5 M
 // relation members — that is about 0.63 GB, 0.95 GB and 0.01 GB. The
@@ -413,14 +417,15 @@ func (w *Writer) finish() {
 	// Each index is sorted and written, and its buffer is freed at once, so
 	// that the memory of one index is back before the next one is sorted.
 	for _, index := range []struct {
-		name []byte
-		buf  *recBuf
+		name        []byte
+		buf         *recBuf
+		nodeRecords bool
 	}{
-		{bucketNodesByQuadtile, w.quadNodes},
-		{bucketWayByNode, w.wayByNode},
-		{bucketRelByMember, w.relByMbr},
+		{bucketNodesByQuadtile, w.quadNodes, true},
+		{bucketWayByNode, w.wayByNode, false},
+		{bucketRelByMember, w.relByMbr, false},
 	} {
-		w.writeIndex(index.name, index.buf)
+		w.writeIndex(index.name, index.buf, index.nodeRecords)
 		index.buf.free()
 		if w.err != nil {
 			return
@@ -458,7 +463,7 @@ func (w *Writer) finish() {
 // stops FillPercent from helping — 3.6 times the time and 3.9 times the file
 // in the measurement recbuf.go quotes. Equal posting keys are compacted
 // before this loop, so they do not add write work.
-func (w *Writer) writeIndex(name []byte, buf *recBuf) {
+func (w *Writer) writeIndex(name []byte, buf *recBuf, nodeRecords bool) {
 	if buf.len() == 0 {
 		return
 	}
@@ -472,7 +477,19 @@ func (w *Writer) writeIndex(name []byte, buf *recBuf) {
 	bucket.FillPercent = 1.0
 
 	for i := 0; i < buf.len(); i++ {
-		if err := bucket.Put(buf.at(i), nil); err != nil {
+		key := buf.at(i)
+		var value []byte
+		if nodeRecords {
+			// The key buffer stays fixed-size. Copy the encoded record from
+			// the primary bucket only after keys are in quadtile order.
+			// This avoids retaining a second copy of every node during ingest.
+			value = w.nodes.Get(key[4:])
+			if value == nil {
+				w.fail(fmt.Errorf("node %d in the quadtile index has no primary record", binary.BigEndian.Uint64(key[4:])))
+				return
+			}
+		}
+		if err := bucket.Put(key, value); err != nil {
 			w.fail(err)
 			return
 		}

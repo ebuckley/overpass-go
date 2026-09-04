@@ -1,6 +1,7 @@
 package boltstore
 
 import (
+	"bytes"
 	"encoding/binary"
 	"path/filepath"
 	"slices"
@@ -11,15 +12,114 @@ import (
 	"overpass-go/datatypes"
 	"overpass-go/geo"
 	"overpass-go/geometry"
+	"overpass-go/quadtile"
 	"overpass-go/store"
 )
 
+func TestQuadtileBucketStoresNodeRecordAndPrimaryKeepsNode(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "nodes.db")
+	node := datatypes.NodeSkeleton{
+		ID: 7, Version: 3, Lat: 52.5, Lon: 13.4, Timestamp: 42,
+		User: "mapper", Tags: map[string]string{"amenity": "cafe"},
+	}
+	src := store.NewMemTransaction()
+	src.PutNode(node)
+	if err := Create(path, src, ""); err != nil {
+		t.Fatal(err)
+	}
+
+	raw, err := bbolt.Open(path, 0o644, &bbolt.Options{ReadOnly: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := raw.View(func(tx *bbolt.Tx) error {
+		primary := tx.Bucket(bucketNodes).Get(idKey(nil, node.ID))
+		posting := tx.Bucket(bucketNodesByQuadtile).Get(quadtileKey(nil,
+			uint32(quadtile.NodeIndexAt(node.Lat, node.Lon)), node.ID))
+		if len(posting) == 0 {
+			t.Fatal("the quadtile posting has no encoded node")
+		}
+		if !bytes.Equal(posting, primary) {
+			t.Fatal("the quadtile and ID-keyed buckets store different node records")
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := raw.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	db, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	tx, err := db.Read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Close()
+	if got, ok := tx.NodeByID(node.ID); !ok || got.ID != node.ID || got.Tags["amenity"] != "cafe" {
+		t.Fatalf("NodeByID returned %+v, ok=%v", got, ok)
+	}
+	if got := slices.Collect(tx.Nodes(store.All())); len(got) != 1 || got[0].ID != node.ID {
+		t.Fatalf("full node scan returned %+v", got)
+	}
+}
+
+func TestPostingCursorCarriesRangeBoundaryAndExhaustion(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "postings.db")
+	db, err := bbolt.Open(path, 0o644, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err := db.Update(func(tx *bbolt.Tx) error {
+		bucket, err := tx.CreateBucket(bucketNodesByQuadtile)
+		if err != nil {
+			return err
+		}
+		for _, posting := range []struct {
+			index uint32
+			id    datatypes.ObjectID
+		}{{1, 30}, {2, 20}, {5, 10}} {
+			value := encodeNode(nil, datatypes.NodeSkeleton{ID: posting.id})
+			if err := bucket.Put(quadtileKey(nil, posting.index, posting.id), value); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.View(func(tx *bbolt.Tx) error {
+		records, ok := collectPostingRecords(tx.Bucket(bucketNodesByQuadtile), []quadtile.NodeRange{
+			{Start: 1, End: 2},
+			{Start: 2, End: 3},
+			{Start: 5, End: 6},
+			{Start: 10, End: 11},
+		}, 100)
+		if !ok {
+			t.Fatal("posting collection unexpectedly used the fallback")
+		}
+		ids := recordIDs(records)
+		if want := []datatypes.ObjectID{10, 20, 30}; !slices.Equal(ids, want) {
+			t.Fatalf("posting IDs %v, want %v", ids, want)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestQuadtilePostingsSelectAscendingUniqueCandidates(t *testing.T) {
 	tx := worldStore(t, 20_000)
-	ids, ok := tx.nodesInBbox(*store.WithinBbox(10, 10, 12, 12).Bbox)
+	records, ok := tx.nodeRecordsInBbox(*store.WithinBbox(10, 10, 12, 12).Bbox)
 	if !ok {
 		t.Fatal("a selective box must use complete quadtile postings")
 	}
+	ids := recordIDs(records)
 	if !slices.IsSorted(ids) || len(ids) != len(slices.Compact(slices.Clone(ids))) {
 		t.Errorf("posting IDs must be ascending and unique: %v", ids)
 	}
@@ -44,7 +144,7 @@ func TestQuadtileSelectionAndSafeFallbackMatchFullScan(t *testing.T) {
 		{"polar", geometry.Bbox{South: 89, West: -1, North: 90, East: 1}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			_, usedIndex := tx.nodesInBbox(tc.box)
+			_, usedIndex := tx.nodeRecordsInBbox(tc.box)
 			if usedIndex != tc.wantIndex {
 				t.Fatalf("used index=%v, want %v", usedIndex, tc.wantIndex)
 			}
@@ -59,6 +159,14 @@ func TestQuadtileSelectionAndSafeFallbackMatchFullScan(t *testing.T) {
 			}
 		})
 	}
+}
+
+func recordIDs(records []nodeRecord) []datatypes.ObjectID {
+	ids := make([]datatypes.ObjectID, len(records))
+	for i, record := range records {
+		ids[i] = record.id
+	}
+	return ids
 }
 
 func matchingNodeIDs(nodes []datatypes.NodeSkeleton, box geometry.Bbox) []datatypes.ObjectID {
@@ -87,9 +195,9 @@ func TestQuadtileCompletionMarkerCases(t *testing.T) {
 			t.Fatalf("Read empty complete store: %v", err)
 		}
 		defer tx.Close()
-		ids, ok := tx.nodesInBbox(*store.WithinBbox(-1, -1, 1, 1).Bbox)
-		if !ok || len(ids) != 0 {
-			t.Fatalf("empty complete index returned ids=%v, ok=%v", ids, ok)
+		records, ok := tx.nodeRecordsInBbox(*store.WithinBbox(-1, -1, 1, 1).Bbox)
+		if !ok || len(records) != 0 {
+			t.Fatalf("empty complete index returned records=%v, ok=%v", records, ok)
 		}
 	})
 
@@ -125,7 +233,7 @@ func TestQuadtileCompletionMarkerCases(t *testing.T) {
 				t.Fatalf("Read: %v", err)
 			}
 			defer tx.Close()
-			if _, ok := tx.nodesInBbox(*store.WithinBbox(-1, -1, 1, 1).Bbox); ok {
+			if _, ok := tx.nodeRecordsInBbox(*store.WithinBbox(-1, -1, 1, 1).Bbox); ok {
 				t.Fatal("an incomplete index must use a full scan")
 			}
 		})

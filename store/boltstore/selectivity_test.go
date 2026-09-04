@@ -1,4 +1,4 @@
-// This file pins the deterministic work-budget fallback of nodesInBbox: a
+// This file pins the deterministic work-budget fallback of nodeRecordsInBbox: a
 // posting scan that names most of the store is slower than no index at all,
 // so it must give up.
 //
@@ -67,15 +67,15 @@ func worldStore(tb testing.TB, n int) *Tx {
 func TestUnselectiveBboxGivesUpOnTheIndex(t *testing.T) {
 	tx := worldStore(t, 20000)
 
-	if _, ok := tx.nodesInBbox(*store.WithinBbox(-90, -180, 90, 180).Bbox); ok {
+	if _, ok := tx.nodeRecordsInBbox(*store.WithinBbox(-90, -180, 90, 180).Bbox); ok {
 		t.Error("a box over the whole world must give up on the index: every id is slower than the scan")
 	}
-	ids, ok := tx.nodesInBbox(*store.WithinBbox(10, 10, 12, 12).Bbox)
+	records, ok := tx.nodeRecordsInBbox(*store.WithinBbox(10, 10, 12, 12).Bbox)
 	if !ok {
 		t.Fatal("a two-degree box must still use the index")
 	}
-	if len(ids)*4 > tx.nodeCount {
-		t.Errorf("a two-degree box named %d of %d nodes, which is not selective", len(ids), tx.nodeCount)
+	if len(records)*4 > tx.nodeCount {
+		t.Errorf("a two-degree box named %d of %d nodes, which is not selective", len(records), tx.nodeCount)
 	}
 }
 
@@ -115,7 +115,7 @@ func TestABroadBboxIsNotSlowerThanAFullScan(t *testing.T) {
 	}
 }
 
-// The three benchmarks are the measurement the doc comment of nodesInBbox
+// The three benchmarks are the measurement the doc comment of nodeRecordsInBbox
 // quotes. Run them with -benchtime=1x: each one walks the whole selection
 // to exhaustion, so the work per operation is the cost of one query.
 func BenchmarkNodesAll(b *testing.B) { benchWalk(b, store.All()) }

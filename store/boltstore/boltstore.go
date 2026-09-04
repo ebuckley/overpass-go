@@ -44,7 +44,7 @@
 // It follows the C++'s own file list, one bucket where it has one file:
 //
 //	nodes, ways, relations   id(8)                  -> the encoded element
-//	nodes_by_quadtile        quadtile(4)‖id(8)      -> empty
+//	nodes_by_quadtile        quadtile(4)‖id(8)      -> encoded node
 //	way_by_node              node id(8)‖way id(8)   -> empty
 //	rel_by_member            type(1)‖ref(8)‖rel(8)  -> empty
 //	meta                     a name                 -> a value
@@ -61,10 +61,11 @@
 // turn that scan into a prefix seek, and package store's ParentIndex is how
 // a statement asks for it (WaysByNode, RelationsByMember).
 //
-// nodes_by_quadtile is one C++ Uint32_Index posting per valid node. Its
-// completion marker makes an interrupted or invalid-coordinate index fall
-// back to a full node scan. Way and relation bbox selection still scans;
-// their parent postings are deferred.
+// nodes_by_quadtile is one C++ Uint32_Index posting per valid node. Each
+// posting holds the encoded node, so a spatial read does not return to the
+// ID-keyed bucket. Its completion marker makes an interrupted or
+// invalid-coordinate index fall back to a full node scan. Way and relation
+// bbox selection still scans; their parent postings are deferred.
 //
 // # The rule that matters
 //
@@ -76,6 +77,7 @@
 package boltstore
 
 import (
+	"bytes"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -86,6 +88,7 @@ import (
 	"go.etcd.io/bbolt"
 
 	"overpass-go/datatypes"
+	"overpass-go/geo"
 	"overpass-go/geometry"
 	"overpass-go/quadtile"
 	"overpass-go/store"
@@ -111,9 +114,9 @@ var (
 // that a database written by an older codec fails as itself rather than as
 // a corrupt value.
 //
-// Version 3 replaces the coarse cell index with C++-compatible node
-// quadtile postings. It requires a fresh database; Open rejects version 2.
-const formatVersion = 3
+// Version 4 stores the encoded node as each C++-compatible quadtile posting
+// value. It requires a fresh database; Open rejects earlier versions.
+const formatVersion = 4
 
 // DB is one open bbolt database. It is not a store.Transaction: a read goes
 // through Read or View, which is where the snapshot begins.
@@ -122,7 +125,7 @@ type DB struct {
 	osmBase string
 
 	// nodeCount is the number of nodes Create wrote, read out of the meta
-	// bucket at Open. nodesInBbox uses it for the deterministic work budget.
+	// bucket at Open. nodeRecordsInBbox uses it for the deterministic work budget.
 	nodeCount int
 }
 
@@ -222,7 +225,7 @@ type Tx struct {
 	wayByNode *bbolt.Bucket
 	relByMbr  *bbolt.Bucket
 
-	// nodeCount is DB.nodeCount, carried here for nodesInBbox.
+	// nodeCount is DB.nodeCount, carried here for nodeRecordsInBbox.
 	nodeCount int
 
 	// err holds the first decoding failure of this transaction. A corrupt
@@ -321,8 +324,8 @@ func (t *Tx) Nodes(sel store.Selection) iter.Seq[datatypes.NodeSkeleton] {
 		return byIDs(t, t.nodes, sel.IDs, decodeNode)
 	}
 	if sel.Bbox != nil {
-		if ids, ok := t.nodesInBbox(*sel.Bbox); ok {
-			return byIDs(t, t.nodes, ids, decodeNode)
+		if records, ok := t.nodeRecordsInBbox(*sel.Bbox); ok {
+			return nodesFromQuadtile(t, records, *sel.Bbox)
 		}
 	}
 	return scan(t, t.nodes, decodeNode)
@@ -372,21 +375,21 @@ func scan[T any](t *Tx, b *bbolt.Bucket, decode decoder[T]) iter.Seq[T] {
 
 // byIDs walks the named ids in ascending order, one Seek each, which is the
 // C++'s discrete iterator: a tree descent per id rather than a walk of the
-// whole bucket. An absent id is skipped and a repeated one yields once,
+// whole bucket. It reuses one cursor so that each lookup does not create its
+// own bbolt cursor. An absent id is skipped and a repeated one yields once,
 // which package storetest pins.
 func byIDs[T any](t *Tx, b *bbolt.Bucket, ids []datatypes.ObjectID, decode decoder[T]) iter.Seq[T] {
-	sorted := slices.Clone(ids)
-	slices.Sort(sorted)
-	sorted = slices.Compact(sorted)
+	sorted := sortedIDs(ids)
 	return func(yield func(T) bool) {
 		if b == nil {
 			return
 		}
+		cursor := b.Cursor()
 		var scratch [8]byte
 		for _, id := range sorted {
-			key := idKey(scratch[:0], id)
-			value := b.Get(key)
-			if value == nil {
+			want := idKey(scratch[:0], id)
+			key, value := cursor.Seek(want)
+			if !bytes.Equal(key, want) {
 				continue
 			}
 			e, ok := decodeAt(t, key, value, decode)
@@ -394,6 +397,44 @@ func byIDs[T any](t *Tx, b *bbolt.Bucket, ids []datatypes.ObjectID, decode decod
 				continue
 			}
 			if !yield(e) {
+				return
+			}
+		}
+	}
+}
+
+func sortedIDs(ids []datatypes.ObjectID) []datatypes.ObjectID {
+	sorted := slices.Clone(ids)
+	slices.Sort(sorted)
+	return slices.Compact(sorted)
+}
+
+type nodeRecord struct {
+	id    datatypes.ObjectID
+	value []byte
+}
+
+// nodesFromQuadtile reads coordinates before fields that allocate. A
+// posting names every node that can match the box, but border tiles can also
+// name nodes outside it. The exact predicate stays in package geo. Rejected
+// nodes do not allocate their user or tag strings.
+func nodesFromQuadtile(t *Tx, records []nodeRecord, box geometry.Bbox) iter.Seq[datatypes.NodeSkeleton] {
+	return func(yield func(datatypes.NodeSkeleton) bool) {
+		for _, record := range records {
+			lat, lon, err := decodeNodeCoordinates(record.id, record.value)
+			if err != nil {
+				t.fail(err)
+				continue
+			}
+			if !geo.BboxMatches(lat, lon, box.South, box.North, box.West, box.East) {
+				continue
+			}
+			n, err := decodeNode(record.id, record.value)
+			if err != nil {
+				t.fail(err)
+				continue
+			}
+			if !yield(n) {
 				return
 			}
 		}
@@ -501,51 +542,63 @@ func hasPrefix(key, prefix []byte) bool {
 	return len(key) >= len(prefix) && string(key[:len(prefix)]) == string(prefix)
 }
 
-// nodesInBbox returns node IDs from C++-compatible quadtile postings.
-// It returns ok=false when the index is absent, the box is not suitable, or
-// the deterministic work budget is exhausted. A full scan is always a safe
-// fallback because the selection is only a candidate hint. Complete border
-// tiles can add candidates; the statement's exact predicate removes them.
-func (t *Tx) nodesInBbox(box geometry.Bbox) ([]datatypes.ObjectID, bool) {
+// nodeRecordsInBbox returns encoded nodes from C++-compatible quadtile
+// postings. It returns ok=false when the index is absent, the box is not
+// suitable, or the deterministic work budget is exhausted. A full scan is
+// always a safe fallback because the selection is only a candidate hint.
+// Complete border tiles can add candidates; the exact predicate removes
+// them. The returned records are in ascending ID order with no duplicates.
+func (t *Tx) nodeRecordsInBbox(box geometry.Bbox) ([]nodeRecord, bool) {
 	if t.quadNodes == nil || !validBbox(box) {
 		return nil, false
 	}
-	return collectPostingIDs(t.quadNodes, quadtile.CalcRanges(box.South, box.North, box.West, box.East), t.nodeCount)
+	return collectPostingRecords(t.quadNodes, quadtile.CalcRanges(box.South, box.North, box.West, box.East), t.nodeCount)
 }
 
 // A fixed budget makes fallback independent of machine speed. It prices each
-// range seek, posting read, and later primary lookup. The budget is one
-// quarter of the fixed full-scan cost. The raw posting count is deliberately
-// charged before deduplication because it bounds both cursor work and memory.
+// range seek and record read. The budget is one quarter of the fixed full-scan
+// cost. The raw posting count is deliberately charged before deduplication
+// because it bounds both cursor work and memory.
 const (
-	postingSeekCost uint64 = 1
-	postingReadCost uint64 = 4096
-	primaryReadCost uint64 = 4096
-	fullScanCost    uint64 = 8192
+	postingSeekCost       uint64 = 1
+	postingRecordReadCost uint64 = 8192
+	fullScanCost          uint64 = 8192
 )
 
-func collectPostingIDs(bucket *bbolt.Bucket, ranges []quadtile.NodeRange, count int) ([]datatypes.ObjectID, bool) {
+func collectPostingRecords(bucket *bbolt.Bucket, ranges []quadtile.NodeRange, count int) ([]nodeRecord, bool) {
 	if bucket == nil {
 		return nil, false
 	}
 	if count == 0 {
-		return []datatypes.ObjectID{}, true
+		return []nodeRecord{}, true
 	}
 	budget := uint64(count) * fullScanCost / 4
-	if budget == 0 || uint64(len(ranges))*postingSeekCost > budget {
+	if budget == 0 {
 		return nil, false
 	}
-	work := uint64(len(ranges)) * postingSeekCost
-	ids := make([]datatypes.ObjectID, 0)
+	var work uint64
+	records := make([]nodeRecord, 0)
 	cursor := bucket.Cursor()
+	var key, value []byte
 	var scratch [4]byte
+	exhausted := false
 	for _, r := range ranges {
+		if exhausted {
+			break
+		}
 		start := binary.BigEndian.AppendUint32(scratch[:0], uint32(r.Start))
-		for key, _ := cursor.Seek(start); key != nil && len(key) == quadtileKeySize; key, _ = cursor.Next() {
-			if uint64(quadtileOfKey(key)) >= r.End {
-				break
+		if key == nil || len(key) != quadtileKeySize || uint64(quadtileOfKey(key)) < uint64(r.Start) {
+			work += postingSeekCost
+			if work > budget {
+				return nil, false
 			}
-			work += postingReadCost + primaryReadCost
+			key, value = cursor.Seek(start)
+		}
+		if key != nil && len(key) != quadtileKeySize {
+			return nil, false
+		}
+		for key != nil && uint64(quadtileOfKey(key)) < r.End {
+			work += postingRecordReadCost
 			if work > budget {
 				return nil, false
 			}
@@ -553,11 +606,26 @@ func collectPostingIDs(bucket *bbolt.Bucket, ranges []quadtile.NodeRange, count 
 			if err != nil {
 				return nil, false
 			}
-			ids = append(ids, id)
+			records = append(records, nodeRecord{id: id, value: value})
+			key, value = cursor.Next()
+			if key != nil && len(key) != quadtileKeySize {
+				return nil, false
+			}
+		}
+		if key == nil {
+			exhausted = true
 		}
 	}
-	slices.Sort(ids)
-	return slices.Compact(ids), true
+	slices.SortFunc(records, func(a, b nodeRecord) int {
+		if a.id < b.id {
+			return -1
+		}
+		if a.id > b.id {
+			return 1
+		}
+		return 0
+	})
+	return slices.CompactFunc(records, func(a, b nodeRecord) bool { return a.id == b.id }), true
 }
 
 func validBbox(box geometry.Bbox) bool {
