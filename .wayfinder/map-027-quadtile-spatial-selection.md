@@ -40,6 +40,8 @@ current fixed 0.1-degree node-cell index.
 
 - [Which OSM elements need quadtile postings?](tickets/030-which-osm-elements-need-quadtile-postings.md): I verified `overpass-go` at `dbe8afe50e6c0a4bac9d8039decdb389a15de5a9` and the sibling C++ checkout at `a0db4f392f744d5e1304331edbf542ef6d6ce2fa`. I did not change either checkout. This report decides logical posting coverage only. It does not choose bbolt bucket names, key bytes, or endpoint encoding.
 
+- [Implement the C++ quadtile range core](tickets/031-quadtile-range-core.md): Completed the pure Go quadtile range core. Corrected parent candidate range generation, added typed mixed node/parent member input, and expanded C++ differential coverage for parent ranges, poles, and antimeridian boxes.
+
 ## Not yet specified
 
 - The exact quadtile-key encoding and range representation after the C++

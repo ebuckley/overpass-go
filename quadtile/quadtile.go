@@ -34,16 +34,44 @@ type ParentRange struct {
 // NodeIndexAt returns ll_upper_(lat, lon). lat and lon must be valid OSM
 // coordinates. It ports index_computations.h:59-87 and 1218-1266.
 func NodeIndexAt(lat, lon float64) NodeIndex {
-	return NodeIndex(llUpper(iLat(lat), uint32(iLon(lon))))
+	return NodeIndex(nodeIndex(iLat(lat), uint32(iLon(lon))))
 }
 
-// ParentIndexFor returns calc_index for member node or parent indexes. It
-// ports index_computations.h:117-310. An empty member list has index 0xfe.
+// ParentIndexFor returns calc_index for node members. It ports
+// index_computations.h:117-310. An empty member list has index 0xfe.
 func ParentIndexFor(members []NodeIndex) ParentIndex {
+	values := make([]uint32, len(members))
+	for i, member := range members {
+		values[i] = uint32(member)
+	}
+	return parentIndexFor(values)
+}
+
+// ParentIndexForMembers returns calc_index for direct node and parent members.
+// Use NodeMember and ParentMember to make the conversion explicit. It ports
+// index_computations.h:117-310.
+func ParentIndexForMembers(members []MemberIndex) ParentIndex {
+	values := make([]uint32, len(members))
+	for i, member := range members {
+		values[i] = uint32(member)
+	}
+	return parentIndexFor(values)
+}
+
+// MemberIndex is a node or parent index accepted by ParentIndexForMembers.
+type MemberIndex uint32
+
+// NodeMember converts a node index for relation parent calculation.
+func NodeMember(index NodeIndex) MemberIndex { return MemberIndex(index) }
+
+// ParentMember converts a way or relation parent index for relation parent calculation.
+func ParentMember(index ParentIndex) MemberIndex { return MemberIndex(index) }
+
+func parentIndexFor(members []uint32) ParentIndex {
 	if len(members) == 0 {
 		return 0xfe
 	}
-	first := uint32(members[0])
+	first := members[0]
 	latMin, latMax := first&0x2aaaaaaa, first&0x2aaaaaaa
 	lonMin, lonMax := first&0x55555555, first&0x55555555
 	if first&0x80000000 != 0 {
@@ -53,8 +81,7 @@ func ParentIndexFor(members []NodeIndex) ParentIndex {
 			return 0x80000080
 		}
 	}
-	for _, member := range members[1:] {
-		v := uint32(member)
+	for _, v := range members[1:] {
 		var lat, lon, latU, lonU uint32
 		if v&0x80000000 != 0 {
 			var global bool
@@ -169,7 +196,8 @@ func spread(v uint32) uint32 {
 	v |= v >> 1
 	return v & 0xaaaaaaaa
 }
-func llUpper(lat, lon uint32) uint32 { return (spread(lat) | spread(lon)>>1) ^ 0x40000000 }
+func llUpperRaw(lat, lon uint32) uint32 { return spread(lat) | spread(lon)>>1 }
+func nodeIndex(lat, lon uint32) uint32  { return llUpperRaw(lat, lon) ^ 0x40000000 }
 func upperILat(q uint32) uint32 {
 	r := (q & 0xaaaaaaaa) >> 1
 	r |= r >> 1
@@ -214,13 +242,13 @@ func parentBounds(v uint32) (lat, lon, latU, lonU uint32, global bool) {
 		return 0, 0, 0, 0, true
 	}
 	lat, lon = v&latMask, v&lonMask
-	return lat, lon, llUpper((upperILat(lat)+max)<<16, 0), llUpper(0, (upperILon(lon)+max)<<16), false
+	return lat, lon, llUpperRaw((upperILat(lat)+max)<<16, 0), llUpperRaw(0, (upperILon(lon)+max)<<16), false
 }
 
 func recursivelyCalcRanges(south, north, west, east, level uint32, out *[]NodeRange) {
 	dist := (uint32(0xffff0000) >> level) & 0xffff0000
 	if south+dist == north && west+dist == east {
-		*out = append(*out, NodeRange{NodeIndex(llUpper(south, west)), uint64(llUpper(north, east)) + 1})
+		*out = append(*out, NodeRange{NodeIndex(nodeIndex(south, west)), uint64(nodeIndex(north, east)) + 1})
 		return
 	}
 	dist = (dist >> 1) & 0xffff0000
@@ -254,20 +282,29 @@ func normalizeNodeRanges(in []NodeRange) []NodeRange {
 	return out
 }
 func decompEnd(lower, end uint64) uint64 {
-	for _, size := range []uint64{1, 4, 0x10, 0x40, 0x100, 0x400, 0x1000, 0x4000, 0x10000, 0x40000, 0x100000, 0x400000, 0x1000000, 0x4000000, 0x10000000, 0x40000000} {
-		if lower&(size-1) == 0 && lower+size <= end {
-			return lower + size
+	// This order is deliberate. It matches add_decomp_range: each failed
+	// larger alignment selects the preceding power-of-four block.
+	for _, size := range []uint64{4, 0x10, 0x40, 0x100, 0x400, 0x1000, 0x4000, 0x10000, 0x40000, 0x100000, 0x400000, 0x1000000, 0x4000000, 0x10000000, 0x40000000} {
+		if lower&(size-1) != 0 || lower+size > end {
+			return lower + size/4
 		}
 	}
-	return lower + 1
+	return lower + 0x40000000
 }
 func parentInterval(a, b uint32) ParentRange {
 	return ParentRange{StorageOrdinalOf(ParentIndex(a)), StorageOrdinalOf(ParentIndex(b))}
 }
 func addParentCandidates(lower, upper uint32, out *[]ParentRange) {
 	*out = append(*out, parentInterval(lower, upper+1))
-	for _, x := range []struct{ distance, mask, flag uint32 }{{2, 0x80000001, 2}, {8, 0x80000002, 8}, {0x20, 0x80000004, 0x20}, {0x80, 0x80000008, 0x80}, {0x200, 0x80000010, 0x200}, {0x800, 0x80000020, 0x800}, {0x2000, 0x80000040, 0x2000}} {
-		blur(x.distance, x.mask, lower, upper, out)
+	for _, x := range []struct {
+		distance, mask, lowerMask uint32
+	}{
+		{2, 0x80000001, 0x7ffffffc}, {8, 0x80000002, 0x7fffffc0},
+		{0x20, 0x80000004, 0x7ffffc00}, {0x80, 0x80000008, 0x7fffc000},
+		{0x200, 0x80000010, 0x7ffc0000}, {0x800, 0x80000020, 0x7fc00000},
+		{0x2000, 0x80000040, 0x7c000000},
+	} {
+		blur(x.distance, x.mask, lower&x.lowerMask, upper&x.lowerMask, out)
 	}
 }
 func blur(distance, mask, lower, upper uint32, out *[]ParentRange) {
@@ -275,20 +312,20 @@ func blur(distance, mask, lower, upper uint32, out *[]ParentRange) {
 	minLat, minLon := upperILat(lower)&source, upperILon(lower)&source
 	maxLat, maxLon := upperILat(upper)&source, upperILon(upper)&source
 	for lat := minLat - distance; lat <= maxLat; lat += distance {
-		v := llUpper(lat<<16, (minLon-distance)<<16) | mask
+		v := llUpperRaw(lat<<16, (minLon-distance)<<16) | mask
 		*out = append(*out, parentInterval(v, (v+1)&0x7fffffff))
 		if lat+distance < lat {
 			break
 		}
 	}
 	for lon := minLon; lon <= maxLon; lon += distance {
-		v := llUpper((minLat-distance)<<16, lon<<16) | mask
+		v := llUpperRaw((minLat-distance)<<16, lon<<16) | mask
 		*out = append(*out, parentInterval(v, (v+1)&0x7fffffff))
 		if lon+distance < lon {
 			break
 		}
 	}
-	v := llUpper(maxLat<<16, maxLon<<16) | mask
+	v := llUpperRaw(maxLat<<16, maxLon<<16) | mask
 	*out = append(*out, parentInterval(v, (v+1)&0x7fffffff))
 }
 func normalizeParentRanges(in []ParentRange) []ParentRange {
