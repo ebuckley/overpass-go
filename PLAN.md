@@ -3901,6 +3901,16 @@ warnings. The manifest records `data` as the required local-PBF path parameter
 and includes downward recursion from both ways and relations. The command is
 not a Go test and no ordinary build or test starts network work.
 
+## Quadtile range core — done (2026-08-30)
+
+Ticket 031 of `.wayfinder/map-027-quadtile-spatial-selection.md`. The new
+`quadtile` package ports C++ node indexes, way/relation parent indexes,
+bounding-box node ranges, parent candidate ranges, range coalescing, and the
+low-31-bits-first `Uint31_Index` storage ordinal. Its typed indexes and wide
+half-open endpoints keep node indexes, parent indexes, and storage order
+separate. It is not connected to a store path yet. The documented no-index
+simplification remains in force until an adapter uses this package.
+
 ## Pinned Overpy acceptance runner — done (2026-08-30)
 
 Ticket 025 of `.wayfinder/map-001-query-server.md`. The explicit
