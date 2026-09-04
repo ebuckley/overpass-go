@@ -8,9 +8,9 @@
 // diagonal ways that cross a box between two nodes, and its cases 30 and 31
 // want relations filtered at all.
 //
-// The tile-index half of Bbox_Filter (get_ranges_31, filter_ways_by_ranges)
-// is still absent, as everywhere else in this rewrite: it is a prefilter, not
-// a rule.
+// Bolt can use C++-compatible node quadtile postings for the bbox candidate
+// hint. The way and relation parent-index half of Bbox_Filter (get_ranges_31,
+// filter_ways_by_ranges) is still absent. It is a prefilter, not a rule.
 package bboxquery
 
 import (
@@ -91,10 +91,11 @@ func (s *Statement) matches(lat, lon float64) bool {
 
 // selection is the store-level hint this statement's own box gives. It is
 // the Go stand-in for get_ranges_32 (bbox_query.cc:211-217), which turns the
-// same four numbers into the tile intervals Block_Backend range-scans. No
-// backend honors it yet — store.MemTransaction ignores Selection.Bbox — and
-// under the "may return more, never less" rule of package store it cannot
-// move an answer either way. matches below is still what decides.
+// same four numbers into the tile intervals Block_Backend range-scans. Bolt
+// honors the conservative bbox hint with node quadtile postings, while
+// store.MemTransaction ignores it. Under the "may return more, never less"
+// rule of package store it cannot move an answer either way. matches below
+// is still what decides.
 func (s *Statement) selection() store.Selection {
 	if !s.valid {
 		return store.All()

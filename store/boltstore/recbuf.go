@@ -96,9 +96,25 @@ func (r *recBuf) len() int { return len(r.buf) / r.size }
 // Put, which copies the key itself.
 func (r *recBuf) at(i int) []byte { return r.buf[i*r.size : (i+1)*r.size] }
 
-// sortRecords orders the records by their bytes, in place.
+// sortRecords orders the records by their bytes and removes equal adjacent
+// records. Each index is a set of posting keys, so a duplicate has no value
+// and must not consume another ordered bbolt Put.
 func (r *recBuf) sortRecords() {
 	sort.Sort(byRecord{r})
+	if r.len() < 2 {
+		return
+	}
+	write := 1
+	for read := 1; read < r.len(); read++ {
+		if bytes.Equal(r.at(write-1), r.at(read)) {
+			continue
+		}
+		if write != read {
+			copy(r.at(write), r.at(read))
+		}
+		write++
+	}
+	r.buf = r.buf[:write*r.size]
 }
 
 // free drops the buffer, so that the memory of one index is returned before

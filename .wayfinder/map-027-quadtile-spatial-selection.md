@@ -42,6 +42,8 @@ current fixed 0.1-degree node-cell index.
 
 - [Implement the C++ quadtile range core](tickets/031-quadtile-range-core.md): Completed the pure Go quadtile range core. Corrected parent candidate range generation, added typed mixed node/parent member input, and expanded C++ differential coverage for parent ranges, poles, and antimeridian boxes.
 
+- [Use quadtile postings for Bolt node selection](tickets/032-node-quadtile-postings.md): Replaced Bolt's coarse node-cell selection with C++-compatible quadtile postings. Added deterministic fallback, completion metadata, format version 3, focused tests, benchmarks, ADR, and plan status. Ways and relations still use full scans.
+
 ## Not yet specified
 
 - The exact quadtile-key encoding and range representation after the C++

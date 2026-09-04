@@ -44,7 +44,7 @@
 // It follows the C++'s own file list, one bucket where it has one file:
 //
 //	nodes, ways, relations   id(8)                  -> the encoded element
-//	nodes_by_cell            cell(4)‖id(8)          -> empty
+//	nodes_by_quadtile        quadtile(4)‖id(8)      -> empty
 //	way_by_node              node id(8)‖way id(8)   -> empty
 //	rel_by_member            type(1)‖ref(8)‖rel(8)  -> empty
 //	meta                     a name                 -> a value
@@ -61,10 +61,10 @@
 // turn that scan into a prefix seek, and package store's ParentIndex is how
 // a statement asks for it (WaysByNode, RelationsByMember).
 //
-// nodes_by_cell is the spatial one, and it is deliberately coarser than the
-// C++'s quadtile: a 0.1-degree grid, with the cell number of the two
-// coordinates side by side. See nodesInBbox for what that buys and what it
-// gives up.
+// nodes_by_quadtile is one C++ Uint32_Index posting per valid node. Its
+// completion marker makes an interrupted or invalid-coordinate index fall
+// back to a full node scan. Way and relation bbox selection still scans;
+// their parent postings are deferred.
 //
 // # The rule that matters
 //
@@ -87,33 +87,33 @@ import (
 
 	"overpass-go/datatypes"
 	"overpass-go/geometry"
+	"overpass-go/quadtile"
 	"overpass-go/store"
 )
 
 // The bucket names of the schema above.
 var (
-	bucketNodes       = []byte("nodes")
-	bucketWays        = []byte("ways")
-	bucketRelations   = []byte("relations")
-	bucketNodesByCell = []byte("nodes_by_cell")
-	bucketWayByNode   = []byte("way_by_node")
-	bucketRelByMember = []byte("rel_by_member")
-	bucketMeta        = []byte("meta")
+	bucketNodes           = []byte("nodes")
+	bucketWays            = []byte("ways")
+	bucketRelations       = []byte("relations")
+	bucketNodesByQuadtile = []byte("nodes_by_quadtile")
+	bucketWayByNode       = []byte("way_by_node")
+	bucketRelByMember     = []byte("rel_by_member")
+	bucketMeta            = []byte("meta")
 
-	metaVersion   = []byte("format_version")
-	metaOSMBase   = []byte("osm_base")
-	metaNodeCount = []byte("node_count")
+	metaVersion           = []byte("format_version")
+	metaOSMBase           = []byte("osm_base")
+	metaNodeCount         = []byte("node_count")
+	metaNodeIndexComplete = []byte("node_quadtile_complete")
 )
 
 // formatVersion is written into the meta bucket and checked by Open, so
 // that a database written by an older codec fails as itself rather than as
 // a corrupt value.
 //
-// Version 2 added the node_count entry of the meta bucket, which
-// nodesInBbox needs in order to know how selective the cell index is. A
-// version 1 database does not have that entry, so it fails at Open as
-// itself, which is what the version number is for.
-const formatVersion = 2
+// Version 3 replaces the coarse cell index with C++-compatible node
+// quadtile postings. It requires a fresh database; Open rejects version 2.
+const formatVersion = 3
 
 // DB is one open bbolt database. It is not a store.Transaction: a read goes
 // through Read or View, which is where the snapshot begins.
@@ -122,8 +122,7 @@ type DB struct {
 	osmBase string
 
 	// nodeCount is the number of nodes Create wrote, read out of the meta
-	// bucket at Open. nodesInBbox measures the selectivity of the cell
-	// index against it; see there.
+	// bucket at Open. nodesInBbox uses it for the deterministic work budget.
 	nodeCount int
 }
 
@@ -143,21 +142,31 @@ func Open(path string) (*DB, error) {
 		if len(v) != 1 || v[0] != formatVersion {
 			return fmt.Errorf("format version %v, want %d", v, formatVersion)
 		}
-		// Only the three element buckets are checked. The three index
-		// buckets - nodes_by_cell, way_by_node and rel_by_member - are
-		// permitted to be absent, and every reader of them falls back to a
-		// full scan when they are: an index is optional by definition, and
-		// "read everything" is always a correct answer.
+		// Only element buckets are required. Reverse indexes and an incomplete
+		// node index are optional: their readers fall back to a full scan.
 		for _, name := range [][]byte{bucketNodes, bucketWays, bucketRelations} {
 			if tx.Bucket(name) == nil {
 				return fmt.Errorf("the %s bucket is missing", name)
 			}
 		}
 		count := meta.Get(metaNodeCount)
-		if len(count) != 8 {
-			return fmt.Errorf("the node count is %d bytes, want 8", len(count))
+		complete := meta.Get(metaNodeIndexComplete)
+		quad := tx.Bucket(bucketNodesByQuadtile)
+		if complete != nil && (len(complete) != 1 || complete[0] != 1) {
+			return fmt.Errorf("the node quadtile completion marker is malformed")
 		}
-		out.nodeCount = int(binary.BigEndian.Uint64(count))
+		if complete != nil && quad == nil {
+			return errors.New("the node quadtile completion marker has no bucket")
+		}
+		if complete != nil {
+			if len(count) != 8 {
+				return fmt.Errorf("the node count is %d bytes, want 8", len(count))
+			}
+			out.nodeCount = int(binary.BigEndian.Uint64(count))
+		}
+		// An interrupted writer can commit primary records and postings before
+		// its final count and completion transaction. Without the marker, the
+		// count is not useful and all node reads safely scan primary records.
 		// The string conversion copies, which it must: the value is a
 		// window into the mmap and this outlives the transaction.
 		out.osmBase = string(meta.Get(metaOSMBase))
@@ -209,7 +218,7 @@ type Tx struct {
 	nodes     *bbolt.Bucket
 	ways      *bbolt.Bucket
 	relations *bbolt.Bucket
-	cells     *bbolt.Bucket
+	quadNodes *bbolt.Bucket
 	wayByNode *bbolt.Bucket
 	relByMbr  *bbolt.Bucket
 
@@ -229,13 +238,18 @@ var (
 )
 
 func newTx(tx *bbolt.Tx, nodeCount int) *Tx {
+	quad := tx.Bucket(bucketNodesByQuadtile)
+	meta := tx.Bucket(bucketMeta)
+	if meta == nil || len(meta.Get(metaNodeIndexComplete)) != 1 || meta.Get(metaNodeIndexComplete)[0] != 1 {
+		quad = nil
+	}
 	return &Tx{
 		tx:        tx,
 		nodeCount: nodeCount,
 		nodes:     tx.Bucket(bucketNodes),
 		ways:      tx.Bucket(bucketWays),
 		relations: tx.Bucket(bucketRelations),
-		cells:     tx.Bucket(bucketNodesByCell),
+		quadNodes: quad,
 		wayByNode: tx.Bucket(bucketWayByNode),
 		relByMbr:  tx.Bucket(bucketRelByMember),
 	}
@@ -487,113 +501,72 @@ func hasPrefix(key, prefix []byte) bool {
 	return len(key) >= len(prefix) && string(key[:len(prefix)]) == string(prefix)
 }
 
-// nodesInBbox answers a Selection.Bbox from the nodes_by_cell bucket: the
-// ids of every node in a cell the box touches. ok=false means "read
-// everything instead", which is always allowed.
-//
-// The grid is 0.1 degrees, and the answer is deliberately wider than the
-// box: a cell that the border merely touches is read whole. That is the
-// safe direction — the caller filters again, and every caller of a bbox
-// Selection in this repository does — and it is the reason this is a grid
-// and not the C++'s quadtile index. The quadtile machinery is in package
-// geo already (areablock.go), but it encodes a *polygon's* tiles, and using
-// it here would put the border arithmetic of the answer in two places. A
-// hint that is wrong loses elements silently, which is the failure this
-// whole seam is arranged against.
-//
-// The cost of the coarse grid is read amplification near the border, which
-// is bounded: 0.1 degrees is about 11 km of latitude.
-//
-// # The bail-out for a box that selects almost everything
-//
-// An index that names most of the nodes is slower than no index at all.
-// byIDs pays a root-to-leaf tree descent for each id, where a scan is one
-// cursor walk that takes every element of a leaf page from the leaf it is
-// already on. Measured over 200 000 nodes in one file, walked to
-// exhaustion:
-//
-//	All()                    200 000 elements    18 ms
-//	bbox, the whole world    200 000 elements    120-172 ms
-//	bbox, half the world      58 601 elements    33 ms
-//	bbox, 20 by 20 degrees          0 elements    0.17 ms
-//
-// The index wins by orders of magnitude while it is selective, and loses by
-// about 7 to 10 times while it is not. The crossover is near 30 percent of
-// the store. So this function gives up when the id list is more than a
-// quarter of the node count: one quarter is on the safe side of the
-// crossover, and the answer stays correct because ok=false means "read
-// everything", which is always permitted.
-//
-// The three benchmarks of selectivity_test.go are that measurement kept:
-// with the bail-out the whole-world box costs 12 ms against 7.6 ms for
-// All(), where without it the same box costs 58 ms. What is left is the
-// walk of the cell index that the bail-out then throws away.
-//
-// A better fix is possible and is more work: let the wide case walk the
-// nodes bucket with a cursor and skip the ids it does not want, instead of
-// one seek per id. PLAN.md records why this rewrite did not take it.
+// nodesInBbox returns node IDs from C++-compatible quadtile postings.
+// It returns ok=false when the index is absent, the box is not suitable, or
+// the deterministic work budget is exhausted. A full scan is always a safe
+// fallback because the selection is only a candidate hint. Complete border
+// tiles can add candidates; the statement's exact predicate removes them.
 func (t *Tx) nodesInBbox(box geometry.Bbox) ([]datatypes.ObjectID, bool) {
-	if t.cells == nil {
+	if t.quadNodes == nil || !validBbox(box) {
 		return nil, false
 	}
-	latLo, lonLo := cellOf(box.South, box.West)
-	latHi, lonHi := cellOf(box.North, box.East)
-	if latHi < latLo || lonHi < lonLo {
-		// store.WithinBbox refuses such a box, so this is unreachable
-		// through the sanctioned path. Reading everything is the answer
-		// that cannot be wrong.
-		return nil, false
-	}
+	return collectPostingIDs(t.quadNodes, quadtile.CalcRanges(box.South, box.North, box.West, box.East), t.nodeCount)
+}
 
-	var ids []datatypes.ObjectID
-	var scratch [12]byte
-	c := t.cells.Cursor()
-	for lat := latLo; lat <= latHi; lat++ {
-		// One seek per row of cells, then a walk to the end of the row's
-		// longitude span. The key order is lat-major, so a row is
-		// contiguous and the walk stops at the first cell past lonHi.
-		start := cellPrefix(scratch[:0], lat, lonLo)
-		for key, _ := c.Seek(start); key != nil && len(key) == 12; key, _ = c.Next() {
-			keyLat, keyLon := cellOfKey(key)
-			if keyLat != lat {
+// A fixed budget makes fallback independent of machine speed. It prices each
+// range seek, posting read, and later primary lookup. The budget is one
+// quarter of the fixed full-scan cost. The raw posting count is deliberately
+// charged before deduplication because it bounds both cursor work and memory.
+const (
+	postingSeekCost uint64 = 1
+	postingReadCost uint64 = 4096
+	primaryReadCost uint64 = 4096
+	fullScanCost    uint64 = 8192
+)
+
+func collectPostingIDs(bucket *bbolt.Bucket, ranges []quadtile.NodeRange, count int) ([]datatypes.ObjectID, bool) {
+	if bucket == nil {
+		return nil, false
+	}
+	if count == 0 {
+		return []datatypes.ObjectID{}, true
+	}
+	budget := uint64(count) * fullScanCost / 4
+	if budget == 0 || uint64(len(ranges))*postingSeekCost > budget {
+		return nil, false
+	}
+	work := uint64(len(ranges)) * postingSeekCost
+	ids := make([]datatypes.ObjectID, 0)
+	cursor := bucket.Cursor()
+	var scratch [4]byte
+	for _, r := range ranges {
+		start := binary.BigEndian.AppendUint32(scratch[:0], uint32(r.Start))
+		for key, _ := cursor.Seek(start); key != nil && len(key) == quadtileKeySize; key, _ = cursor.Next() {
+			if uint64(quadtileOfKey(key)) >= r.End {
 				break
 			}
-			if keyLon > lonHi {
-				break
+			work += postingReadCost + primaryReadCost
+			if work > budget {
+				return nil, false
 			}
-			if id, err := idOf(key[4:]); err == nil {
-				ids = append(ids, id)
+			id, err := idOf(key[4:])
+			if err != nil {
+				return nil, false
 			}
+			ids = append(ids, id)
 		}
 	}
 	slices.Sort(ids)
-	ids = slices.Compact(ids)
-	if len(ids)*4 > t.nodeCount {
-		// An index this unselective is slower than the scan. See above.
-		return nil, false
-	}
-	return ids, true
+	return slices.Compact(ids), true
 }
 
-// cellOf is the grid cell of one coordinate. A coordinate outside the valid
-// range is clamped into the border cell rather than refused: a node there is
-// data this rewrite does not validate, and dropping it would be the silent
-// failure.
-func cellOf(lat, lon float64) (uint16, uint16) {
-	return quantize(lat, -90, 180), quantize(lon, -180, 360)
+func validBbox(box geometry.Bbox) bool {
+	return !math.IsNaN(box.South) && !math.IsNaN(box.West) && !math.IsNaN(box.North) && !math.IsNaN(box.East) &&
+		!math.IsInf(box.South, 0) && !math.IsInf(box.West, 0) && !math.IsInf(box.North, 0) && !math.IsInf(box.East, 0) &&
+		box.South > -90 && box.North < 90 && box.South <= box.North && box.West >= -180 && box.East <= 180 && box.West <= box.East
 }
 
-func quantize(v, origin, span float64) uint16 {
-	if math.IsNaN(v) {
-		return 0
-	}
-	cells := span * 10
-	c := math.Floor((v - origin) * 10)
-	if c < 0 {
-		c = 0
-	}
-	if c > cells-1 {
-		c = cells - 1
-	}
-	return uint16(c)
+func validCoordinate(lat, lon float64) bool {
+	return !math.IsNaN(lat) && !math.IsNaN(lon) && !math.IsInf(lat, 0) && !math.IsInf(lon, 0) &&
+		lat >= -90 && lat <= 90 && lon >= -180 && lon <= 180
 }

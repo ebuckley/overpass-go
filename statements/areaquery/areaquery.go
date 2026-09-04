@@ -47,10 +47,10 @@
 //
 // # What is still absent
 //
-//   - The tile index. get_ranges and the range prefilters of
-//     Area_Constraint::filter's cheap half (area_query.cc:104-120) drop
-//     candidates before the exact test; they change the cost, not the answer.
-//     Every scan here is a full scan.
+//   - C++ family-specific area tile ranges. Standalone execution sends the
+//     source geometry's conservative bounding box to stores that can use it.
+//     The constraint path still has no cheap range prefilter; both paths keep
+//     the exact area test as the authority.
 //   - Areas as filter *output*: both halves of the C++ constraint mark that
 //     "//TODO: filter areas", so there is nothing to port.
 //   - Attic data, as everywhere in this rewrite.

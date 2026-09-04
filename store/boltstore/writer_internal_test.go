@@ -70,14 +70,32 @@ func TestAWriteFaultIsReportedAtClose(t *testing.T) {
 // then reads as the bytes of two different keys. That is silent corruption
 // of a whole index, and the corrupt index answers a query with the wrong
 // elements, so it must be loud.
+func TestSortedRecordsCompactDuplicates(t *testing.T) {
+	buf := newRecBuf(2)
+	buf.add([]byte{2, 0})
+	buf.add([]byte{1, 0})
+	buf.add([]byte{2, 0})
+	buf.add([]byte{1, 0})
+	buf.sortRecords()
+	if got, want := buf.len(), 2; got != want {
+		t.Fatalf("record count after compaction = %d, want %d", got, want)
+	}
+	if got, want := string(buf.at(0)), "\x01\x00"; got != want {
+		t.Errorf("first record = %q, want %q", got, want)
+	}
+	if got, want := string(buf.at(1)), "\x02\x00"; got != want {
+		t.Errorf("second record = %q, want %q", got, want)
+	}
+}
+
 func TestARecordOfTheWrongSizeIsRefused(t *testing.T) {
 	defer func() {
 		if recover() == nil {
 			t.Fatal("a record of the wrong size must panic, not corrupt the buffer")
 		}
 	}()
-	buf := newRecBuf(cellKeySize)
-	buf.add(make([]byte, cellKeySize-1))
+	buf := newRecBuf(quadtileKeySize)
+	buf.add(make([]byte, quadtileKeySize-1))
 }
 
 // TestOnlyTheFirstFaultIsKept pins the sentence "the *first* fault": a

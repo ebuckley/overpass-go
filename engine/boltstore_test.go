@@ -24,6 +24,7 @@
 package engine_test
 
 import (
+	"iter"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -31,6 +32,7 @@ import (
 	"sync"
 	"testing"
 
+	"overpass-go/datatypes"
 	"overpass-go/engine"
 	"overpass-go/store"
 	"overpass-go/store/boltstore"
@@ -149,6 +151,100 @@ func boltRunQL(src string, tx store.Transaction, w *strings.Builder, opts engine
 
 func boltRunXML(src string, tx store.Transaction, w *strings.Builder, opts engine.Options) (*engine.Result, error) {
 	return engine.RunXML(src, tx, w, opts)
+}
+
+// bboxProbe records the node candidate hints that spatial statements send to
+// the store. In forced mode it removes the hint, which makes the same Bolt
+// transaction use its primary-bucket full scan.
+type bboxProbe struct {
+	store.Transaction
+	forceFull bool
+	nodeHints int
+}
+
+func (p *bboxProbe) Nodes(sel store.Selection) iter.Seq[datatypes.NodeSkeleton] {
+	if sel.Bbox != nil {
+		p.nodeHints++
+		if p.forceFull {
+			sel.Bbox = nil
+		}
+	}
+	return p.Transaction.Nodes(sel)
+}
+
+// TestBoltSpatialStatementsMatchForcedFullScan verifies the four statement
+// families that send conservative node bboxes to the store. The fixture has
+// enough remote nodes to keep each local hint below the index work budget.
+func TestBoltSpatialStatementsMatchForcedFullScan(t *testing.T) {
+	src := store.NewMemTransaction()
+	for _, node := range []datatypes.NodeSkeleton{
+		{ID: 1, Lat: 0, Lon: 0}, {ID: 2, Lat: 0, Lon: 2},
+		{ID: 3, Lat: 2, Lon: 2}, {ID: 4, Lat: 2, Lon: 0},
+		{ID: 5, Lat: 1, Lon: 1}, {ID: 6, Lat: 1, Lon: 3},
+	} {
+		src.PutNode(node)
+	}
+	src.PutWay(datatypes.WaySkeleton{ID: 100, NodeRefs: []datatypes.ObjectID{1, 2, 3, 4, 1}})
+	for id := datatypes.ObjectID(1000); id < 1200; id++ {
+		src.PutNode(datatypes.NodeSkeleton{ID: id, Lat: -60 + float64(id%20), Lon: 80 + float64(id%30)})
+	}
+
+	path := filepath.Join(t.TempDir(), "spatial.db")
+	if err := boltstore.Create(path, src, ""); err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	db, err := boltstore.Open(path)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer db.Close()
+	tx, err := db.Read()
+	if err != nil {
+		t.Fatalf("Read: %v", err)
+	}
+	defer tx.Close()
+
+	for _, tc := range []struct {
+		name  string
+		query string
+		xml   bool
+	}{
+		{"bbox", `node(0,0,2,2); out ids;`, false},
+		{"around", `node(around:160000,1,1); out ids;`, false},
+		{"polygon", `node(poly:"0 0 0 2 2 2 2 0"); out ids;`, false},
+		{"area", `<osm-script><id-query type="way" ref="100"/><area-query/><print mode="ids_only"/></osm-script>`, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			run := engine.RunQL
+			if tc.xml {
+				run = engine.RunXML
+			}
+			indexed := &bboxProbe{Transaction: tx}
+			var indexedOut strings.Builder
+			indexedResult, err := run(tc.query, indexed, &indexedOut, engine.Options{})
+			if err != nil {
+				t.Fatalf("indexed run: %v", err)
+			}
+			if indexedResult.Errors.HasStaticError() {
+				t.Fatalf("indexed static errors: %v", indexedResult.Errors.StaticErrors())
+			}
+			forced := &bboxProbe{Transaction: tx, forceFull: true}
+			var fullOut strings.Builder
+			fullResult, err := run(tc.query, forced, &fullOut, engine.Options{})
+			if err != nil {
+				t.Fatalf("forced full scan: %v", err)
+			}
+			if fullResult.Errors.HasStaticError() {
+				t.Fatalf("forced static errors: %v", fullResult.Errors.StaticErrors())
+			}
+			if indexed.nodeHints == 0 || forced.nodeHints == 0 {
+				t.Fatalf("statement did not send a node bbox: indexed=%d forced=%d", indexed.nodeHints, forced.nodeHints)
+			}
+			if indexedOut.String() != fullOut.String() {
+				t.Errorf("indexed output differs from forced full scan\nindexed:\n%s\nfull:\n%s", indexedOut.String(), fullOut.String())
+			}
+		})
+	}
 }
 
 // TestBoltUnitCases is the per-statement corpus, every driver of it, against

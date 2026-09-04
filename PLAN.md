@@ -3911,6 +3911,19 @@ half-open endpoints keep node indexes, parent indexes, and storage order
 separate. It is not connected to a store path yet. The documented no-index
 simplification remains in force until an adapter uses this package.
 
+## Bolt node quadtile postings — done (2026-09-04)
+
+Ticket 032 of `.wayfinder/map-027-quadtile-spatial-selection.md` replaces the
+coarse `nodes_by_cell` bucket with `nodes_by_quadtile`: four big-endian C++
+node-index bytes followed by an eight-byte node ID and an empty value. Bolt
+compiles conservative bbox hints into normalized half-open ranges, gathers,
+sorts, and deduplicates posting IDs before primary lookup. A fixed work budget
+falls back to full node scans for broad, wrapped, polar, invalid, absent, or
+incomplete indexes. Format version 3 requires a fresh database; the final
+metadata transaction writes the node completion marker and count. Ways and
+relations still scan because parent postings are deferred. ADR 0001 records
+the storage decision.
+
 ## Pinned Overpy acceptance runner — done (2026-08-30)
 
 Ticket 025 of `.wayfinder/map-001-query-server.md`. The explicit

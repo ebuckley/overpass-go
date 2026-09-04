@@ -221,27 +221,16 @@ func memberTypeCode(memberType string) (byte, bool) {
 	return 0, false
 }
 
-// cellKey is the key form of the nodes_by_cell bucket: the two cell numbers
-// of the coordinate, latitude first, and then the node id. Latitude first
-// makes one row of cells a contiguous run, which is what nodesInBbox walks.
-//
-// The whole key is twelve bytes: 2+2 of cell and 8 of id.
-func cellKey(dst []byte, lat, lon float64, id datatypes.ObjectID) []byte {
-	cellLat, cellLon := cellOf(lat, lon)
-	return idKey(cellPrefix(dst, cellLat, cellLon), id)
+// quadtileKey is the key form of a nodes_by_quadtile posting: the raw C++
+// Uint32_Index and node id, both big-endian. It ports the node order used by
+// src/overpass_api/core/basic_types.h:120-162.
+func quadtileKey(dst []byte, index uint32, id datatypes.ObjectID) []byte {
+	dst = binary.BigEndian.AppendUint32(dst, index)
+	return idKey(dst, id)
 }
 
-// cellPrefix is cellKey without the id: the four bytes every node of one
-// cell shares, and the Seek target of a row walk.
-func cellPrefix(dst []byte, cellLat, cellLon uint16) []byte {
-	dst = binary.BigEndian.AppendUint16(dst, cellLat)
-	return binary.BigEndian.AppendUint16(dst, cellLon)
-}
-
-// cellOfKey reads the two cell numbers back out of a cell key.
-func cellOfKey(key []byte) (cellLat, cellLon uint16) {
-	return binary.BigEndian.Uint16(key), binary.BigEndian.Uint16(key[2:])
-}
+// quadtileOfKey reads the raw Uint32_Index from a posting key.
+func quadtileOfKey(key []byte) uint32 { return binary.BigEndian.Uint32(key) }
 
 // reader walks a value. It records the first fault and then reads nothing
 // more, so that a corrupt value gives one error rather than a panic — a

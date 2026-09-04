@@ -112,7 +112,7 @@ func fillNodes(tb testing.TB, n int) (live uint64, predicted uint64) {
 	}
 
 	// What writer.go's doc comment promises for this fill.
-	predicted = uint64(n) * cellKeySize
+	predicted = uint64(n) * quadtileKeySize
 	if after.HeapAlloc < before.HeapAlloc {
 		return 0, predicted
 	}

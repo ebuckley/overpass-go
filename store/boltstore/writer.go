@@ -4,10 +4,12 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"os"
 
 	"go.etcd.io/bbolt"
 
 	"overpass-go/datatypes"
+	"overpass-go/quadtile"
 	"overpass-go/store"
 )
 
@@ -68,7 +70,7 @@ import (
 //     before they are written, for the reason recbuf.go gives. Their exact
 //     cost is:
 //
-//     nodes_by_cell   12 bytes per node
+//     nodes_by_quadtile 12 bytes per node
 //     way_by_node     16 bytes per node reference of a way
 //     rel_by_member   17 bytes per member of a relation
 //
@@ -133,11 +135,12 @@ type Writer struct {
 
 	// The three scattered indexes, collected and sorted at Close. See
 	// recbuf.go for why they are flat records and not slices of slices.
-	cells     *recBuf
+	quadNodes *recBuf
 	wayByNode *recBuf
 	relByMbr  *recBuf
 
-	nodeCount uint64
+	nodeCount         uint64
+	nodeIndexComplete bool
 
 	// err is the first write fault. See the file comment.
 	err error
@@ -149,9 +152,9 @@ var _ store.Sink = (*Writer)(nil)
 // the three index buckets. codec.go builds each key; these must agree with
 // it, and recBuf.add panics if a key of another size arrives.
 const (
-	cellKeySize   = 12 // cell(4) ‖ id(8)
-	pairKeySize   = 16 // node id(8) ‖ way id(8)
-	memberKeySize = 17 // type(1) ‖ ref(8) ‖ relation id(8)
+	quadtileKeySize = 12 // quadtile(4) ‖ id(8)
+	pairKeySize     = 16 // node id(8) ‖ way id(8)
+	memberKeySize   = 17 // type(1) ‖ ref(8) ‖ relation id(8)
 )
 
 // NewWriter opens path for writing and drops whatever database was there,
@@ -166,16 +169,23 @@ const (
 // replacement to be all-or-nothing writes to a temporary path and renames
 // it, as cmd/overpass does.
 func NewWriter(path string, osmBase string) (*Writer, error) {
+	// A format rebuild must not retain buckets or free pages from the old
+	// database. Callers that need atomic replacement already use a temporary
+	// path and rename it after Close.
+	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, fmt.Errorf("creating %s: %w", path, err)
+	}
 	db, err := bbolt.Open(path, 0o644, nil)
 	if err != nil {
 		return nil, fmt.Errorf("creating %s: %w", path, err)
 	}
 	w := &Writer{
-		db:        db,
-		path:      path,
-		cells:     newRecBuf(cellKeySize),
-		wayByNode: newRecBuf(pairKeySize),
-		relByMbr:  newRecBuf(memberKeySize),
+		db:                db,
+		path:              path,
+		quadNodes:         newRecBuf(quadtileKeySize),
+		wayByNode:         newRecBuf(pairKeySize),
+		relByMbr:          newRecBuf(memberKeySize),
+		nodeIndexComplete: true,
 	}
 	if err := w.begin(true); err != nil {
 		db.Close()
@@ -209,7 +219,7 @@ func (w *Writer) SetOSMBase(osmBase string) {
 // bucketNames is the whole schema, in the order Open checks it.
 var bucketNames = [][]byte{
 	bucketNodes, bucketWays, bucketRelations,
-	bucketNodesByCell, bucketWayByNode, bucketRelByMember, bucketMeta,
+	bucketNodesByQuadtile, bucketWayByNode, bucketRelByMember, bucketMeta,
 }
 
 // begin opens a write transaction and finds its buckets. With fresh=true it
@@ -273,7 +283,7 @@ func (w *Writer) abort() {
 		w.tx.Rollback()
 		w.tx = nil
 	}
-	w.cells.free()
+	w.quadNodes.free()
 	w.wayByNode.free()
 	w.relByMbr.free()
 	w.db.Close()
@@ -286,7 +296,7 @@ func (w *Writer) fail(err error) {
 	}
 }
 
-// PutNode writes one node, and buffers its cell-index entry.
+// PutNode writes one node, and buffers its quadtile posting.
 //
 // Every key and every value below is freshly allocated, and it must be:
 // bbolt does not copy what Put is given, so one scratch buffer reused
@@ -300,8 +310,14 @@ func (w *Writer) PutNode(n datatypes.NodeSkeleton) {
 		w.fail(err)
 		return
 	}
-	var key [cellKeySize]byte
-	w.cells.add(cellKey(key[:0], n.Lat, n.Lon, n.ID))
+	if validCoordinate(n.Lat, n.Lon) {
+		var key [quadtileKeySize]byte
+		w.quadNodes.add(quadtileKey(key[:0], uint32(quadtile.NodeIndexAt(n.Lat, n.Lon)), n.ID))
+	} else {
+		// A missing posting must never hide a stored node. Keep the primary
+		// data, but leave the optional index incomplete so readers scan.
+		w.nodeIndexComplete = false
+	}
 	w.nodeCount++
 	w.wrote(1)
 }
@@ -380,7 +396,7 @@ func (w *Writer) Close() error {
 		w.db = nil
 		return fmt.Errorf("writing %s: %w", w.path, w.err)
 	}
-	w.cells.free()
+	w.quadNodes.free()
 	w.wayByNode.free()
 	w.relByMbr.free()
 	if err := w.db.Close(); err != nil {
@@ -391,26 +407,16 @@ func (w *Writer) Close() error {
 	return nil
 }
 
-// finish writes the node count and the three indexes, and commits.
+// finish writes the three indexes and commits their count and completion
+// marker together in the final metadata transaction.
 func (w *Writer) finish() {
-	// The node count is written here and read at Open, and it is not
-	// counted at read time: Bucket.Stats walks the whole bucket, which is
-	// the cost nodesInBbox is trying to keep away from. The store is
-	// written once and then only read, so the count cannot go stale.
-	var countBuf [8]byte
-	binary.BigEndian.PutUint64(countBuf[:], w.nodeCount)
-	if err := w.meta.Put(metaNodeCount, append([]byte(nil), countBuf[:]...)); err != nil {
-		w.fail(err)
-		return
-	}
-
 	// Each index is sorted and written, and its buffer is freed at once, so
 	// that the memory of one index is back before the next one is sorted.
 	for _, index := range []struct {
 		name []byte
 		buf  *recBuf
 	}{
-		{bucketNodesByCell, w.cells},
+		{bucketNodesByQuadtile, w.quadNodes},
 		{bucketWayByNode, w.wayByNode},
 		{bucketRelByMember, w.relByMbr},
 	} {
@@ -421,6 +427,20 @@ func (w *Writer) finish() {
 		}
 	}
 
+	// The count and marker are deliberately final. A committed marker means
+	// that the complete posting bucket and its count are committed with it.
+	var countBuf [8]byte
+	binary.BigEndian.PutUint64(countBuf[:], w.nodeCount)
+	if err := w.meta.Put(metaNodeCount, append([]byte(nil), countBuf[:]...)); err != nil {
+		w.fail(err)
+		return
+	}
+	if w.nodeIndexComplete {
+		if err := w.meta.Put(metaNodeIndexComplete, []byte{1}); err != nil {
+			w.fail(err)
+			return
+		}
+	}
 	if w.tx != nil {
 		if err := w.tx.Commit(); err != nil {
 			w.tx = nil
@@ -431,13 +451,13 @@ func (w *Writer) finish() {
 	}
 }
 
-// writeIndex sorts one index buffer and writes it in ascending key order,
-// committing at the same interval as everything else.
+// writeIndex sorts and compacts one index buffer, then writes it in
+// ascending key order, committing at the same interval as everything else.
 //
 // The keys are sorted first because a scattered insert splits pages and
 // stops FillPercent from helping — 3.6 times the time and 3.9 times the file
-// in the measurement recbuf.go quotes. A key repeated in the buffer becomes
-// a Put of the same key, which is harmless.
+// in the measurement recbuf.go quotes. Equal posting keys are compacted
+// before this loop, so they do not add write work.
 func (w *Writer) writeIndex(name []byte, buf *recBuf) {
 	if buf.len() == 0 {
 		return

@@ -29,10 +29,10 @@
 //
 // # What is still absent
 //
-//   - The tile index. calc_ranges and the range prefilters
-//     (filter_ways_by_ranges, filter_relations_by_ranges) drop candidates
-//     before the exact test runs; they change the cost, not the answer, and
-//     there is no index to read them from. Every scan here is a full scan.
+//   - C++ family-specific polygon tile ranges and way/relation parent
+//     postings. Standalone node execution sends a conservative polygon bbox
+//     to stores that can use it. Way and relation candidate collection still
+//     scans before the exact test.
 //   - Areas. The C++ marks its own area filtering "TODO" in both halves of
 //     the constraint, so there is nothing to port.
 //   - Attic data, as everywhere in this rewrite.

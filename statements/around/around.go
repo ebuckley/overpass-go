@@ -2,11 +2,11 @@
 // polyline-buffer) geographic filter. See PLAN.md phase 2 for scope: the
 // great-circle distance/line-distance math and the point/segment
 // "is_inside" tests are ported with the C++ engine's exact formulas and
-// constants (see package geo), but the tile-indexed cheap prefilter
-// (radius_lat_lons bucketed by Uint32_Index) is replaced with a direct
-// expanded-bbox test per center point — same purpose (cheaply exclude
-// far-away candidates before the expensive great-circle check), no real
-// tile index to bucket into yet. Way and relation membership is the C++
+// constants (see package geo). The C++ family-specific tile expansion
+// (radius_lat_lons bucketed by Uint32_Index) is replaced with a conservative
+// expanded bbox. Standalone node execution sends this hint to stores that can
+// use quadtile postings; way and relation candidates still scan. Way and
+// relation membership is the C++
 // engine's own test, not the "any member node is inside" approximation that
 // bboxquery and polygonquery still use: a way counts when a member node is
 // inside or when one of its segments comes within the radius of the source

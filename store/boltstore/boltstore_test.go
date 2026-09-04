@@ -3,8 +3,8 @@
 //
 // Everything here that is not the conformance suite tests something the
 // suite cannot see, because it is not part of the interface: the
-// Create/Open/Read lifecycle, the reverse-membership buckets, the cell
-// index, and the codec's round trip through a real file.
+// Create/Open/Read lifecycle, the reverse-membership buckets, the quadtile
+// postings, and the codec's round trip through a real file.
 package boltstore_test
 
 import (
@@ -298,7 +298,7 @@ func TestParentIndexAgreesWithAFullScan(t *testing.T) {
 	}
 }
 
-// TestBboxReadsLessButLosesNothing is the cell index. The suite already
+// TestBboxReadsLessButLosesNothing is the quadtile index. The suite already
 // pins that a box loses nothing; this pins the other half, which is that
 // the box is answered at all — without it the index could be dead code and
 // every test would still pass.
@@ -344,10 +344,9 @@ func TestBboxReadsLessButLosesNothing(t *testing.T) {
 	}
 }
 
-// TestBboxAtTheEdgesOfTheWorld pins the clamping of the cell arithmetic: a
-// box against a pole or against the antimeridian must still find what is
-// there. These are the coordinates where an off-by-one cell loses an
-// element and nothing else notices.
+// TestBboxAtTheEdgesOfTheWorld pins the full-scan fallback for polar and
+// antimeridian boxes. These are the coordinates where a range error can lose
+// an element and nothing else notices.
 func TestBboxAtTheEdgesOfTheWorld(t *testing.T) {
 	nodes := []datatypes.NodeSkeleton{
 		{ID: 1, Lat: 90, Lon: 180},

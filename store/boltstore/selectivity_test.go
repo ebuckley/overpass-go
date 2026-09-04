@@ -1,5 +1,6 @@
-// This file pins the bail-out of nodesInBbox: a cell index that names most
-// of the store is slower than no index at all, so it must give up.
+// This file pins the deterministic work-budget fallback of nodesInBbox: a
+// posting scan that names most of the store is slower than no index at all,
+// so it must give up.
 //
 // It is an internal test, and it is the only one in this package, because
 // the thing it pins is not visible through store.Transaction. The interface
@@ -10,9 +11,14 @@
 package boltstore
 
 import (
+	"encoding/binary"
+	"math"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
+
+	"go.etcd.io/bbolt"
 
 	"overpass-go/datatypes"
 	"overpass-go/store"
@@ -116,7 +122,102 @@ func BenchmarkNodesAll(b *testing.B) { benchWalk(b, store.All()) }
 func BenchmarkNodesWholeWorld(b *testing.B) {
 	benchWalk(b, store.WithinBbox(-90, -180, 90, 180))
 }
-func BenchmarkNodesSmallBox(b *testing.B) { benchWalk(b, store.WithinBbox(10, 10, 12, 12)) }
+func BenchmarkNodesSmallBox(b *testing.B) { benchWalk(b, store.WithinBbox(-81, 10, -79, 12)) }
+
+// BenchmarkNodesCoarseCellBaseline retains the removed 0.1-degree posting
+// traversal in test code only. It measures the old row seeks, posting reads,
+// ID sort, and primary-record seeks without preserving the old production
+// schema.
+func BenchmarkNodesCoarseCellBaseline(b *testing.B) {
+	tx := worldStore(b, 200_000)
+	indexDB, err := bbolt.Open(filepath.Join(b.TempDir(), "coarse-index.db"), 0o644, nil)
+	if err != nil {
+		b.Fatal(err)
+	}
+	b.Cleanup(func() { indexDB.Close() })
+	if err := indexDB.Update(func(btx *bbolt.Tx) error {
+		bucket, err := btx.CreateBucket([]byte("nodes_by_cell"))
+		if err != nil {
+			return err
+		}
+		var key [12]byte
+		for node := range tx.Nodes(store.All()) {
+			if err := bucket.Put(coarseCellKey(key[:0], node.Lat, node.Lon, node.ID), nil); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		b.Fatal(err)
+	}
+	indexTx, err := indexDB.Begin(false)
+	if err != nil {
+		b.Fatal(err)
+	}
+	b.Cleanup(func() { indexTx.Rollback() })
+	bucket := indexTx.Bucket([]byte("nodes_by_cell"))
+
+	b.ResetTimer()
+	for range b.N {
+		ids := coarseCellIDs(bucket, -81, 10, -79, 12)
+		if len(ids) == 0 {
+			b.Fatal("coarse index returned no candidates")
+		}
+		count := 0
+		for range tx.Nodes(store.ByIDs(ids)) {
+			count++
+		}
+		if count != len(ids) {
+			b.Fatalf("read %d primary records for %d postings", count, len(ids))
+		}
+	}
+}
+
+func coarseCellIDs(bucket *bbolt.Bucket, south, west, north, east float64) []datatypes.ObjectID {
+	latLo, lonLo := coarseCellOf(south, west)
+	latHi, lonHi := coarseCellOf(north, east)
+	var ids []datatypes.ObjectID
+	var scratch [12]byte
+	cursor := bucket.Cursor()
+	for lat := latLo; lat <= latHi; lat++ {
+		prefix := coarseCellPrefix(scratch[:0], lat, lonLo)
+		for key, _ := cursor.Seek(prefix); key != nil && len(key) == 12; key, _ = cursor.Next() {
+			keyLat, keyLon := binary.BigEndian.Uint16(key), binary.BigEndian.Uint16(key[2:])
+			if keyLat != lat || keyLon > lonHi {
+				break
+			}
+			ids = append(ids, datatypes.ObjectID(binary.BigEndian.Uint64(key[4:])))
+		}
+	}
+	slices.Sort(ids)
+	return slices.Compact(ids)
+}
+
+func coarseCellKey(dst []byte, lat, lon float64, id datatypes.ObjectID) []byte {
+	cellLat, cellLon := coarseCellOf(lat, lon)
+	dst = coarseCellPrefix(dst, cellLat, cellLon)
+	return binary.BigEndian.AppendUint64(dst, uint64(id))
+}
+
+func coarseCellPrefix(dst []byte, lat, lon uint16) []byte {
+	dst = binary.BigEndian.AppendUint16(dst, lat)
+	return binary.BigEndian.AppendUint16(dst, lon)
+}
+
+func coarseCellOf(lat, lon float64) (uint16, uint16) {
+	return coarseQuantize(lat, -90, 180), coarseQuantize(lon, -180, 360)
+}
+
+func coarseQuantize(value, origin, span float64) uint16 {
+	cell := math.Floor((value - origin) * 10)
+	if cell < 0 || math.IsNaN(cell) {
+		return 0
+	}
+	if max := span*10 - 1; cell > max {
+		cell = max
+	}
+	return uint16(cell)
+}
 
 func benchWalk(b *testing.B, sel store.Selection) {
 	tx := worldStore(b, 200000)
