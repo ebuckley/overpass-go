@@ -6,14 +6,14 @@ package ql_test
 import (
 	"testing"
 
-	"overpass-go/datatypes"
-	"overpass-go/ql"
-	"overpass-go/resource"
-	"overpass-go/statement"
-	"overpass-go/store"
+	"github.com/ebuckley/overpass-go/datatypes"
+	"github.com/ebuckley/overpass-go/ql"
+	"github.com/ebuckley/overpass-go/resource"
+	"github.com/ebuckley/overpass-go/statement"
+	"github.com/ebuckley/overpass-go/store"
 
-	_ "overpass-go/statements/osmscript"
-	_ "overpass-go/statements/print"
+	_ "github.com/ebuckley/overpass-go/statements/osmscript"
+	_ "github.com/ebuckley/overpass-go/statements/print"
 )
 
 // parseScript parses a whole QL query through a fresh GlobalSettings.

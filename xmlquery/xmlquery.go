@@ -64,8 +64,8 @@ import (
 	"strconv"
 	"strings"
 
-	"overpass-go/diagnostics"
-	"overpass-go/statement"
+	"github.com/ebuckley/overpass-go/diagnostics"
+	"github.com/ebuckley/overpass-go/statement"
 )
 
 // ParseScript parses a complete Overpass XML query and returns its root

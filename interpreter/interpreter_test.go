@@ -7,9 +7,9 @@ import (
 	"strings"
 	"testing"
 
-	"overpass-go/interpreter"
-	"overpass-go/store"
-	"overpass-go/store/boltstore"
+	"github.com/ebuckley/overpass-go/interpreter"
+	"github.com/ebuckley/overpass-go/store"
+	"github.com/ebuckley/overpass-go/store/boltstore"
 )
 
 func newHandler(t *testing.T, opts interpreter.Options) http.Handler {

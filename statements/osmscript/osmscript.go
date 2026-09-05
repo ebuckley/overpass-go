@@ -28,9 +28,9 @@ import (
 	"strings"
 	"time"
 
-	"overpass-go/output"
-	"overpass-go/resource"
-	"overpass-go/statement"
+	"github.com/ebuckley/overpass-go/output"
+	"github.com/ebuckley/overpass-go/resource"
+	"github.com/ebuckley/overpass-go/statement"
 )
 
 func init() {

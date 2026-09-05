@@ -3,9 +3,9 @@ package evaluator
 import (
 	"testing"
 
-	"overpass-go/datatypes"
-	"overpass-go/resource"
-	"overpass-go/statement"
+	"github.com/ebuckley/overpass-go/datatypes"
+	"github.com/ebuckley/overpass-go/resource"
+	"github.com/ebuckley/overpass-go/statement"
 )
 
 // setOf publishes one named set of nodes, each carrying a "k" tag with the

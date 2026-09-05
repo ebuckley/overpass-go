@@ -8,8 +8,8 @@ import (
 	"io"
 	"strconv"
 
-	"overpass-go/datatypes"
-	"overpass-go/geometry"
+	"github.com/ebuckley/overpass-go/datatypes"
+	"github.com/ebuckley/overpass-go/geometry"
 )
 
 // XML writes the osm3s XML format. It is the port of Output_XML; where the

@@ -13,7 +13,7 @@
 package ql
 
 import (
-	"overpass-go/statement"
+	"github.com/ebuckley/overpass-go/statement"
 )
 
 // parseCoordQuery ports parse_coord_query (map_ql_parser.cc:989-1014). The

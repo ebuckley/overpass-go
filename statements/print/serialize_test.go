@@ -7,9 +7,9 @@ import (
 	"strings"
 	"testing"
 
-	"overpass-go/datatypes"
-	"overpass-go/output"
-	"overpass-go/resource"
+	"github.com/ebuckley/overpass-go/datatypes"
+	"github.com/ebuckley/overpass-go/output"
+	"github.com/ebuckley/overpass-go/resource"
 )
 
 // run executes a print statement built from attrs against a Manager holding

@@ -1,4 +1,4 @@
-module overpass-go
+module github.com/ebuckley/overpass-go
 
 go 1.26.7
 

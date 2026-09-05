@@ -20,8 +20,8 @@ import (
 
 	"go.etcd.io/bbolt"
 
-	"overpass-go/datatypes"
-	"overpass-go/store"
+	"github.com/ebuckley/overpass-go/datatypes"
+	"github.com/ebuckley/overpass-go/store"
 )
 
 // worldStore writes n nodes spread over the whole world and gives back one

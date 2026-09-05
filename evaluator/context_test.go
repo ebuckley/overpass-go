@@ -3,10 +3,10 @@ package evaluator
 import (
 	"testing"
 
-	"overpass-go/datatypes"
-	"overpass-go/geo"
-	"overpass-go/resource"
-	"overpass-go/statement"
+	"github.com/ebuckley/overpass-go/datatypes"
+	"github.com/ebuckley/overpass-go/geo"
+	"github.com/ebuckley/overpass-go/resource"
+	"github.com/ebuckley/overpass-go/statement"
 )
 
 func TestEvalContextNodeAccessors(t *testing.T) {

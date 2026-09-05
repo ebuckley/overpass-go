@@ -3,7 +3,7 @@
 
 package evaluator
 
-import "overpass-go/datatypes"
+import "github.com/ebuckley/overpass-go/datatypes"
 
 // EvalContext is this rewrite's stand-in for Element_With_Context< Object >.
 //

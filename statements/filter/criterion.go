@@ -6,8 +6,8 @@
 package filter
 
 import (
-	"overpass-go/ql"
-	"overpass-go/statement"
+	"github.com/ebuckley/overpass-go/ql"
+	"github.com/ebuckley/overpass-go/statement"
 )
 
 func init() {

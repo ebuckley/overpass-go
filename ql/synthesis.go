@@ -13,7 +13,7 @@
 package ql
 
 import (
-	"overpass-go/statement"
+	"github.com/ebuckley/overpass-go/statement"
 )
 
 // parseMake ports parse_make (map_ql_parser.cc:823-872). strategy is "make"

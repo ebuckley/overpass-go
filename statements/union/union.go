@@ -6,8 +6,8 @@
 package union
 
 import (
-	"overpass-go/resource"
-	"overpass-go/statement"
+	"github.com/ebuckley/overpass-go/resource"
+	"github.com/ebuckley/overpass-go/statement"
 )
 
 func init() {

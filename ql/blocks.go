@@ -32,7 +32,7 @@
 package ql
 
 import (
-	"overpass-go/statement"
+	"github.com/ebuckley/overpass-go/statement"
 )
 
 // parseUnion ports parse_union (map_ql_parser.cc:467-490): "(" has been

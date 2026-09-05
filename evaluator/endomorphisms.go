@@ -21,7 +21,7 @@ package evaluator
 import (
 	"math"
 
-	"overpass-go/statement"
+	"github.com/ebuckley/overpass-go/statement"
 )
 
 func init() {

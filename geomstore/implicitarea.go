@@ -27,9 +27,9 @@
 package geomstore
 
 import (
-	"overpass-go/datatypes"
-	"overpass-go/geo"
-	"overpass-go/store"
+	"github.com/ebuckley/overpass-go/datatypes"
+	"github.com/ebuckley/overpass-go/geo"
+	"github.com/ebuckley/overpass-go/store"
 )
 
 // IsClosedWay is the closedness test the C++ writes in five places

@@ -61,13 +61,13 @@ import (
 	"sort"
 	"strconv"
 
-	"overpass-go/datatypes"
-	"overpass-go/diagnostics"
-	"overpass-go/geometry"
-	"overpass-go/geomstore"
-	"overpass-go/output"
-	"overpass-go/resource"
-	"overpass-go/statement"
+	"github.com/ebuckley/overpass-go/datatypes"
+	"github.com/ebuckley/overpass-go/diagnostics"
+	"github.com/ebuckley/overpass-go/geometry"
+	"github.com/ebuckley/overpass-go/geomstore"
+	"github.com/ebuckley/overpass-go/output"
+	"github.com/ebuckley/overpass-go/resource"
+	"github.com/ebuckley/overpass-go/statement"
 )
 
 func init() {

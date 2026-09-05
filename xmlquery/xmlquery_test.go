@@ -9,18 +9,18 @@ import (
 	"strings"
 	"testing"
 
-	"overpass-go/datatypes"
-	"overpass-go/diagnostics"
-	"overpass-go/resource"
-	"overpass-go/statement"
-	"overpass-go/store"
-	"overpass-go/xmlquery"
+	"github.com/ebuckley/overpass-go/datatypes"
+	"github.com/ebuckley/overpass-go/diagnostics"
+	"github.com/ebuckley/overpass-go/resource"
+	"github.com/ebuckley/overpass-go/statement"
+	"github.com/ebuckley/overpass-go/store"
+	"github.com/ebuckley/overpass-go/xmlquery"
 
-	_ "overpass-go/statements/idquery"
-	_ "overpass-go/statements/item"
-	_ "overpass-go/statements/osmscript"
-	_ "overpass-go/statements/print"
-	_ "overpass-go/statements/union"
+	_ "github.com/ebuckley/overpass-go/statements/idquery"
+	_ "github.com/ebuckley/overpass-go/statements/item"
+	_ "github.com/ebuckley/overpass-go/statements/osmscript"
+	_ "github.com/ebuckley/overpass-go/statements/print"
+	_ "github.com/ebuckley/overpass-go/statements/union"
 )
 
 func newGS() *statement.GlobalSettings {

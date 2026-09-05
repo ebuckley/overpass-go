@@ -45,13 +45,13 @@
 package evaluator
 
 import (
-	"overpass-go/datatypes"
-	"overpass-go/geo"
-	"overpass-go/geometry"
-	"overpass-go/geomstore"
-	"overpass-go/resource"
-	"overpass-go/statement"
-	"overpass-go/store"
+	"github.com/ebuckley/overpass-go/datatypes"
+	"github.com/ebuckley/overpass-go/geo"
+	"github.com/ebuckley/overpass-go/geometry"
+	"github.com/ebuckley/overpass-go/geomstore"
+	"github.com/ebuckley/overpass-go/resource"
+	"github.com/ebuckley/overpass-go/statement"
+	"github.com/ebuckley/overpass-go/store"
 )
 
 // The C++ statement names of the geometry evaluators.

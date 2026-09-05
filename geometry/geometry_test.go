@@ -6,7 +6,7 @@ package geometry_test
 import (
 	"testing"
 
-	"overpass-go/geometry"
+	"github.com/ebuckley/overpass-go/geometry"
 )
 
 func TestBboxValid(t *testing.T) {

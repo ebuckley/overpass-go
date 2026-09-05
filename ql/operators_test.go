@@ -8,16 +8,16 @@ package ql_test
 import (
 	"testing"
 
-	"overpass-go/datatypes"
-	"overpass-go/resource"
-	"overpass-go/statement"
-	"overpass-go/store"
+	"github.com/ebuckley/overpass-go/datatypes"
+	"github.com/ebuckley/overpass-go/resource"
+	"github.com/ebuckley/overpass-go/statement"
+	"github.com/ebuckley/overpass-go/store"
 
-	_ "overpass-go/evaluator"
-	_ "overpass-go/statements/convert"
-	_ "overpass-go/statements/ifelse"
-	_ "overpass-go/statements/make"
-	_ "overpass-go/statements/setprop"
+	_ "github.com/ebuckley/overpass-go/evaluator"
+	_ "github.com/ebuckley/overpass-go/statements/convert"
+	_ "github.com/ebuckley/overpass-go/statements/ifelse"
+	_ "github.com/ebuckley/overpass-go/statements/make"
+	_ "github.com/ebuckley/overpass-go/statements/setprop"
 )
 
 // evalViaMake parses `make check v=<expr>;`, runs it, and returns the value the

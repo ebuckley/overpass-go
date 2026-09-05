@@ -34,7 +34,7 @@
 // yet plumbed into diagnostics.
 package ql
 
-import "overpass-go/diagnostics"
+import "github.com/ebuckley/overpass-go/diagnostics"
 
 // Node is one node of a Tree: a token's text together with the line/col of
 // its first character (mirroring Token.Line/Token.Col) and the tree indices

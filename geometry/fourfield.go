@@ -20,7 +20,7 @@
 // test's read-out.
 package geometry
 
-import "overpass-go/geo"
+import "github.com/ebuckley/overpass-go/geo"
 
 // areaOracle is Area_Oracle (four_field_index.h:39-47), the seam between the
 // quadtree and the polygon it indexes.

@@ -3,9 +3,9 @@ package dispatch
 import (
 	"testing"
 
-	"overpass-go/diagnostics"
-	"overpass-go/resource"
-	"overpass-go/statement"
+	"github.com/ebuckley/overpass-go/diagnostics"
+	"github.com/ebuckley/overpass-go/resource"
+	"github.com/ebuckley/overpass-go/statement"
 )
 
 type execFuncStatement struct {

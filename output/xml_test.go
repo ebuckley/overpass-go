@@ -4,9 +4,9 @@ import (
 	"strings"
 	"testing"
 
-	"overpass-go/datatypes"
-	"overpass-go/geometry"
-	"overpass-go/output"
+	"github.com/ebuckley/overpass-go/datatypes"
+	"github.com/ebuckley/overpass-go/geometry"
+	"github.com/ebuckley/overpass-go/output"
 )
 
 // render runs f against a fresh XML handler and returns what it wrote.

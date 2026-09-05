@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"overpass-go/datatypes"
+	"github.com/ebuckley/overpass-go/datatypes"
 )
 
 const sampleOSM = `<?xml version="1.0" encoding="UTF-8"?>

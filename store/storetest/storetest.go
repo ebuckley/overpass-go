@@ -44,9 +44,9 @@ import (
 	"slices"
 	"testing"
 
-	"overpass-go/datatypes"
-	"overpass-go/geometry"
-	"overpass-go/store"
+	"github.com/ebuckley/overpass-go/datatypes"
+	"github.com/ebuckley/overpass-go/geometry"
+	"github.com/ebuckley/overpass-go/store"
 )
 
 // Loader builds a Transaction that holds exactly the given elements. Each

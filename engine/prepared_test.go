@@ -6,10 +6,10 @@ import (
 	"sync"
 	"testing"
 
-	"overpass-go/output"
-	"overpass-go/resource"
-	"overpass-go/statement"
-	"overpass-go/store"
+	"github.com/ebuckley/overpass-go/output"
+	"github.com/ebuckley/overpass-go/resource"
+	"github.com/ebuckley/overpass-go/statement"
+	"github.com/ebuckley/overpass-go/store"
 )
 
 type preparedTestStatement struct {

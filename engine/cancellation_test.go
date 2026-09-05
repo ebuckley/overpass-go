@@ -7,10 +7,10 @@ import (
 	"testing"
 	"time"
 
-	"overpass-go/diagnostics"
-	"overpass-go/resource"
-	"overpass-go/statement"
-	"overpass-go/store"
+	"github.com/ebuckley/overpass-go/diagnostics"
+	"github.com/ebuckley/overpass-go/resource"
+	"github.com/ebuckley/overpass-go/statement"
+	"github.com/ebuckley/overpass-go/store"
 )
 
 type capturePanicStatement struct {

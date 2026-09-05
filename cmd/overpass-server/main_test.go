@@ -15,9 +15,9 @@ import (
 
 	"go.etcd.io/bbolt"
 
-	"overpass-go/datatypes"
-	"overpass-go/store"
-	"overpass-go/store/boltstore"
+	"github.com/ebuckley/overpass-go/datatypes"
+	"github.com/ebuckley/overpass-go/store"
+	"github.com/ebuckley/overpass-go/store/boltstore"
 )
 
 func makeDB(t *testing.T) string {

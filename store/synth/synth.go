@@ -50,8 +50,8 @@ import (
 	"math/rand"
 	"strconv"
 
-	"overpass-go/datatypes"
-	"overpass-go/store"
+	"github.com/ebuckley/overpass-go/datatypes"
+	"github.com/ebuckley/overpass-go/store"
 )
 
 // The measured counts of the New Zealand extract. Country is these three.

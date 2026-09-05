@@ -26,7 +26,7 @@ import (
 	"sort"
 	"strings"
 
-	"overpass-go/statement"
+	"github.com/ebuckley/overpass-go/statement"
 )
 
 func init() {

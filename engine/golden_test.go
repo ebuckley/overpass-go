@@ -54,8 +54,8 @@ import (
 	"sync"
 	"testing"
 
-	"overpass-go/engine"
-	"overpass-go/store"
+	"github.com/ebuckley/overpass-go/engine"
+	"github.com/ebuckley/overpass-go/store"
 )
 
 // goldenCase is one fixture from the C++ suite.

@@ -3,7 +3,7 @@ package store
 import (
 	"iter"
 
-	"overpass-go/datatypes"
+	"github.com/ebuckley/overpass-go/datatypes"
 )
 
 // ErrorTransaction is the optional corruption-reporting part of a read

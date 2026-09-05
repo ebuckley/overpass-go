@@ -4,7 +4,7 @@ import (
 	"slices"
 	"testing"
 
-	"overpass-go/datatypes"
+	"github.com/ebuckley/overpass-go/datatypes"
 )
 
 func TestMemTransactionRoundTrip(t *testing.T) {

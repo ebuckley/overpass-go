@@ -16,7 +16,7 @@ import (
 	"strings"
 	"testing"
 
-	"overpass-go/datatypes"
+	"github.com/ebuckley/overpass-go/datatypes"
 )
 
 // TestAWriteFaultIsReportedAtClose is the whole of the deferred-fault rule:

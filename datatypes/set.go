@@ -5,8 +5,8 @@ package datatypes
 import (
 	"slices"
 
-	"overpass-go/geo"
-	"overpass-go/geometry"
+	"github.com/ebuckley/overpass-go/geo"
+	"github.com/ebuckley/overpass-go/geometry"
 )
 
 // Index is a coarse spatial/temporal bucket key. The C++ engine computes

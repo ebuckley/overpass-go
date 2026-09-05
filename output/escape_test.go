@@ -3,7 +3,7 @@ package output_test
 import (
 	"testing"
 
-	"overpass-go/output"
+	"github.com/ebuckley/overpass-go/output"
 )
 
 func TestEscapeXML(t *testing.T) {

@@ -55,8 +55,8 @@ import (
 	"sync"
 	"testing"
 
-	"overpass-go/engine"
-	"overpass-go/store"
+	"github.com/ebuckley/overpass-go/engine"
+	"github.com/ebuckley/overpass-go/store"
 )
 
 // TestUnittestsMakeArea runs case 4 of the make_area driver.

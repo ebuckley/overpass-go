@@ -19,9 +19,9 @@ import (
 	"syscall"
 	"time"
 
-	"overpass-go/interpreter"
-	"overpass-go/resource"
-	"overpass-go/store/boltstore"
+	"github.com/ebuckley/overpass-go/interpreter"
+	"github.com/ebuckley/overpass-go/resource"
+	"github.com/ebuckley/overpass-go/store/boltstore"
 )
 
 type config struct {

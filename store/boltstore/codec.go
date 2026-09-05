@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"math"
 
-	"overpass-go/datatypes"
+	"github.com/ebuckley/overpass-go/datatypes"
 )
 
 // This file is the codec: the hand-written encoding of the three skeletons,

@@ -12,8 +12,8 @@ import (
 	"math"
 	"testing"
 
-	"overpass-go/geo"
-	"overpass-go/geometry"
+	"github.com/ebuckley/overpass-go/geo"
+	"github.com/ebuckley/overpass-go/geometry"
 )
 
 func pt(lat, lon float64) geo.Point { return geo.Point{Lat: lat, Lon: lon} }

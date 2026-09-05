@@ -3,15 +3,15 @@ package query
 import (
 	"testing"
 
-	"overpass-go/datatypes"
-	"overpass-go/diagnostics"
-	"overpass-go/resource"
-	"overpass-go/statement"
-	"overpass-go/statements/around"
-	"overpass-go/statements/bboxquery"
-	"overpass-go/statements/idquery"
-	"overpass-go/statements/polygonquery"
-	"overpass-go/store"
+	"github.com/ebuckley/overpass-go/datatypes"
+	"github.com/ebuckley/overpass-go/diagnostics"
+	"github.com/ebuckley/overpass-go/resource"
+	"github.com/ebuckley/overpass-go/statement"
+	"github.com/ebuckley/overpass-go/statements/around"
+	"github.com/ebuckley/overpass-go/statements/bboxquery"
+	"github.com/ebuckley/overpass-go/statements/idquery"
+	"github.com/ebuckley/overpass-go/statements/polygonquery"
+	"github.com/ebuckley/overpass-go/store"
 )
 
 func newGS() *statement.GlobalSettings {

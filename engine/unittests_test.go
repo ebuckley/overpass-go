@@ -48,7 +48,7 @@ import (
 	"strings"
 	"testing"
 
-	"overpass-go/engine"
+	"github.com/ebuckley/overpass-go/engine"
 )
 
 // unitCase is one case of one C++ statement driver.

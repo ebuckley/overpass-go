@@ -7,15 +7,15 @@ package ql_test
 import (
 	"testing"
 
-	"overpass-go/datatypes"
-	"overpass-go/geo"
-	"overpass-go/resource"
-	"overpass-go/store"
+	"github.com/ebuckley/overpass-go/datatypes"
+	"github.com/ebuckley/overpass-go/geo"
+	"github.com/ebuckley/overpass-go/resource"
+	"github.com/ebuckley/overpass-go/store"
 
-	_ "overpass-go/statements/areaquery"
-	_ "overpass-go/statements/coordquery"
-	_ "overpass-go/statements/maptoarea"
-	_ "overpass-go/statements/pivot"
+	_ "github.com/ebuckley/overpass-go/statements/areaquery"
+	_ "github.com/ebuckley/overpass-go/statements/coordquery"
+	_ "github.com/ebuckley/overpass-go/statements/maptoarea"
+	_ "github.com/ebuckley/overpass-go/statements/pivot"
 )
 
 // squareArea is a 1x1-degree area with its lower-left corner at (lat, lon).

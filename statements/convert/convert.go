@@ -22,11 +22,11 @@ import (
 	"fmt"
 	"slices"
 
-	"overpass-go/datatypes"
-	"overpass-go/evaluator"
-	"overpass-go/resource"
-	"overpass-go/statement"
-	"overpass-go/statements/setprop"
+	"github.com/ebuckley/overpass-go/datatypes"
+	"github.com/ebuckley/overpass-go/evaluator"
+	"github.com/ebuckley/overpass-go/resource"
+	"github.com/ebuckley/overpass-go/statement"
+	"github.com/ebuckley/overpass-go/statements/setprop"
 )
 
 func init() {

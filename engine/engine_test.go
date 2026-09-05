@@ -5,10 +5,10 @@ import (
 	"strings"
 	"testing"
 
-	"overpass-go/datatypes"
-	"overpass-go/engine"
-	"overpass-go/resource"
-	"overpass-go/store"
+	"github.com/ebuckley/overpass-go/datatypes"
+	"github.com/ebuckley/overpass-go/engine"
+	"github.com/ebuckley/overpass-go/resource"
+	"github.com/ebuckley/overpass-go/store"
 )
 
 // smallStore is three nodes and one way, enough to see a whole pipeline run

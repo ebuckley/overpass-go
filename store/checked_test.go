@@ -5,7 +5,7 @@ import (
 	"iter"
 	"testing"
 
-	"overpass-go/datatypes"
+	"github.com/ebuckley/overpass-go/datatypes"
 )
 
 type indexedErrorTransaction struct{ *MemTransaction }

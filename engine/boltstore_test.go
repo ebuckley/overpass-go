@@ -32,10 +32,10 @@ import (
 	"sync"
 	"testing"
 
-	"overpass-go/datatypes"
-	"overpass-go/engine"
-	"overpass-go/store"
-	"overpass-go/store/boltstore"
+	"github.com/ebuckley/overpass-go/datatypes"
+	"github.com/ebuckley/overpass-go/engine"
+	"github.com/ebuckley/overpass-go/store"
+	"github.com/ebuckley/overpass-go/store/boltstore"
 )
 
 // boltFixture is the C++ generator's dataset written to a bbolt database

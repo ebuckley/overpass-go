@@ -79,8 +79,8 @@ package output
 import (
 	"sort"
 
-	"overpass-go/datatypes"
-	"overpass-go/geometry"
+	"github.com/ebuckley/overpass-go/datatypes"
+	"github.com/ebuckley/overpass-go/geometry"
 )
 
 // Mode is the output-content bitmask, ported value-for-value from

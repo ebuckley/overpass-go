@@ -16,12 +16,12 @@ import (
 	"sync"
 	"time"
 
-	"overpass-go/diagnostics"
-	"overpass-go/engine"
-	"overpass-go/output"
-	"overpass-go/resource"
-	"overpass-go/store"
-	"overpass-go/store/boltstore"
+	"github.com/ebuckley/overpass-go/diagnostics"
+	"github.com/ebuckley/overpass-go/engine"
+	"github.com/ebuckley/overpass-go/output"
+	"github.com/ebuckley/overpass-go/resource"
+	"github.com/ebuckley/overpass-go/store"
+	"github.com/ebuckley/overpass-go/store/boltstore"
 )
 
 const maxRequestBytes = 16 << 20

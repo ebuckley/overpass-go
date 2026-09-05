@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"io"
 
-	"overpass-go/datatypes"
+	"github.com/ebuckley/overpass-go/datatypes"
 )
 
 // Save and Load are the snapshot format of the element store: the contents

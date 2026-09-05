@@ -16,7 +16,7 @@ package ql
 import (
 	"fmt"
 
-	"overpass-go/statement"
+	"github.com/ebuckley/overpass-go/statement"
 )
 
 // CriterionMaker builds a criterion Statement from a parsed "(...)"

@@ -8,9 +8,9 @@ import (
 	"strconv"
 	"strings"
 
-	"overpass-go/diagnostics"
-	"overpass-go/output"
-	"overpass-go/resource"
+	"github.com/ebuckley/overpass-go/diagnostics"
+	"github.com/ebuckley/overpass-go/output"
+	"github.com/ebuckley/overpass-go/resource"
 )
 
 // Bbox is a latitude and longitude bounding box. It is the Go form of

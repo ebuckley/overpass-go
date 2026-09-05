@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"overpass-go/engine"
-	"overpass-go/store/pbf"
+	"github.com/ebuckley/overpass-go/engine"
+	"github.com/ebuckley/overpass-go/store/pbf"
 )
 
 func TestManifestCoversRelationDownwardRecursionAndDataParameter(t *testing.T) {

@@ -8,9 +8,9 @@ import (
 
 	"go.etcd.io/bbolt"
 
-	"overpass-go/datatypes"
-	"overpass-go/quadtile"
-	"overpass-go/store"
+	"github.com/ebuckley/overpass-go/datatypes"
+	"github.com/ebuckley/overpass-go/quadtile"
+	"github.com/ebuckley/overpass-go/store"
 )
 
 // This file is the write side of the package: a store.Sink which puts one

@@ -1,8 +1,8 @@
 package statement
 
 import (
-	"overpass-go/datatypes"
-	"overpass-go/resource"
+	"github.com/ebuckley/overpass-go/datatypes"
+	"github.com/ebuckley/overpass-go/resource"
 )
 
 // QueryFilterStrategy is Query_Filter_Strategy: how a constraint prefers to

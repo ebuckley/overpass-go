@@ -1,0 +1,26 @@
+overpass-go
+Copyright 2026 overpass-go contributors
+SPDX-License-Identifier: AGPL-3.0-or-later
+
+This project is a Go rewrite of the Overpass API query execution engine.
+Its behavior, compatibility fixtures, and source references are based on
+the original Overpass API by Roland Olbricht and contributors:
+https://github.com/drolbr/Overpass-API
+Copyright in the original work remains with its respective authors.
+The original project is licensed under AGPL-3.0-or-later.
+
+The Go rewrite and changes were made by overpass-go contributors in 2026.
+This project is not an official release of the original Overpass API.
+
+overpass-go is free software: you can redistribute it and/or modify it
+under the terms of the GNU Affero General Public License as published by
+the Free Software Foundation, either version 3 of the License, or
+(at your option) any later version.
+
+It is distributed WITHOUT ANY WARRANTY; without even the implied warranty
+of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See LICENSE.
+
+Source code, including build scripts, is available at:
+https://github.com/ebuckley/overpass-go
+Each binary release includes a source archive with its Go dependencies.
+Dependency license notices are included in THIRD_PARTY_LICENSES.

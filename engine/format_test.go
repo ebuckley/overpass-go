@@ -4,8 +4,8 @@ import (
 	"strings"
 	"testing"
 
-	"overpass-go/engine"
-	"overpass-go/store"
+	"github.com/ebuckley/overpass-go/engine"
+	"github.com/ebuckley/overpass-go/store"
 )
 
 func TestRunQLHonorsJSONFormat(t *testing.T) {

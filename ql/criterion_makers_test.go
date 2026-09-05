@@ -9,16 +9,16 @@ package ql_test
 import (
 	"testing"
 
-	"overpass-go/datatypes"
-	"overpass-go/resource"
-	"overpass-go/store"
+	"github.com/ebuckley/overpass-go/datatypes"
+	"github.com/ebuckley/overpass-go/resource"
+	"github.com/ebuckley/overpass-go/store"
 
-	_ "overpass-go/statements/around"
-	_ "overpass-go/statements/bboxquery"
-	_ "overpass-go/statements/changed"
-	_ "overpass-go/statements/newer"
-	_ "overpass-go/statements/polygonquery"
-	_ "overpass-go/statements/user"
+	_ "github.com/ebuckley/overpass-go/statements/around"
+	_ "github.com/ebuckley/overpass-go/statements/bboxquery"
+	_ "github.com/ebuckley/overpass-go/statements/changed"
+	_ "github.com/ebuckley/overpass-go/statements/newer"
+	_ "github.com/ebuckley/overpass-go/statements/polygonquery"
+	_ "github.com/ebuckley/overpass-go/statements/user"
 )
 
 // execQL parses src and executes the resulting statement against tx,

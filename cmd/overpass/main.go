@@ -52,11 +52,11 @@ import (
 	"strings"
 	"time"
 
-	"overpass-go/datatypes"
-	"overpass-go/engine"
-	"overpass-go/store"
-	"overpass-go/store/boltstore"
-	"overpass-go/store/pbf"
+	"github.com/ebuckley/overpass-go/datatypes"
+	"github.com/ebuckley/overpass-go/engine"
+	"github.com/ebuckley/overpass-go/store"
+	"github.com/ebuckley/overpass-go/store/boltstore"
+	"github.com/ebuckley/overpass-go/store/pbf"
 )
 
 // writerOptions parses binary byte units. An empty value selects the writer

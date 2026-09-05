@@ -11,9 +11,9 @@ import (
 	"bytes"
 	"testing"
 
-	"overpass-go/datatypes"
-	"overpass-go/store"
-	"overpass-go/store/storetest"
+	"github.com/ebuckley/overpass-go/datatypes"
+	"github.com/ebuckley/overpass-go/store"
+	"github.com/ebuckley/overpass-go/store/storetest"
 )
 
 // loadMem is the Loader of MemTransaction, and the first half of the

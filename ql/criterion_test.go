@@ -3,9 +3,9 @@ package ql
 import (
 	"testing"
 
-	"overpass-go/diagnostics"
-	"overpass-go/resource"
-	"overpass-go/statement"
+	"github.com/ebuckley/overpass-go/diagnostics"
+	"github.com/ebuckley/overpass-go/resource"
+	"github.com/ebuckley/overpass-go/statement"
 )
 
 // fakeCriterionMaker is a minimal CriterionMaker for testing the registry

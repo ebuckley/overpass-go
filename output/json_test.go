@@ -4,9 +4,9 @@ import (
 	"strings"
 	"testing"
 
-	"overpass-go/datatypes"
-	"overpass-go/geometry"
-	"overpass-go/output"
+	"github.com/ebuckley/overpass-go/datatypes"
+	"github.com/ebuckley/overpass-go/geometry"
+	"github.com/ebuckley/overpass-go/output"
 )
 
 func renderJSON(f func(*output.JSON)) string {

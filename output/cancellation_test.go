@@ -4,8 +4,8 @@ import (
 	"bytes"
 	"testing"
 
-	"overpass-go/datatypes"
-	"overpass-go/geometry"
+	"github.com/ebuckley/overpass-go/datatypes"
+	"github.com/ebuckley/overpass-go/geometry"
 )
 
 type checkpointPanic struct{}

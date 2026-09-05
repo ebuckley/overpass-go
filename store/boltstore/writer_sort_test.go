@@ -9,7 +9,7 @@ import (
 
 	"go.etcd.io/bbolt"
 
-	"overpass-go/datatypes"
+	"github.com/ebuckley/overpass-go/datatypes"
 )
 
 // TestExternalSortMatchesUnspilledBuckets compares the physical primary and

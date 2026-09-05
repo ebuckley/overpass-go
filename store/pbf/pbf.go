@@ -60,8 +60,8 @@ import (
 	"io"
 	"time"
 
-	"overpass-go/datatypes"
-	"overpass-go/store"
+	"github.com/ebuckley/overpass-go/datatypes"
+	"github.com/ebuckley/overpass-go/store"
 )
 
 // The two size ceilings. A blob header is a few dozen bytes and a blob is

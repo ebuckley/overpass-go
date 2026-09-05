@@ -14,7 +14,7 @@ package geometry
 import (
 	"math"
 
-	"overpass-go/geo"
+	"github.com/ebuckley/overpass-go/geo"
 )
 
 // interpolationDegToArc is the C++'s deg_to_arc, acos(0)/90.

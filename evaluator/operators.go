@@ -21,9 +21,9 @@
 package evaluator
 
 import (
-	"overpass-go/geometry"
-	"overpass-go/resource"
-	"overpass-go/statement"
+	"github.com/ebuckley/overpass-go/geometry"
+	"github.com/ebuckley/overpass-go/resource"
+	"github.com/ebuckley/overpass-go/statement"
 )
 
 func init() {

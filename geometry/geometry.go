@@ -95,7 +95,7 @@
 //     a point that sits within half a unit in the last place of a bbox edge.
 package geometry
 
-import "overpass-go/geo"
+import "github.com/ebuckley/overpass-go/geo"
 
 // Kind says what shape a Geometry has. It replaces the
 // has_line_geometry()/has_multiline_geometry()/has_components()/

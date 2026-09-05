@@ -35,10 +35,10 @@ import (
 	"slices"
 	"strconv"
 
-	"overpass-go/datatypes"
-	"overpass-go/evaluator"
-	"overpass-go/resource"
-	"overpass-go/statement"
+	"github.com/ebuckley/overpass-go/datatypes"
+	"github.com/ebuckley/overpass-go/evaluator"
+	"github.com/ebuckley/overpass-go/resource"
+	"github.com/ebuckley/overpass-go/statement"
 )
 
 func init() {

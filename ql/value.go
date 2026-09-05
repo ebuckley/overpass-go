@@ -53,7 +53,7 @@
 package ql
 
 import (
-	"overpass-go/statement"
+	"github.com/ebuckley/overpass-go/statement"
 )
 
 // EvalContext is the surviving part of Statement::QL_Context (statement.h:132):

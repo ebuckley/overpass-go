@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"overpass-go/datatypes"
+	"github.com/ebuckley/overpass-go/datatypes"
 )
 
 // filled is the store every snapshot case round-trips: one element of each

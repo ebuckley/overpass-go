@@ -7,11 +7,11 @@ import (
 	"testing"
 	"time"
 
-	"overpass-go/datatypes"
-	"overpass-go/diagnostics"
-	"overpass-go/geometry"
-	"overpass-go/output"
-	"overpass-go/store"
+	"github.com/ebuckley/overpass-go/datatypes"
+	"github.com/ebuckley/overpass-go/diagnostics"
+	"github.com/ebuckley/overpass-go/geometry"
+	"github.com/ebuckley/overpass-go/output"
+	"github.com/ebuckley/overpass-go/store"
 )
 
 func newTestManager() *Manager {

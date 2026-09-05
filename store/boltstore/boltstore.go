@@ -87,11 +87,11 @@ import (
 
 	"go.etcd.io/bbolt"
 
-	"overpass-go/datatypes"
-	"overpass-go/geo"
-	"overpass-go/geometry"
-	"overpass-go/quadtile"
-	"overpass-go/store"
+	"github.com/ebuckley/overpass-go/datatypes"
+	"github.com/ebuckley/overpass-go/geo"
+	"github.com/ebuckley/overpass-go/geometry"
+	"github.com/ebuckley/overpass-go/quadtile"
+	"github.com/ebuckley/overpass-go/store"
 )
 
 // The bucket names of the schema above.

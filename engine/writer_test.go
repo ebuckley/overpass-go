@@ -26,9 +26,9 @@ import (
 	"sync"
 	"testing"
 
-	"overpass-go/engine"
-	"overpass-go/store"
-	"overpass-go/store/boltstore"
+	"github.com/ebuckley/overpass-go/engine"
+	"github.com/ebuckley/overpass-go/store"
+	"github.com/ebuckley/overpass-go/store/boltstore"
 )
 
 // streamedFixture is the C++ generator's dataset, streamed into a database

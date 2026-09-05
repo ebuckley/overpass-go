@@ -3,7 +3,7 @@ package ql
 import (
 	"testing"
 
-	"overpass-go/diagnostics"
+	"github.com/ebuckley/overpass-go/diagnostics"
 )
 
 // parseTree runs NewTree over src through a fresh Lexer/ErrorOutput pair,

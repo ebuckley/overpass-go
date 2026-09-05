@@ -18,8 +18,8 @@ import (
 	"strings"
 	"time"
 
-	"overpass-go/datatypes"
-	"overpass-go/store/pbf"
+	"github.com/ebuckley/overpass-go/datatypes"
+	"github.com/ebuckley/overpass-go/store/pbf"
 )
 
 type manifest struct {

@@ -7,11 +7,11 @@ package print
 import (
 	"testing"
 
-	"overpass-go/datatypes"
-	"overpass-go/geometry"
-	"overpass-go/output"
-	"overpass-go/resource"
-	"overpass-go/store"
+	"github.com/ebuckley/overpass-go/datatypes"
+	"github.com/ebuckley/overpass-go/geometry"
+	"github.com/ebuckley/overpass-go/output"
+	"github.com/ebuckley/overpass-go/resource"
+	"github.com/ebuckley/overpass-go/store"
 )
 
 func TestGeometryValidation(t *testing.T) {

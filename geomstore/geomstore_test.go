@@ -3,10 +3,10 @@ package geomstore_test
 import (
 	"testing"
 
-	"overpass-go/datatypes"
-	"overpass-go/geometry"
-	"overpass-go/geomstore"
-	"overpass-go/store"
+	"github.com/ebuckley/overpass-go/datatypes"
+	"github.com/ebuckley/overpass-go/geometry"
+	"github.com/ebuckley/overpass-go/geomstore"
+	"github.com/ebuckley/overpass-go/store"
 )
 
 // fixture is four nodes, a way through the first three, and a relation with

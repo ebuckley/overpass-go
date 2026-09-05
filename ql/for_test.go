@@ -7,13 +7,13 @@ package ql_test
 import (
 	"testing"
 
-	"overpass-go/datatypes"
-	"overpass-go/resource"
-	"overpass-go/store"
+	"github.com/ebuckley/overpass-go/datatypes"
+	"github.com/ebuckley/overpass-go/resource"
+	"github.com/ebuckley/overpass-go/store"
 
-	_ "overpass-go/evaluator"
-	_ "overpass-go/statements/forstmt"
-	_ "overpass-go/statements/union"
+	_ "github.com/ebuckley/overpass-go/evaluator"
+	_ "github.com/ebuckley/overpass-go/statements/forstmt"
+	_ "github.com/ebuckley/overpass-go/statements/union"
 )
 
 func TestForParsesToAForStatement(t *testing.T) {

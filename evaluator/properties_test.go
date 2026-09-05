@@ -3,8 +3,8 @@ package evaluator
 import (
 	"testing"
 
-	"overpass-go/datatypes"
-	"overpass-go/statement"
+	"github.com/ebuckley/overpass-go/datatypes"
+	"github.com/ebuckley/overpass-go/statement"
 )
 
 // evalProp builds the named property evaluator and evaluates it against ctx.

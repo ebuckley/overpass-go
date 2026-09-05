@@ -12,11 +12,11 @@ import (
 	"slices"
 	"testing"
 
-	"overpass-go/datatypes"
-	"overpass-go/geometry"
-	"overpass-go/store"
-	"overpass-go/store/boltstore"
-	"overpass-go/store/storetest"
+	"github.com/ebuckley/overpass-go/datatypes"
+	"github.com/ebuckley/overpass-go/geometry"
+	"github.com/ebuckley/overpass-go/store"
+	"github.com/ebuckley/overpass-go/store/boltstore"
+	"github.com/ebuckley/overpass-go/store/storetest"
 )
 
 // build writes one database under t.TempDir and returns a read transaction

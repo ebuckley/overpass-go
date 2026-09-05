@@ -24,10 +24,10 @@
 package geomstore
 
 import (
-	"overpass-go/datatypes"
-	"overpass-go/geo"
-	"overpass-go/geometry"
-	"overpass-go/store"
+	"github.com/ebuckley/overpass-go/datatypes"
+	"github.com/ebuckley/overpass-go/geo"
+	"github.com/ebuckley/overpass-go/geometry"
+	"github.com/ebuckley/overpass-go/store"
 )
 
 // Detail is how much geometry a caller wants. It is the same three-way

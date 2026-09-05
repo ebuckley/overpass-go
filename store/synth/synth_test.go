@@ -12,8 +12,8 @@ import (
 	"runtime"
 	"testing"
 
-	"overpass-go/datatypes"
-	"overpass-go/store"
+	"github.com/ebuckley/overpass-go/datatypes"
+	"github.com/ebuckley/overpass-go/store"
 )
 
 // counter is a store.Sink which keeps totals and never keeps an element. It

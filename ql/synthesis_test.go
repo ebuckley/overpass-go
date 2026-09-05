@@ -6,13 +6,13 @@ package ql_test
 import (
 	"testing"
 
-	"overpass-go/datatypes"
-	"overpass-go/resource"
-	"overpass-go/store"
+	"github.com/ebuckley/overpass-go/datatypes"
+	"github.com/ebuckley/overpass-go/resource"
+	"github.com/ebuckley/overpass-go/store"
 
-	_ "overpass-go/statements/convert"
-	_ "overpass-go/statements/make"
-	_ "overpass-go/statements/setprop"
+	_ "github.com/ebuckley/overpass-go/statements/convert"
+	_ "github.com/ebuckley/overpass-go/statements/make"
+	_ "github.com/ebuckley/overpass-go/statements/setprop"
 )
 
 // derivedTags returns the tags of the single derived element published under

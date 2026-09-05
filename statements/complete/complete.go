@@ -8,8 +8,8 @@ package complete
 import (
 	"strconv"
 
-	"overpass-go/resource"
-	"overpass-go/statement"
+	"github.com/ebuckley/overpass-go/resource"
+	"github.com/ebuckley/overpass-go/statement"
 )
 
 // defaultMaxLoopNum is Complete_Statement's max_loop_num(4096) constructor

@@ -3,8 +3,8 @@ package statement
 import (
 	"testing"
 
-	"overpass-go/diagnostics"
-	"overpass-go/resource"
+	"github.com/ebuckley/overpass-go/diagnostics"
+	"github.com/ebuckley/overpass-go/resource"
 )
 
 // fakeStatement is a minimal concrete statement used only to exercise Base's

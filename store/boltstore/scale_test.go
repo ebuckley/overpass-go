@@ -52,10 +52,10 @@ import (
 	"testing"
 	"time"
 
-	"overpass-go/datatypes"
-	"overpass-go/geomstore"
-	"overpass-go/store"
-	"overpass-go/store/synth"
+	"github.com/ebuckley/overpass-go/datatypes"
+	"github.com/ebuckley/overpass-go/geomstore"
+	"github.com/ebuckley/overpass-go/store"
+	"github.com/ebuckley/overpass-go/store/synth"
 )
 
 // baselineNodes is the size every big number is reported beside. It is the

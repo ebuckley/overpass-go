@@ -62,7 +62,7 @@ import (
 	"runtime"
 	"testing"
 
-	"overpass-go/datatypes"
+	"github.com/ebuckley/overpass-go/datatypes"
 )
 
 // fillNodes writes n nodes to a database under tb.TempDir and reports the

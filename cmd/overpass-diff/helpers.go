@@ -14,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	"overpass-go/datatypes"
+	"github.com/ebuckley/overpass-go/datatypes"
 )
 
 // xmlValue preserves namespace URIs and every token that can affect XML.

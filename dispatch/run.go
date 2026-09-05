@@ -6,9 +6,9 @@ package dispatch
 import (
 	"fmt"
 
-	"overpass-go/diagnostics"
-	"overpass-go/resource"
-	"overpass-go/statement"
+	"github.com/ebuckley/overpass-go/diagnostics"
+	"github.com/ebuckley/overpass-go/resource"
+	"github.com/ebuckley/overpass-go/statement"
 )
 
 // RunTopLevel executes every top-level statement in order. Static errors

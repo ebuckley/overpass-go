@@ -31,7 +31,7 @@ import (
 	"math"
 	"sort"
 
-	"overpass-go/geo"
+	"github.com/ebuckley/overpass-go/geo"
 )
 
 // invalidDivertion is std::numeric_limits< uint >::max(), the "no following

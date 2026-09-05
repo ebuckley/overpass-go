@@ -35,8 +35,8 @@ import (
 	"sync"
 	"testing"
 
-	"overpass-go/engine"
-	"overpass-go/store"
+	"github.com/ebuckley/overpass-go/engine"
+	"github.com/ebuckley/overpass-go/store"
 )
 
 // areaSkipped names the cases this rewrite does not answer the way the C++

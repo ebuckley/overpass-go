@@ -6,7 +6,7 @@ import (
 	"strconv"
 	"time"
 
-	"overpass-go/datatypes"
+	"github.com/ebuckley/overpass-go/datatypes"
 )
 
 // LoadOSMXML reads an OSM XML file (the `<osm><node/><way/><relation/></osm>`

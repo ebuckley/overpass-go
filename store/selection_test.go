@@ -6,7 +6,7 @@ import (
 	"slices"
 	"testing"
 
-	"overpass-go/datatypes"
+	"github.com/ebuckley/overpass-go/datatypes"
 )
 
 // TestWithinBboxKeepsAUsableBox pins the ordinary case: a box that is valid

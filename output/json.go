@@ -5,8 +5,8 @@ import (
 	"strconv"
 	"strings"
 
-	"overpass-go/datatypes"
-	"overpass-go/geometry"
+	"github.com/ebuckley/overpass-go/datatypes"
+	"github.com/ebuckley/overpass-go/geometry"
 )
 
 // JSON writes Output_JSON documents. It ports

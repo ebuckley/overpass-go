@@ -23,8 +23,8 @@ import (
 	"slices"
 	"strings"
 
-	"overpass-go/diagnostics"
-	"overpass-go/statement"
+	"github.com/ebuckley/overpass-go/diagnostics"
+	"github.com/ebuckley/overpass-go/statement"
 )
 
 // ParseStatement parses exactly ONE statement: QL text (positioned at lex's

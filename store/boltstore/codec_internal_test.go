@@ -3,7 +3,7 @@ package boltstore
 import (
 	"testing"
 
-	"overpass-go/datatypes"
+	"github.com/ebuckley/overpass-go/datatypes"
 )
 
 func TestDecodeNodeCoordinatesReadsPrefixWithoutAllocating(t *testing.T) {

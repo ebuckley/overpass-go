@@ -14,7 +14,7 @@ import (
 	"math"
 	"sort"
 
-	"overpass-go/geo"
+	"github.com/ebuckley/overpass-go/geo"
 )
 
 // Length ports length (core/geometry.cc:2118-2143): the sum of the

@@ -11,10 +11,10 @@ import (
 	"strings"
 	"testing"
 
-	"overpass-go/datatypes"
-	"overpass-go/geo"
-	"overpass-go/geometry"
-	"overpass-go/output"
+	"github.com/ebuckley/overpass-go/datatypes"
+	"github.com/ebuckley/overpass-go/geo"
+	"github.com/ebuckley/overpass-go/geometry"
+	"github.com/ebuckley/overpass-go/output"
 )
 
 // geomMode is what `out geom` sets: GEOMETRY and BOUNDS together

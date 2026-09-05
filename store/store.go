@@ -71,8 +71,8 @@ import (
 	"math"
 	"slices"
 
-	"overpass-go/datatypes"
-	"overpass-go/geometry"
+	"github.com/ebuckley/overpass-go/datatypes"
+	"github.com/ebuckley/overpass-go/geometry"
 )
 
 // Selection is what a scan asks for. Its zero value is "everything".

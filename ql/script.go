@@ -11,8 +11,8 @@
 package ql
 
 import (
-	"overpass-go/output"
-	"overpass-go/statement"
+	"github.com/ebuckley/overpass-go/output"
+	"github.com/ebuckley/overpass-go/statement"
 )
 
 // ParseScript parses a complete QL query: an optional settings header, then

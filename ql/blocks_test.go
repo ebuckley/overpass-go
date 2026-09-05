@@ -8,14 +8,14 @@ import (
 	"strings"
 	"testing"
 
-	"overpass-go/datatypes"
-	"overpass-go/resource"
-	"overpass-go/store"
+	"github.com/ebuckley/overpass-go/datatypes"
+	"github.com/ebuckley/overpass-go/resource"
+	"github.com/ebuckley/overpass-go/store"
 
-	_ "overpass-go/statements/complete"
-	_ "overpass-go/statements/difference"
-	_ "overpass-go/statements/foreach"
-	_ "overpass-go/statements/union"
+	_ "github.com/ebuckley/overpass-go/statements/complete"
+	_ "github.com/ebuckley/overpass-go/statements/difference"
+	_ "github.com/ebuckley/overpass-go/statements/foreach"
+	_ "github.com/ebuckley/overpass-go/statements/union"
 )
 
 // --- union ----------------------------------------------------------------

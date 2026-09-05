@@ -1,6 +1,6 @@
 package store
 
-import "overpass-go/datatypes"
+import "github.com/ebuckley/overpass-go/datatypes"
 
 // Sink is where a reader puts the elements it read: the write counterpart of
 // Transaction. It sits above a backend and below every reader, so that a

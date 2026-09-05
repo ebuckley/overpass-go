@@ -17,9 +17,9 @@ import (
 	"testing"
 	"time"
 
-	"overpass-go/engine"
-	"overpass-go/store"
-	"overpass-go/store/boltstore"
+	"github.com/ebuckley/overpass-go/engine"
+	"github.com/ebuckley/overpass-go/store"
+	"github.com/ebuckley/overpass-go/store/boltstore"
 )
 
 func testDB(t *testing.T) *boltstore.DB {
