@@ -74,6 +74,49 @@ func TestWriterConformance(t *testing.T) {
 	})
 }
 
+func TestSmallSortBudgetMatchesLargeBudget(t *testing.T) {
+	var nodes []datatypes.NodeSkeleton
+	var ways []datatypes.WaySkeleton
+	var rels []datatypes.RelationSkeleton
+	for i := 1; i <= 100; i++ {
+		id := datatypes.ObjectID(101 - i) // force non-ascending postings
+		nodes = append(nodes, datatypes.NodeSkeleton{ID: id, Lat: float64(i), Lon: float64(i)})
+		ways = append(ways, datatypes.WaySkeleton{ID: id, NodeRefs: []datatypes.ObjectID{id, 1, id}})
+		rels = append(rels, datatypes.RelationSkeleton{ID: id, Members: []datatypes.RelationMember{{Type: "node", Ref: id}, {Type: "way", Ref: id}}})
+	}
+	write := func(opts boltstore.WriterOptions) *boltstore.Tx {
+		path := filepath.Join(t.TempDir(), "sorted.db")
+		w, err := boltstore.NewWriterWithOptions(path, "", opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, n := range nodes {
+			w.PutNode(n)
+		}
+		for _, way := range ways {
+			w.PutWay(way)
+		}
+		for _, rel := range rels {
+			w.PutRelation(rel)
+		}
+		if err := w.Close(); err != nil {
+			t.Fatal(err)
+		}
+		db, err := boltstore.Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { db.Close() })
+		tx, err := db.Read()
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { tx.Close() })
+		return tx
+	}
+	assertSameContents(t, write(boltstore.WriterOptions{SortMemoryBytes: 64, TempDir: t.TempDir()}), write(boltstore.WriterOptions{SortMemoryBytes: 1 << 20, TempDir: t.TempDir()}))
+}
+
 func TestWriterSetOSMBaseAfterOpen(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "base.db")
 	w, err := boltstore.NewWriter(path, "")

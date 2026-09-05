@@ -111,6 +111,25 @@ func TestVerboseIndexReportsCountsAndElapsedTime(t *testing.T) {
 	}
 }
 
+func TestWriterOptionsParsesMemoryUnits(t *testing.T) {
+	for _, tc := range []struct {
+		in   string
+		want int64
+	}{
+		{"", 0}, {"1B", 1}, {"2k", 2 << 10}, {"3KiB", 3 << 10}, {"4MB", 4 << 20}, {"5gib", 5 << 30},
+	} {
+		opts, err := writerOptions(tc.in, "runs")
+		if err != nil || opts.SortMemoryBytes != tc.want || opts.TempDir != "runs" {
+			t.Errorf("writerOptions(%q) = %+v, %v; want memory %d", tc.in, opts, err, tc.want)
+		}
+	}
+	for _, in := range []string{"0", "-1M", "M", "1.5M", "1XB", "999999999999G"} {
+		if _, err := writerOptions(in, ""); err == nil {
+			t.Errorf("writerOptions(%q) accepted invalid memory", in)
+		}
+	}
+}
+
 func TestFailedIndexLeavesOldDatabase(t *testing.T) {
 	dir := t.TempDir()
 	indexPath := filepath.Join(dir, "extract.db")
@@ -130,6 +149,10 @@ func TestFailedIndexLeavesOldDatabase(t *testing.T) {
 	if err := run(brokenPath, "", "", indexPath, nil, "ql", "", false); err == nil {
 		t.Fatal("failed ingest returned no error")
 	}
+	if err := runWithWriterOptions(xmlPathForInvalidTemp(t, dir), "", "", indexPath, nil, "ql", "", false,
+		boltstore.WriterOptions{SortMemoryBytes: 64, TempDir: "/dev/null"}); err == nil {
+		t.Fatal("new index option failure returned no error")
+	}
 
 	db, err := boltstore.Open(indexPath)
 	if err != nil {
@@ -147,6 +170,15 @@ func TestFailedIndexLeavesOldDatabase(t *testing.T) {
 	if _, ok := tx.NodeByID(1); ok {
 		t.Fatal("failed ingest exposed a partial new database")
 	}
+}
+
+func xmlPathForInvalidTemp(t *testing.T, dir string) string {
+	t.Helper()
+	path := filepath.Join(dir, "valid.osm")
+	if err := os.WriteFile(path, []byte(commandFixtureXML), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return path
 }
 
 func databaseBase(t *testing.T, path string) string {

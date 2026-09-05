@@ -3961,3 +3961,29 @@ way, its tags, ordered node references, and node coordinates after Overpy
 parsing, including downward recursion. The XML case checks a selected node
 through the same client. Normal Go build and test commands do not install
 Python or run this gate.
+
+## Disk-backed ingestion sorting and benchmarks — done (2026-09-05)
+
+Tickets 034 and 035 of `.wayfinder/map-033-bounded-ingest.md`. `boltstore.Writer`
+sorts fixed node-quadtile, way-member, and relation-member keys in bounded,
+shared-memory chunks, spills sorted deduplicated runs to disk, and merges with
+a 32-run fan-in. It keeps node values in the primary bucket and retains merge
+keys through bbolt commits. `WriterOptions` and the `-index-memory` and
+`-index-temp` command flags select the shared byte budget and run directory;
+zero selects the 512 MiB default.
+
+The three active key buffers reserve their capacity from one shared pool. Each
+gets about one third of the budget, so larger budgets make larger runs and can
+remove merge passes. A run generation is a temporary directory. Merge passes
+enumerate that directory in 32-name batches, so run-path bookkeeping and open
+descriptors remain bounded even when input produces many runs. Runs are
+removed on Close, Abort, and sort faults. This changes no database format or
+query behavior. Tests compare all primary and secondary raw bucket contents
+for tiny spilled runs against an unspilled write, and pin aggregate sort-buffer
+capacity against the shared budget.
+
+`docs/ingest-sort-benchmark.md` records one compiled-binary baseline and final
+64 MiB and 512 MiB real-NZ runs. It includes sampled temporary disk for all
+indexes and intermediate generations, plus a logical digest over all primary
+and secondary buckets. The bound covers sort-key capacity only; bbolt mappings,
+dirty pages, merge readers, and other allocations can still raise heap and RSS.

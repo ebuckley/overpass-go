@@ -48,6 +48,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -58,6 +59,37 @@ import (
 	"overpass-go/store/pbf"
 )
 
+// writerOptions parses binary byte units. An empty value selects the writer
+// default; zero and negative values are invalid rather than unlimited.
+func writerOptions(memory, temp string) (boltstore.WriterOptions, error) {
+	opts := boltstore.WriterOptions{TempDir: temp}
+	if memory == "" {
+		return opts, nil
+	}
+	units := map[string]int64{"B": 1, "K": 1 << 10, "KB": 1 << 10, "KIB": 1 << 10, "M": 1 << 20, "MB": 1 << 20, "MIB": 1 << 20, "G": 1 << 30, "GB": 1 << 30, "GIB": 1 << 30}
+	s := strings.ToUpper(strings.TrimSpace(memory))
+	i := 0
+	for i < len(s) && s[i] >= '0' && s[i] <= '9' {
+		i++
+	}
+	if i == 0 {
+		return opts, fmt.Errorf("invalid -index-memory %q", memory)
+	}
+	n, err := strconv.ParseInt(s[:i], 10, 64)
+	if err != nil || n <= 0 {
+		return opts, fmt.Errorf("invalid -index-memory %q", memory)
+	}
+	unit, ok := units[s[i:]]
+	if !ok {
+		return opts, fmt.Errorf("invalid -index-memory unit in %q", memory)
+	}
+	if n > int64(^uint64(0)>>1)/unit {
+		return opts, fmt.Errorf("-index-memory %q is too large", memory)
+	}
+	opts.SortMemoryBytes = n * unit
+	return opts, nil
+}
+
 func main() {
 	dataPath := flag.String("data", "-", "OSM XML file to query; \"-\" is stdin")
 	queryPath := flag.String("q", "", "file to read the query from, instead of the argument")
@@ -66,6 +98,8 @@ func main() {
 	indexPath := flag.String("index", "", "write the data to this file as a database, which -data reads without holding it all in memory")
 	timestamp := flag.String("timestamp", "", "the <meta osm_base> stamp; the input's own is used when this is empty")
 	verbose := flag.Bool("v", false, "report the element counts and the elapsed time on stderr")
+	indexMemory := flag.String("index-memory", "", "memory for all index sort keys, for example 512MiB")
+	indexTemp := flag.String("index-temp", "", "directory for temporary index sort runs")
 
 	flag.Usage = func() {
 		out := flag.CommandLine.Output()
@@ -81,13 +115,22 @@ func main() {
 	}
 	flag.Parse()
 
-	if err := run(*dataPath, *queryPath, *savePath, *indexPath, flag.Args(), *asXML, *timestamp, *verbose); err != nil {
+	options, err := writerOptions(*indexMemory, *indexTemp)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "overpass: "+err.Error())
+		os.Exit(1)
+	}
+	if err := runWithWriterOptions(*dataPath, *queryPath, *savePath, *indexPath, flag.Args(), *asXML, *timestamp, *verbose, options); err != nil {
 		fmt.Fprintln(os.Stderr, "overpass: "+err.Error())
 		os.Exit(1)
 	}
 }
 
 func run(dataPath, queryPath, savePath, indexPath string, args []string, lang, timestamp string, verbose bool) error {
+	return runWithWriterOptions(dataPath, queryPath, savePath, indexPath, args, lang, timestamp, verbose, boltstore.WriterOptions{})
+}
+
+func runWithWriterOptions(dataPath, queryPath, savePath, indexPath string, args []string, lang, timestamp string, verbose bool, options boltstore.WriterOptions) error {
 	if lang != "ql" && lang != "xml" {
 		return fmt.Errorf("unknown query language %q: use \"ql\" or \"xml\"", lang)
 	}
@@ -117,7 +160,7 @@ func run(dataPath, queryPath, savePath, indexPath string, args []string, lang, t
 	}
 
 	if indexPath != "" {
-		if err := indexData(dataPath, indexPath, timestamp, verbose); err != nil {
+		if err := indexData(dataPath, indexPath, timestamp, verbose, options); err != nil {
 			return err
 		}
 		if query == "" {
@@ -296,7 +339,7 @@ func readData(path string, sink store.Sink) (string, error) {
 // indexData streams one extract to a temporary database and renames it only
 // after both the reader and the writer succeed. A failed run therefore
 // leaves the old database or no database, never a partial replacement.
-func indexData(dataPath, indexPath, timestamp string, verbose bool) error {
+func indexData(dataPath, indexPath, timestamp string, verbose bool, options boltstore.WriterOptions) error {
 	start := time.Now()
 	f, err := os.CreateTemp(filepath.Dir(indexPath), ".overpass-index-*")
 	if err != nil {
@@ -309,7 +352,7 @@ func indexData(dataPath, indexPath, timestamp string, verbose bool) error {
 	}
 	defer os.Remove(tmp)
 
-	writer, err := boltstore.NewWriter(tmp, "")
+	writer, err := boltstore.NewWriterWithOptions(tmp, "", options)
 	if err != nil {
 		return err
 	}

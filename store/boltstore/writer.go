@@ -56,49 +56,29 @@ import (
 // below prices exactly. This matters because a buffer which grows with the
 // input is the fault of MemTransaction in a smaller coat.
 //
-// Two things use memory, and each is bounded:
+// Two things use memory, and each has a bound:
 //
-//   - The open write transaction, which holds every page it has dirtied
-//     until it commits. That is why the writer commits every commitInterval
-//     keys: one bbolt transaction of n keys costs superlinearly (1 M keys
-//     0.97 s and 0.24 GB, 4 M 4.1 s and 0.90 GB, 8 M 16.4 s and 2.17 GB),
-//     and a smaller batch is faster *and* smaller — at 8 M keys throughout,
-//     every 500 k costs 5.0 s and 0.19 GB against every 2 M at 8.9 s and
-//     0.78 GB. New Zealand is about 180 million keys across the six buckets,
-//     so one transaction is impossible.
-//   - The three index buffers, which are collected whole and sorted once
-//     before they are written, for the reason recbuf.go gives. Their exact
-//     cost is:
+//   - The open write transaction holds dirty pages until it commits. The
+//     writer commits every commitInterval keys because a larger transaction
+//     costs more time and memory.
+//   - The three index buffers share WriterOptions.SortMemoryBytes. Each uses
+//     a fixed capacity, sorts it, and spills one run. The buffer capacities,
+//     not only their live lengths, are charged to the shared pool. Run paths
+//     stay in a temporary directory and are enumerated in mergeFanIn-sized
+//     batches, so path bookkeeping and open descriptors do not grow with the
+//     input.
 //
-//     nodes_by_quadtile 12 bytes per node
-//     way_by_node       16 bytes per node reference of a way
-//     rel_by_member     17 bytes per member of a relation
+// Index keys are 12 bytes for nodes_by_quadtile, 16 bytes for way_by_node,
+// and 17 bytes for rel_by_member. The encoded node record is copied from the
+// primary bucket while the sorted node index is written. The writer does not
+// retain variable-size node records for the index.
 //
-// The first number is only the buffered key. The encoded node record is
-// copied from the primary bucket when the sorted index is written, so the
-// writer does not retain a second variable-size node record in its heap.
+// # The sort bound is not an ingest RSS bound
 //
-// For New Zealand — 56.0 M nodes, 63.3 M way node references, about 0.5 M
-// relation members — that is about 0.63 GB, 0.95 GB and 0.01 GB. The
-// buffers are freed one at a time as each is written, so the peak is the
-// sum of them, about 1.6 GB, plus one batch of dirty pages.
-//
-// Two of those three counts are measured facts of the extract. The third,
-// the 0.5 M relation members, is not: the extract's relation membership was
-// never counted, and the figure is store/synth's membersPerRelation times
-// the relation count. It is the smallest of the three by two orders of
-// magnitude, so it moves this ceiling very little — but whoever changes that
-// constant is changing this number, and must say so here.
-//
-// # The buffers are the floor of an ingest and not its total
-//
-// The 1.6 GB above is what the buffers hold. The peak heap of a whole
-// country-sized ingest was then measured at 5.6 GB (PLAN.md, "The five costs
-// of a country-sized store"), and the difference is real: recBuf grows by a
-// quarter, so a 0.95 GB buffer is 2.1 GB across a growth step, and encoded
-// elements are allocated faster than they are collected. Quote the 1.6 GB
-// for what the writer *keeps*, which is what writer_memory_test.go pins, and
-// the 5.6 GB for what an ingest costs a machine.
+// bbolt mappings, dirty pages, merge reader buffers, Go runtime overhead, and
+// input reader allocations can increase heap and RSS. The sort budget limits
+// only aggregate in-memory index-key capacity. See docs/ingest-sort-benchmark.md
+// for measured costs.
 
 // commitInterval is how many keys one write transaction holds before it
 // commits. It is a measured constant and is deliberately not a caller's
@@ -139,9 +119,9 @@ type Writer struct {
 
 	// The three scattered indexes, collected and sorted at Close. See
 	// recbuf.go for why they are flat records and not slices of slices.
-	quadNodes *recBuf
-	wayByNode *recBuf
-	relByMbr  *recBuf
+	quadNodes *externalIndex
+	wayByNode *externalIndex
+	relByMbr  *externalIndex
 
 	nodeCount         uint64
 	nodeIndexComplete bool
@@ -173,6 +153,15 @@ const (
 // replacement to be all-or-nothing writes to a temporary path and renames
 // it, as cmd/overpass does.
 func NewWriter(path string, osmBase string) (*Writer, error) {
+	return NewWriterWithOptions(path, osmBase, WriterOptions{})
+}
+
+// NewWriterWithOptions opens a Writer with bounded external index sorting.
+func NewWriterWithOptions(path string, osmBase string, opts WriterOptions) (*Writer, error) {
+	pool, err := newSortPool(opts)
+	if err != nil {
+		return nil, fmt.Errorf("creating %s: %w", path, err)
+	}
 	// A format rebuild must not retain buckets or free pages from the old
 	// database. Callers that need atomic replacement already use a temporary
 	// path and rename it after Close.
@@ -186,9 +175,9 @@ func NewWriter(path string, osmBase string) (*Writer, error) {
 	w := &Writer{
 		db:                db,
 		path:              path,
-		quadNodes:         newRecBuf(quadtileKeySize),
-		wayByNode:         newRecBuf(pairKeySize),
-		relByMbr:          newRecBuf(memberKeySize),
+		quadNodes:         newExternalIndex(quadtileKeySize, pool),
+		wayByNode:         newExternalIndex(pairKeySize, pool),
+		relByMbr:          newExternalIndex(memberKeySize, pool),
 		nodeIndexComplete: true,
 	}
 	if err := w.begin(true); err != nil {
@@ -287,9 +276,9 @@ func (w *Writer) abort() {
 		w.tx.Rollback()
 		w.tx = nil
 	}
-	w.quadNodes.free()
-	w.wayByNode.free()
-	w.relByMbr.free()
+	w.quadNodes.cleanup()
+	w.wayByNode.cleanup()
+	w.relByMbr.cleanup()
 	w.db.Close()
 }
 
@@ -316,7 +305,10 @@ func (w *Writer) PutNode(n datatypes.NodeSkeleton) {
 	}
 	if validCoordinate(n.Lat, n.Lon) {
 		var key [quadtileKeySize]byte
-		w.quadNodes.add(quadtileKey(key[:0], uint32(quadtile.NodeIndexAt(n.Lat, n.Lon)), n.ID))
+		if err := w.quadNodes.add(quadtileKey(key[:0], uint32(quadtile.NodeIndexAt(n.Lat, n.Lon)), n.ID)); err != nil {
+			w.fail(err)
+			return
+		}
 	} else {
 		// A missing posting must never hide a stored node. Keep the primary
 		// data, but leave the optional index incomplete so readers scan.
@@ -340,7 +332,10 @@ func (w *Writer) PutWay(way datatypes.WaySkeleton) {
 	// a Put of the same key, which is harmless.
 	var key [pairKeySize]byte
 	for _, ref := range way.NodeRefs {
-		w.wayByNode.add(pairKey(key[:0], ref, way.ID))
+		if err := w.wayByNode.add(pairKey(key[:0], ref, way.ID)); err != nil {
+			w.fail(err)
+			return
+		}
 	}
 	w.wrote(1)
 }
@@ -364,7 +359,10 @@ func (w *Writer) PutRelation(r datatypes.RelationSkeleton) {
 			// three OSM types.
 			continue
 		}
-		w.relByMbr.add(k)
+		if err := w.relByMbr.add(k); err != nil {
+			w.fail(err)
+			return
+		}
 	}
 	w.wrote(1)
 }
@@ -400,9 +398,9 @@ func (w *Writer) Close() error {
 		w.db = nil
 		return fmt.Errorf("writing %s: %w", w.path, w.err)
 	}
-	w.quadNodes.free()
-	w.wayByNode.free()
-	w.relByMbr.free()
+	w.quadNodes.cleanup()
+	w.wayByNode.cleanup()
+	w.relByMbr.cleanup()
 	if err := w.db.Close(); err != nil {
 		w.db = nil
 		return fmt.Errorf("writing %s: %w", w.path, err)
@@ -418,7 +416,7 @@ func (w *Writer) finish() {
 	// that the memory of one index is back before the next one is sorted.
 	for _, index := range []struct {
 		name        []byte
-		buf         *recBuf
+		buf         *externalIndex
 		nodeRecords bool
 	}{
 		{bucketNodesByQuadtile, w.quadNodes, true},
@@ -426,7 +424,7 @@ func (w *Writer) finish() {
 		{bucketRelByMember, w.relByMbr, false},
 	} {
 		w.writeIndex(index.name, index.buf, index.nodeRecords)
-		index.buf.free()
+		index.buf.cleanup()
 		if w.err != nil {
 			return
 		}
@@ -463,12 +461,7 @@ func (w *Writer) finish() {
 // stops FillPercent from helping — 3.6 times the time and 3.9 times the file
 // in the measurement recbuf.go quotes. Equal posting keys are compacted
 // before this loop, so they do not add write work.
-func (w *Writer) writeIndex(name []byte, buf *recBuf, nodeRecords bool) {
-	if buf.len() == 0 {
-		return
-	}
-	buf.sortRecords()
-
+func (w *Writer) writeIndex(name []byte, buf *externalIndex, nodeRecords bool) {
 	bucket := w.tx.Bucket(name)
 	if bucket == nil {
 		w.fail(fmt.Errorf("the %s bucket is missing", name))
@@ -476,46 +469,44 @@ func (w *Writer) writeIndex(name []byte, buf *recBuf, nodeRecords bool) {
 	}
 	bucket.FillPercent = 1.0
 
-	for i := 0; i < buf.len(); i++ {
-		key := buf.at(i)
+	// bbolt retains key bytes until Commit. Merge readers reuse their record
+	// buffers, so retain one copy of every key in the current write batch.
+	var retained [][]byte
+	err := buf.merge(func(key []byte) error {
 		var value []byte
 		if nodeRecords {
-			// The key buffer stays fixed-size. Copy the encoded record from
-			// the primary bucket only after keys are in quadtile order.
-			// This avoids retaining a second copy of every node during ingest.
 			value = w.nodes.Get(key[4:])
 			if value == nil {
-				w.fail(fmt.Errorf("node %d in the quadtile index has no primary record", binary.BigEndian.Uint64(key[4:])))
-				return
+				return fmt.Errorf("node %d in the quadtile index has no primary record", binary.BigEndian.Uint64(key[4:]))
 			}
 		}
-		if err := bucket.Put(key, value); err != nil {
-			w.fail(err)
-			return
+		stableKey := append([]byte(nil), key...)
+		retained = append(retained, stableKey)
+		if err := bucket.Put(stableKey, value); err != nil {
+			return err
 		}
 		w.pending++
 		if w.pending < commitInterval {
-			continue
+			return nil
 		}
-		// A commit invalidates both the transaction and the bucket, so
-		// both are replaced before the walk goes on. The buffer is not
-		// touched by any of that: it is this writer's own memory.
 		if err := w.tx.Commit(); err != nil {
 			w.tx = nil
-			w.fail(err)
-			return
+			return err
 		}
 		w.tx = nil
 		if err := w.begin(false); err != nil {
-			w.fail(err)
-			return
+			return err
 		}
+		retained = nil
 		bucket = w.tx.Bucket(name)
 		if bucket == nil {
-			w.fail(fmt.Errorf("the %s bucket is missing", name))
-			return
+			return fmt.Errorf("the %s bucket is missing", name)
 		}
 		bucket.FillPercent = 1.0
+		return nil
+	})
+	if err != nil {
+		w.fail(err)
 	}
 }
 
