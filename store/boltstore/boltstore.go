@@ -106,6 +106,7 @@ var (
 
 	metaVersion           = []byte("format_version")
 	metaOSMBase           = []byte("osm_base")
+	metaAttribution       = []byte("attribution")
 	metaNodeCount         = []byte("node_count")
 	metaNodeIndexComplete = []byte("node_quadtile_complete")
 )
@@ -121,8 +122,9 @@ const formatVersion = 4
 // DB is one open bbolt database. It is not a store.Transaction: a read goes
 // through Read or View, which is where the snapshot begins.
 type DB struct {
-	db      *bbolt.DB
-	osmBase string
+	db          *bbolt.DB
+	osmBase     string
+	attribution string
 
 	// nodeCount is the number of nodes Create wrote, read out of the meta
 	// bucket at Open. nodeRecordsInBbox uses it for the deterministic work budget.
@@ -173,6 +175,7 @@ func Open(path string) (*DB, error) {
 		// The string conversion copies, which it must: the value is a
 		// window into the mmap and this outlives the transaction.
 		out.osmBase = string(meta.Get(metaOSMBase))
+		out.attribution = string(meta.Get(metaAttribution))
 		return nil
 	})
 	if err != nil {
@@ -187,6 +190,9 @@ func (d *DB) Close() error { return d.db.Close() }
 
 // OSMBase is the <meta osm_base> stamp Create was given.
 func (d *DB) OSMBase() string { return d.osmBase }
+
+// Attribution is the optional source notice for a database.
+func (d *DB) Attribution() string { return d.attribution }
 
 // Read begins a read transaction: a snapshot of the whole store, and a
 // store.Transaction. The caller must Close it.

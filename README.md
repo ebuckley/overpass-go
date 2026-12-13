@@ -52,6 +52,66 @@ curl -X POST \
   http://localhost:8080/api/interpreter
 ```
 
+## Query Overture Places
+
+Use the Overture Maps CLI to download Places as GeoJSONSeq. Import the extract
+into its own database and run Overpass QL against it.
+[Overture Maps CLI documentation](https://docs.overturemaps.org/getting-data/overturemaps-py/)
+
+```sh
+overturemaps download --bbox=172.60,-43.56,172.67,-43.51 \
+  --type=place -f geojsonseq -o christchurch-places.geojsonseq
+go run ./cmd/overpass -data-format overture-places \
+  -data christchurch-places.geojsonseq -index christchurch-places.db
+go run ./cmd/overpass -data christchurch-places.db \
+  '[out:json];node(around:1000,-43.5320,172.6362)["overture:taxonomy"="coffee_shop"];out;'
+```
+
+You can also pass `christchurch-places.db` to `overpass-server` and run the same
+query through `/api/interpreter`. Each place is a node. Its numeric ID is local
+to the import. Use `overture:id` to identify the feature across imports. The
+other tags are `name`, `overture:taxonomy` (the primary category),
+`overture:basic_category`, and `overture:operating_status`, when present.
+This import covers the Places theme and uses Overture categories in queries.
+Follow Overture's attribution requirements when sharing the data or a map built
+from it. [Overture attribution and licensing](https://docs.overturemaps.org/attribution/)
+
+## Build the New Zealand Overture database
+
+The downloader selects features from all six Overture themes that intersect
+Overture's New Zealand land and territorial country areas. It searches both
+sides of the antimeridian and keeps complete feature geometries. Each file is
+published when its download finishes, so a rerun of the same release reuses
+completed files.
+
+```sh
+python -m pip install 'overturemaps>=2.1.2,<3'
+python scripts/download-overture-nz.py --release 2026-11-18.0 --output dist/overture-nz
+
+# Use a current-format database built from the Geofabrik NZ PBF for bus routes.
+go run ./cmd/overpass -data-format overture -overture-release 2026-11-18.0 \
+  -data dist/overture-nz/2026-11-18.0 -bus-routes-from nz.osm.pbf.v4.db \
+  -index dist/overture-nz/nz-2026-11-18.0.db -index-temp dist/overture-nz -v
+go run ./cmd/overpass-server -data dist/overture-nz/nz-2026-11-18.0.db
+```
+
+- Roads are Overture segments. Query `way["overture:type"="segment"][highway]`
+  with a spatial filter and `out geom;`.
+- Building outlines are closed ways or multipolygon relations. Query
+  `wr["overture:type"="building"]` with a spatial filter and `out geom;`.
+- `rel[route=bus]["source:dataset"="osm"]` selects bus route relations from the
+  OSM snapshot. Their member ways, stops, and other dependencies keep their
+  OSM IDs. `out geom;` includes the route geometry. Omit `-bus-routes-from`
+  for an Overture-only database.
+
+Overture features keep their source IDs in `overture:id`. Their numeric
+Overpass IDs are local to the import. Source properties are available as
+`overture:*` tags, with structured values encoded as JSON. Transportation
+connectors are imported as points and segment connector references remain in
+the segment's Overture properties. Overpass way references describe segment
+geometry. OSM bus routes use their own OSM member ways.
+[Overture transportation model](https://docs.overturemaps.org/guides/transportation/segments-and-connectors/)
+
 ## Overpy acceptance
 
 This manual acceptance check uses only the local server. It does not run from
