@@ -99,7 +99,7 @@ service, and an interactive map explorer.
 - The HTTP command opens a fixed database and needs a restart to open a
   replacement database.
 
-See [PLAN.md](https://github.com/ebuckley/overpass-go/blob/main/PLAN.md) for
-detailed implementation status and deliberate compatibility differences, and
-the [ingestion benchmark](https://github.com/ebuckley/overpass-go/blob/main/docs/ingest-sort-benchmark.md)
+See [compatibility](https://github.com/ebuckley/overpass-go/blob/main/docs/compatibility.md)
+for current limitations and behavior differences, and the
+[ingestion benchmark](https://github.com/ebuckley/overpass-go/blob/main/docs/ingest-sort-benchmark.md)
 for measured memory, disk, and loading-time trade-offs.

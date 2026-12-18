@@ -1,12 +1,6 @@
-# Quadtile optimization plan
+# Quadtile storage benchmarks
 
-## Purpose
-
-Improve C++-compatible quadtile node selection after ticket 032 without
-changing exact spatial results or the public `store.Selection` seam.
-
-This plan records measurements and candidate work. It does not record a final
-storage decision. Update the measurements after each implemented slice.
+Measurements from September 2026 comparing database formats 2, 3 and 4.
 
 ## Real-data baseline
 
@@ -33,8 +27,8 @@ timed runs. Result counts matched between database formats.
 | Empty ocean | 6.7 us | 128 us | quadtile 19 times slower, with small absolute cost |
 | New Zealand | 27.0 s | 35.8 s | quadtile 1.3 times slower |
 
-These are local warm-cache measurements, not portable performance promises.
-Keep the database files and query set fixed when comparing an optimization.
+These local warm-cache measurements describe the host and dataset used at
+the time. Keep the database files and query set fixed for comparisons.
 
 ## Profile findings
 
@@ -67,11 +61,11 @@ ranges use about 73% of its CPU; `quadtile.CalcRanges` uses about 14%. The New
 Zealand bbox compiles to 5,570 ranges and can traverse millions of postings
 before the current work budget selects a full scan.
 
-## No-schema optimization result (2026-09-04)
+## Format-3 optimization results (2026-09-04)
 
-The optimizations that keep format 3 unchanged are complete:
+The following changes were measured with format 3:
 
-1. Posting traversal now carries one cursor position across ordered ranges. It
+1. Posting traversal carries one cursor position across ordered ranges. It
    seeks only when the retained key is before the next range and does not
    restart after cursor exhaustion.
 2. Indexed node reads reuse one primary-bucket cursor instead of creating one
@@ -103,70 +97,7 @@ replacement sort were not attempted: the profile gives sorting only about 3
 percent, while interning adds retained-memory risk. Reprofile before doing
 more CPU work.
 
-## Optimization slices
-
-### 1. Reuse one posting cursor across ordered ranges
-
-`collectPostingIDs` currently calls `Cursor.Seek` for every normalized range.
-Keep the first key at or after the previous range end. Reuse that key when it
-is also at or after the next range start. Seek again only when the retained key
-is before the next range start.
-
-This is especially useful for many ranges over sparse regions. It keeps range
-semantics, ID ordering, and fallback behavior private to the Bolt adapter.
-
-Acceptance:
-
-- indexed and forced-full-scan results remain equal;
-- range boundaries do not duplicate or omit postings;
-- an exhausted cursor does not restart for later ranges;
-- the empty-ocean real-data median improves materially from 128 us;
-- populated city medians do not regress;
-- `./ci.sh` passes.
-
-### 2. Add deterministic prefix counts for early fallback
-
-Store posting counts for coarse Morton prefixes during ingestion. Before
-posting traversal, sum a conservative count estimate for the requested ranges.
-Use it with calibrated seek, posting, primary-lookup, and sequential-scan costs
-to select the index or a full scan.
-
-The estimate may be too high, but it must never be too low in a way that breaks
-the temporary-memory budget. The decision must not depend on wall-clock time.
-Keep the count format and costing private to `boltstore`.
-
-Acceptance:
-
-- broad NZ selection chooses a full scan before it reads millions of postings;
-- selective city queries still choose the index;
-- estimates cover partial prefix cells conservatively;
-- missing or incomplete count metadata causes a safe full scan or uses the
-  existing bounded traversal;
-- malformed metadata fails clearly;
-- ingestion time, peak RSS, and database growth are measured;
-- `./ci.sh` passes.
-
-### 3. Decode coordinates before tags
-
-Add a Bolt-private decode path that reads the node ID, latitude, and longitude
-before it allocates user and tag strings. Apply the exact bbox predicate before
-full decoding where the statement path permits it. Fully decode only accepted
-nodes.
-
-Do not move exact geometry into the public store interface. If the current
-statement execution shape cannot use this path without duplicating exact
-predicate rules, stop and design a private candidate iterator instead of
-adding geometry rules to `boltstore`.
-
-Acceptance:
-
-- exact predicates remain owned by statement or geometry packages;
-- rejected boundary-tile candidates allocate no tag map or tag strings;
-- all accepted `NodeSkeleton` values are unchanged;
-- allocation profiles improve on a case with many border-tile false positives;
-- `./ci.sh` passes.
-
-### 4. Evaluate records in the node posting bucket — implementation complete
+## Format-4 record-valued node postings
 
 Format 4 implements this node-only layout:
 
@@ -187,7 +118,7 @@ The design does not apply to ways or relations, which can have different
 posting and geometry costs. Format 4 has a new ADR because the persisted
 record duplication and rebuild requirement are durable trade-offs.
 
-#### Format-4 record-posting result (2026-09-05)
+### Format-4 record-posting result (2026-09-05)
 
 The format-3 and format-4 databases were rebuilt from the same `nz.osm.pbf`
 on the same machine. `/usr/bin/time -v` measured the complete ingestion:
@@ -201,8 +132,7 @@ on the same machine. `/usr/bin/time -v` measured the complete ingestion:
 The query harness used one open read transaction per database. It streamed
 nodes without retaining or serializing the result, applied the exact
 `geo.BboxMatches` predicate, ran two warm-ups, and reported the upper median
-of ten timed runs. Format 3 used the completed no-schema reader described
-above. Both formats returned the same result count for every box.
+of ten timed runs. Format 3 used the optimized reader described above. Both formats returned the same result count for every box.
 
 | Query and bbox `(south,west,north,east)` | Result | Format 3 | Format 4 | Change |
 |---|---:|---:|---:|---:|
@@ -216,41 +146,16 @@ above. Both formats returned the same result count for every box.
 Record-valued postings give populated city queries a 15-20% wall-time
 reduction. This is below the 1.5 to 2 times hypothesis. The broad full-scan
 case was 20.4% slower even though it reads the ID-keyed bucket; a second
-format-3-then-format-4 run confirmed an 18.5% regression. A CPU profile is
-needed before assigning a cause. The selective gain comes with substantial
-ingestion and storage costs, not a uniform speed increase.
+format-3-then-format-4 run confirmed an 18.5% regression. These measurements
+leave its cause open. Selective queries improved at the cost of ingestion time
+and storage.
 
-Acceptance for the prototype:
+Prospective work from the original plan includes conservative prefix counts for
+early full-scan fallback, a format-4 CPU profile, and later evaluation of
+preallocation, tag interning and radix sorting. The profile above measured
+sorting at only 3% of selective-query CPU time.
 
-- compare city query medians, ingestion time, database size, and peak RSS with
-  format 3;
-- confirm ascending IDs and no duplicates;
-- confirm interrupted and incomplete-index fallback behavior;
-- estimate the performance ceiling from a CPU profile, not only wall time;
-- reject the layout if its measured gain does not justify record duplication.
-
-A 1.5 to 2 times city-query improvement is a hypothesis, not an acceptance
-threshold.
-
-### 5. Consider lower-priority CPU work
-
-Only after the preceding slices are measured:
-
-- preallocate candidate and result storage where a private count is available;
-- test interning common tag keys if retained memory stays bounded;
-- compare radix sorting with `slices.Sort` for large candidate ID lists.
-
-ID sorting is about 3% of the current selective profile. Do not optimize it
-before primary lookups, garbage collection, or broad-query fallback.
-
-## Implementation order
-
-1. Reuse the posting cursor across ranges.
-2. Add prefix counts and calibrate broad-query fallback on NZ.
-3. Measure coordinate-first decoding with a boundary-heavy query.
-4. Prototype record-valued node postings in a separate database format.
-5. Reprofile before any sorting or tag-interning work.
-
-Each slice must preserve candidate soundness, deterministic ascending-ID
-iteration, exact post-filtering, and full-scan fallback. Keep the public store
-interface small; optimization complexity belongs inside the Bolt adapter.
+See [ADR 0001](adr/0001-node-quadtile-postings.md) and
+[ADR 0002](adr/0002-record-valued-node-quadtile-postings.md) for the
+database format decisions, and [the ingestion benchmark](ingest-sort-benchmark.md)
+for subsequent changes to index sorting.
