@@ -3,8 +3,9 @@
 ## v0.1.0 — Unreleased
 
 First release of `overpass-go`, an independent Go implementation of the
-Overpass API query execution engine for OpenStreetMap data. It provides an
-embeddable library, a local query command, and an HTTP interpreter service.
+Overpass API query execution engine for OpenStreetMap and Overture Maps data.
+It provides an embeddable library, a local query command, an HTTP interpreter
+service, and an interactive map explorer.
 
 ### Query engine
 
@@ -33,6 +34,13 @@ embeddable library, a local query command, and an HTTP interpreter service.
   budget. Configure the budget and temporary directory with `-index-memory`
   and `-index-temp`; the default sort budget is 512 MiB. This budget limits
   index-key buffers, not total process memory.
+- Import Overture Places from GeoJSON sequences or download and index all 15
+  Overture feature types across six themes for New Zealand directly from
+  GeoParquet. Source IDs and properties remain available in element tags.
+- Optionally include OpenStreetMap bus routes and their dependencies in the
+  New Zealand Overture database. Pin an Overture release for repeatable
+  imports, resume downloads, and atomically replace the database after a
+  successful build.
 
 ### Commands and HTTP service
 
@@ -41,14 +49,33 @@ embeddable library, a local query command, and an HTTP interpreter service.
   GET, form POST, and raw QL/XML requests, CORS support, and JSONP validation.
   Includes bounded concurrency and queueing, request and write timeouts,
   cancellation, and graceful shutdown.
+- Explore the loaded database in a browser with an embedded map, query editor,
+  saved query tabs, map-bound searches, examples, and map, table, and JSON
+  views. Inspect element tags and geometry, follow members, download results,
+  and share links that reproduce a query and map view.
+- Use offline map backgrounds or configure an OSM-compatible raster tile
+  provider. The explorer also serves a query and link guide at `/llms.txt`.
+- Open the changelog from the Explorer header at `/changelog`. The page
+  renders the release history embedded in the server binary, so it matches
+  the deployed build.
+- Open the GitHub repository and software license from the Explorer header.
+  The license page credits the original Overpass API and links to the source
+  archive for published server releases.
 - `overpass-diff`: compare a local server with a public Overpass service using
   a pinned New Zealand extract and query manifest, retaining failure artifacts.
 
 ### Distribution and validation
 
 - Release packaging for Linux, macOS, and Windows on amd64 and arm64, with all
-  three commands, SHA-256 checksums, license notices, and a source archive
-  containing vendored Go dependencies and build scripts.
+  three commands, SHA-256 checksums, license notices, the changelog, and a
+  source archive containing vendored Go dependencies and build scripts.
+- Include the changelog from the build's source snapshot in GitHub release
+  notes and as a separate SHA-256-verified download.
+- Deploy the server on an ARM64 Linux host with a systemd service. A Linux
+  update script checks for new Overture releases and restarts the server
+  after a successful database replacement.
+- Deploy successful main releases automatically to the OCI host, with
+  checksum verification, service health checks, and rollback on failure.
 - GitHub Actions and a shared local `./ci.sh` gate for builds, vet, lint, tests,
   and a minimum of 85% repository-wide statement coverage.
 - Compatibility tests based on upstream C++ output fixtures, shared storage
@@ -69,9 +96,10 @@ embeddable library, a local query command, and an HTTP interpreter service.
   unavailable; metadata output omits `uid` and `changeset`.
 - CSV, custom, and popup output formats are unavailable. Resource limits use
   element counts rather than upstream byte-based memory accounting.
-- The HTTP command serves `/api/interpreter` only. It opens a fixed database
-  and does not reload it when the file at that path is replaced.
+- The HTTP command opens a fixed database and needs a restart to open a
+  replacement database.
 
-See [compatibility](docs/compatibility.md) for current limitations and
-behavior differences, and the [ingestion benchmark](docs/ingest-sort-benchmark.md)
+See [compatibility](https://github.com/ebuckley/overpass-go/blob/main/docs/compatibility.md)
+for current limitations and behavior differences, and the
+[ingestion benchmark](https://github.com/ebuckley/overpass-go/blob/main/docs/ingest-sort-benchmark.md)
 for measured memory, disk, and loading-time trade-offs.

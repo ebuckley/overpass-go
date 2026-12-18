@@ -1,7 +1,7 @@
 # Overpass API compatibility
 
 `overpass-go` implements the Overpass query engine for a current-version
-OpenStreetMap extract. The engine accepts Overpass QL and XML and produces
+OpenStreetMap or imported Overture Maps extract. The engine accepts Overpass QL and XML and produces
 XML or JSON, including JSONP. The upstream C++ golden corpus, storage
 conformance tests, and package tests define the supported behavior.
 
@@ -27,6 +27,9 @@ the original decisions, test results and source references.
 - The PBF reader supports raw and zlib blobs, dense and ordinary nodes, ways
   and relations. Other compression formats are unsupported. Way geometry
   uses referenced nodes. Optional `LocationsOnWays` coordinates are ignored.
+- Overture data is mapped into OSM-shaped elements and tags. Use the imported
+  source tags to query features, and `overture:id` for the source identity. See
+  the [README](../README.md) for import and query examples.
 
 ## Areas and geometry
 
@@ -95,8 +98,9 @@ the original decisions, test results and source references.
 
 `overpass-server` exposes `/api/interpreter`. It selects the output format
 from the query, supports bounded admission and execution, and opens one
-database for its lifetime. Replacing the database file on disk does not reload
-it. `/api/status`, `/api/kill_my_queries`, `/api/timestamp`, and `/api/map` are
+database for its lifetime. The Explorer, changelog, license and agent guide
+are served separately from the interpreter API. Replacing the database file
+on disk requires a server restart. `/api/status`, `/api/kill_my_queries`, `/api/timestamp`, and `/api/map` are
 unavailable, as are the upstream per-IP fairness and slot accounting policy.
 
 The [README](../README.md) describes the live differential and pinned Overpy

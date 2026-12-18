@@ -16,7 +16,10 @@ Read these sources before you change behavior:
   and the storage and execution contracts. Use the package documentation for
   detailed behavior. [PLAN.md](PLAN.md) links to the historical rewrite plan.
 - Use [GitHub issues](https://github.com/ebuckley/overpass-go/issues) for planned
-  work and `CHANGELOG.md` for user-visible changes.
+  work.
+- Add user-visible changes to the newest unreleased section in `CHANGELOG.md`.
+  The website and release artifacts use this file. Follow the release steps in
+  `README.md` before creating a version tag.
 - `../Overpass-API/doc/statements_rewrite_spec.md` defines the contracts,
   statement behavior, and source-test analysis. The reference C++ source is in
   `../Overpass-API/src/overpass_api/`. If the sibling checkout is absent, do not
@@ -53,7 +56,8 @@ Statements read element data through `store.Transaction`.
 - `resource` owns named sets, stack frames, output, and quota checks.
 - `store` defines selection, transaction, and ingestion seams. `MemTransaction`
   is the in-memory implementation. `store/boltstore` is the persistent backend.
-  `store/pbf`, OSM XML readers, snapshots, and streaming writers stay behind
+  `store/pbf`, `store/overture`, OSM XML readers, snapshots, and streaming
+  writers stay behind
   these seams.
 - `geo` contains spatial math. `geometry` contains geometry values and pure
   algorithms. `geomstore` builds geometry from stored elements.

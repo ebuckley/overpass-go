@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/binary"
+	"encoding/json"
 	"io"
 	"os"
 	"path/filepath"
@@ -94,6 +95,41 @@ func TestDatabaseIsQueriedByTheSameCommand(t *testing.T) {
 	}
 }
 
+func TestOverturePlacesIndexSupportsOverpassQL(t *testing.T) {
+	dir := t.TempDir()
+	input := dataInput{path: filepath.Join(dir, "places.geojsonseq"), format: "overture-places"}
+	indexPath := filepath.Join(dir, "places.db")
+	const places = `{"id":"christchurch-cafe","type":"Feature","geometry":{"type":"Point","coordinates":[172.635,-43.532]},"properties":{"names":{"primary":"Test Cafe"},"taxonomy":{"primary":"coffee_shop"}}}
+{"id":"christchurch-shop","type":"Feature","geometry":{"type":"Point","coordinates":[172.635,-43.532]},"properties":{"type":"place","taxonomy":{"primary":"bookstore"}}}
+{"id":"wellington-cafe","type":"Feature","geometry":{"type":"Point","coordinates":[174.77,-41.29]},"properties":{"type":"place","taxonomy":{"primary":"coffee_shop"}}}`
+	if err := os.WriteFile(input.path, []byte(places), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := runWithWriterOptions(input, "", "", indexPath, nil, "ql", "", false, boltstore.WriterOptions{}); err != nil {
+		t.Fatal(err)
+	}
+
+	stdout := captureFile(t, &os.Stdout, func() {
+		query := `[out:json];node(around:1000,-43.5320,172.6362)["overture:taxonomy"="coffee_shop"];out;`
+		if err := run(indexPath, "", "", "", []string{query}, "ql", "", false); err != nil {
+			t.Fatal(err)
+		}
+	})
+	var result struct {
+		Elements []struct {
+			Type string            `json:"type"`
+			Tags map[string]string `json:"tags"`
+		} `json:"elements"`
+	}
+	if err := json.Unmarshal([]byte(stdout), &result); err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Elements) != 1 || result.Elements[0].Type != "node" ||
+		result.Elements[0].Tags["overture:id"] != "christchurch-cafe" || result.Elements[0].Tags["name"] != "Test Cafe" {
+		t.Fatalf("query returned unexpected places: %s", stdout)
+	}
+}
+
 func TestVerboseIndexReportsCountsAndElapsedTime(t *testing.T) {
 	dir := t.TempDir()
 	xmlPath := filepath.Join(dir, "extract.osm")
@@ -149,7 +185,7 @@ func TestFailedIndexLeavesOldDatabase(t *testing.T) {
 	if err := run(brokenPath, "", "", indexPath, nil, "ql", "", false); err == nil {
 		t.Fatal("failed ingest returned no error")
 	}
-	if err := runWithWriterOptions(xmlPathForInvalidTemp(t, dir), "", "", indexPath, nil, "ql", "", false,
+	if err := runWithWriterOptions(dataInput{path: xmlPathForInvalidTemp(t, dir), format: "auto"}, "", "", indexPath, nil, "ql", "", false,
 		boltstore.WriterOptions{SortMemoryBytes: 64, TempDir: "/dev/null"}); err == nil {
 		t.Fatal("new index option failure returned no error")
 	}

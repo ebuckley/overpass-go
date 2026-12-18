@@ -12,6 +12,7 @@
 //
 // -data reads OSM interchange XML, OSM PBF, the snapshot -save writes, or
 // the database -index writes. The input format is detected from its content.
+// -data-format overture-places selects Overture Places GeoJSONSeq input.
 // Each extract reader sends one element at a time to one sink. The sink is
 // an in-memory store for an immediate query or the streaming database writer
 // for -index.
@@ -56,8 +57,16 @@ import (
 	"github.com/ebuckley/overpass-go/engine"
 	"github.com/ebuckley/overpass-go/store"
 	"github.com/ebuckley/overpass-go/store/boltstore"
+	"github.com/ebuckley/overpass-go/store/overture"
 	"github.com/ebuckley/overpass-go/store/pbf"
 )
+
+type dataInput struct {
+	path            string
+	format          string
+	overtureRelease string
+	busRoutesFrom   string
+}
 
 // writerOptions parses binary byte units. An empty value selects the writer
 // default; zero and negative values are invalid rather than unlimited.
@@ -91,7 +100,10 @@ func writerOptions(memory, temp string) (boltstore.WriterOptions, error) {
 }
 
 func main() {
-	dataPath := flag.String("data", "-", "OSM XML file to query; \"-\" is stdin")
+	dataPath := flag.String("data", "-", "extract or database to query; \"-\" is stdin")
+	dataFormat := flag.String("data-format", "auto", "input format: auto, overture-places (file), overture (directory), or overture-nz (download and index)")
+	overtureRelease := flag.String("overture-release", "", "Overture release (overture-nz defaults to latest)")
+	busRoutesFrom := flag.String("bus-routes-from", "", "OSM database with bus routes to add to an Overture import")
 	queryPath := flag.String("q", "", "file to read the query from, instead of the argument")
 	asXML := flag.String("lang", "ql", "query language: \"ql\" or \"xml\"")
 	savePath := flag.String("save", "", "write the data to this file as a snapshot, which -data reads back faster than XML")
@@ -107,7 +119,7 @@ func main() {
 		if err != nil {
 			panic(err)
 		}
-		_, _ = fmt.Fprint(out, "Runs one Overpass query over an OSM XML extract, a snapshot or a database.\n"+
+		_, _ = fmt.Fprint(out, "Runs one Overpass query over an extract, a snapshot or a database.\n"+
 			"The data arrives on stdin unless -data names a file. The query is the\n"+
 			"argument, or -q's file, or stdin when the data came from a file. With\n"+
 			"-save or -index and no query the command only converts the data.\n\n")
@@ -120,19 +132,35 @@ func main() {
 		fmt.Fprintln(os.Stderr, "overpass: "+err.Error())
 		os.Exit(1)
 	}
-	if err := runWithWriterOptions(*dataPath, *queryPath, *savePath, *indexPath, flag.Args(), *asXML, *timestamp, *verbose, options); err != nil {
+	input := dataInput{path: *dataPath, format: *dataFormat, overtureRelease: *overtureRelease, busRoutesFrom: *busRoutesFrom}
+	if err := runWithWriterOptions(input, *queryPath, *savePath, *indexPath, flag.Args(), *asXML, *timestamp, *verbose, options); err != nil {
 		fmt.Fprintln(os.Stderr, "overpass: "+err.Error())
 		os.Exit(1)
 	}
 }
 
 func run(dataPath, queryPath, savePath, indexPath string, args []string, lang, timestamp string, verbose bool) error {
-	return runWithWriterOptions(dataPath, queryPath, savePath, indexPath, args, lang, timestamp, verbose, boltstore.WriterOptions{})
+	return runWithWriterOptions(dataInput{path: dataPath, format: "auto"}, queryPath, savePath, indexPath, args, lang, timestamp, verbose, boltstore.WriterOptions{})
 }
 
-func runWithWriterOptions(dataPath, queryPath, savePath, indexPath string, args []string, lang, timestamp string, verbose bool, options boltstore.WriterOptions) error {
+func runWithWriterOptions(input dataInput, queryPath, savePath, indexPath string, args []string, lang, timestamp string, verbose bool, options boltstore.WriterOptions) error {
 	if lang != "ql" && lang != "xml" {
 		return fmt.Errorf("unknown query language %q: use \"ql\" or \"xml\"", lang)
+	}
+	if input.format == "overture-nz" {
+		if indexPath == "" || savePath != "" || queryPath != "" || len(args) > 0 || timestamp != "" {
+			return fmt.Errorf("overture-nz requires -index and does not accept queries, -timestamp or -save")
+		}
+		return updateNZ(input, indexPath, verbose, options)
+	}
+	if input.format != "auto" && input.format != "overture-places" && input.format != "overture" {
+		return fmt.Errorf("unknown data format %q: use auto, overture-places, overture, or overture-nz", input.format)
+	}
+	if input.busRoutesFrom != "" && input.format != "overture" {
+		return fmt.Errorf("-bus-routes-from requires -data-format overture")
+	}
+	if input.format == "overture" && savePath != "" {
+		return fmt.Errorf("use -index to retain Overture source metadata")
 	}
 	if savePath != "" && indexPath != "" {
 		return fmt.Errorf("use -save or -index, not both")
@@ -144,7 +172,7 @@ func runWithWriterOptions(dataPath, queryPath, savePath, indexPath string, args 
 	var query string
 	var err error
 	if !converting || len(args) > 0 || queryPath != "" {
-		query, err = readQuery(queryPath, args, dataPath == "-")
+		query, err = readQuery(queryPath, args, input.path == "-")
 		if err != nil {
 			return err
 		}
@@ -152,15 +180,15 @@ func runWithWriterOptions(dataPath, queryPath, savePath, indexPath string, args 
 
 	// A database is the one input the command does not read into memory, so
 	// it takes a path of its own through the whole function.
-	if isDatabase(dataPath) {
+	if input.format == "auto" && isDatabase(input.path) {
 		if converting {
-			return fmt.Errorf("%s is already a database: -save and -index convert from an extract", dataPath)
+			return fmt.Errorf("%s is already a database: -save and -index convert from an extract", input.path)
 		}
-		return runOverDatabase(dataPath, query, lang, timestamp, verbose)
+		return runOverDatabase(input.path, query, lang, timestamp, verbose)
 	}
 
 	if indexPath != "" {
-		if err := indexData(dataPath, indexPath, timestamp, verbose, options); err != nil {
+		if err := indexData(input, indexPath, timestamp, verbose, options); err != nil {
 			return err
 		}
 		if query == "" {
@@ -172,7 +200,7 @@ func runWithWriterOptions(dataPath, queryPath, savePath, indexPath string, args 
 	start := time.Now()
 	txn := store.NewMemTransaction()
 	counts := &countingSink{sink: txn}
-	base, err := readData(dataPath, counts)
+	base, err := input.read(counts)
 	if err != nil {
 		return err
 	}
@@ -194,16 +222,15 @@ func runWithWriterOptions(dataPath, queryPath, savePath, indexPath string, args 
 		return nil
 	}
 
-	return runQuery(query, txn, lang, timestamp, verbose)
+	return runQuery(query, txn, lang, engine.Options{Timestamp: timestamp, Attribution: input.attribution()}, verbose)
 }
 
 // runQuery is the half of a run that does not care where the data came
 // from: one query, one store.Transaction, one document on stdout.
-func runQuery(query string, txn store.Transaction, lang, timestamp string, verbose bool) error {
+func runQuery(query string, txn store.Transaction, lang string, opts engine.Options, verbose bool) error {
 	// Buffer the document: engine writes it a piece at a time, and one
 	// write syscall per <tag> element is the slowest part of a large answer.
 	out := bufio.NewWriter(os.Stdout)
-	opts := engine.Options{Timestamp: timestamp}
 
 	queryStart := time.Now()
 	var result *engine.Result
@@ -262,7 +289,7 @@ func runOverDatabase(path, query, lang, timestamp string, verbose bool) error {
 		fmt.Fprintf(os.Stderr, "opened %s in %s\n", path, time.Since(start).Round(time.Millisecond))
 	}
 
-	err = runQuery(query, txn, lang, timestamp, verbose)
+	err = runQuery(query, txn, lang, engine.Options{Timestamp: timestamp, Attribution: db.Attribution()}, verbose)
 
 	// A value that did not decode was dropped, because store.Transaction has
 	// nowhere to report one; see boltstore.Tx.Err. Saying so here is the
@@ -299,10 +326,12 @@ func readQuery(queryPath string, args []string, dataIsStdin bool) (string, error
 	return string(text), nil
 }
 
-// readData detects one extract format from its content and runs its one
-// streaming reader into sink. A PBF needs a named file; databases also need
-// a path because both formats require file-level access.
-func readData(path string, sink store.Sink) (string, error) {
+// read streams the selected or detected extract format into sink.
+func (input dataInput) read(sink store.Sink) (string, error) {
+	if input.format == "overture" {
+		return input.readOverture(sink)
+	}
+	path := input.path
 	var in io.Reader = os.Stdin
 	if path != "-" {
 		f, err := os.Open(path)
@@ -319,6 +348,8 @@ func readData(path string, sink store.Sink) (string, error) {
 	var base string
 	var err error
 	switch {
+	case input.format == "overture-places":
+		err = overture.ReadPlaces(buffered, sink)
 	case isSnapshot(buffered):
 		base, err = store.ReadSnapshot(buffered, sink)
 	case pbf.Is(buffered):
@@ -336,10 +367,70 @@ func readData(path string, sink store.Sink) (string, error) {
 	return base, nil
 }
 
+func (input dataInput) readOverture(sink store.Sink) (string, error) {
+	var base string
+	if input.busRoutesFrom != "" {
+		var err error
+		base, err = readBusRoutes(input.busRoutesFrom, sink)
+		if err != nil {
+			return "", err
+		}
+	}
+	return base, overture.ReadDirectory(input.path, sink)
+}
+
+func readBusRoutes(path string, sink store.Sink) (string, error) {
+	db, err := boltstore.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer db.Close()
+	tx, err := db.Read()
+	if err != nil {
+		return "", err
+	}
+	defer tx.Close()
+	// Route members are discovered in traversal order. Sort this small subset
+	// before writing so bbolt can fill its pages with ascending keys.
+	routes := store.NewMemTransaction()
+	missing := overture.BusRoutes(tx, routes)
+	if err := tx.Err(); err != nil {
+		return "", err
+	}
+	if missing > 0 {
+		fmt.Fprintf(os.Stderr, "bus route import skipped %d missing OSM member references\n", missing)
+	}
+	for node := range routes.Nodes(store.All()) {
+		sink.PutNode(node)
+	}
+	for way := range routes.Ways(store.All()) {
+		sink.PutWay(way)
+	}
+	for relation := range routes.Relations(store.All()) {
+		sink.PutRelation(relation)
+	}
+	return db.OSMBase(), nil
+}
+
+func (input dataInput) attribution() string {
+	if input.format == "auto" {
+		return ""
+	}
+	notice := "Data from Overture Maps Foundation"
+	if input.overtureRelease != "" {
+		notice += " (release " + input.overtureRelease + ")"
+	}
+	notice += ". See https://docs.overturemaps.org/attribution/."
+	if input.busRoutesFrom != "" {
+		notice += " Bus routes and their members are from OpenStreetMap contributors, available under ODbL."
+	}
+	return notice
+}
+
 // indexData streams one extract to a temporary database and renames it only
 // after both the reader and the writer succeed. A failed run therefore
 // leaves the old database or no database, never a partial replacement.
-func indexData(dataPath, indexPath, timestamp string, verbose bool, options boltstore.WriterOptions) error {
+func indexData(input dataInput, indexPath, timestamp string, verbose bool, options boltstore.WriterOptions) error {
 	start := time.Now()
 	f, err := os.CreateTemp(filepath.Dir(indexPath), ".overpass-index-*")
 	if err != nil {
@@ -357,7 +448,7 @@ func indexData(dataPath, indexPath, timestamp string, verbose bool, options bolt
 		return err
 	}
 	counts := &countingSink{sink: writer}
-	base, readErr := readData(dataPath, counts)
+	base, readErr := input.read(counts)
 	if readErr != nil {
 		writer.Abort()
 		return readErr
@@ -366,6 +457,9 @@ func indexData(dataPath, indexPath, timestamp string, verbose bool, options bolt
 		timestamp = base
 	}
 	writer.SetOSMBase(timestamp)
+	if notice := input.attribution(); notice != "" {
+		writer.SetAttribution(notice)
+	}
 	if closeErr := writer.Close(); closeErr != nil {
 		return closeErr
 	}

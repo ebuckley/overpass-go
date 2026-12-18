@@ -18,16 +18,17 @@ type JSON struct {
 	check      func()
 	iterations uint64
 
-	jsonp     string
-	first     bool
-	messages  string
-	generator string
+	jsonp       string
+	first       bool
+	messages    string
+	generator   string
+	attribution string
 }
 
 // NewJSON returns a JSON handler writing to w. jsonp must have passed
 // FormatJSON.Configure.
 func NewJSON(w io.Writer, jsonp string) *JSON {
-	return &JSON{w: w, jsonp: jsonp, first: true, generator: "Overpass API"}
+	return &JSON{w: w, jsonp: jsonp, first: true, generator: "Overpass API", attribution: osmAttribution}
 }
 
 func (j *JSON) Err() error { return j.err }
@@ -55,7 +56,7 @@ func (j *JSON) WriteHeader(timestamp, areaTimestamp string) {
 	if areaTimestamp != "" {
 		j.print("    \"timestamp_areas_base\": \"" + escapeJSON(areaTimestamp) + "\",\n")
 	}
-	j.print("    \"copyright\": \"The data included in this document is from www.openstreetmap.org. The data is made available under ODbL.\"\n  },\n  \"elements\": [\n\n")
+	j.print("    \"copyright\": " + quote(j.attribution) + "\n  },\n  \"elements\": [\n\n")
 }
 func (j *JSON) WriteFooter() {
 	remark := ""
