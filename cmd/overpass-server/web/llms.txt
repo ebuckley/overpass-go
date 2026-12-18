@@ -1,0 +1,19 @@
+Overpass Explorer
+Build a human-readable visualization on this same origin. GET /?q=<percent-encoded Overpass QL>&view=map
+Use URLSearchParams or equivalent. Opening the link runs the query. Omit view for map with results list, or choose table or json.
+Optional select=node/681288192 (type/id in results, also way or relation). Optional map=-43.532,172.6362,15 (latitude,longitude,zoom). Without map, fixed queries fit the data and viewport queries fit bbox or start in Christchurch.
+For a live map use node({{bbox}})->.a; and supply map. The frontend substitutes south,west,north,east on each pan or zoom. Add live=0 to search manually. A bbox=south,west,north,east parameter replays an exact initial rectangle for queries containing {{bbox}}. Include map for the camera. Never send placeholders directly to /api/interpreter.
+OpenStreetMap viewport query for q (URL-encode it):
+[out:json];node({{bbox}})->.a;node.a["amenity"="cafe"];out geom 100;
+Overture viewport query for q:
+[out:json];node({{bbox}})->.a;node.a["overture:taxonomy"="coffee_shop"];out geom 100;
+Optional type=node, way or relation, and filter=<text> narrow the map, list and table. JSON always shows the full response.
+OpenStreetMap example:
+/?q=%5Bout%3Ajson%5D%3Bnode%5Bamenity%3Dcafe%5D%28around%3A800%2C-43.532%2C172.6362%29%3Bout%20geom%20100%3B&select=node/681288192
+For machine data POST /api/interpreter with raw text/plain Overpass QL. Verify elements and check for remark before sharing. The database is a local extract. Links rerun live queries and contain the query in plain text. Never include secrets.
+Use [out:json]; and out geom for mapped results. Limit output and geographic extent.
+Check osm3s.copyright for the data source. Overture imports use different place tags. For Overture coffee shops use:
+[out:json];node(around:800,-43.532,172.6362)->.a;node.a["overture:taxonomy"="coffee_shop"];out geom 100;
+OpenStreetMap queries:
+[out:json];way[leisure=park](around:800,-43.532,172.6362);out geom 100;
+[out:json];rel(1594411);out geom;

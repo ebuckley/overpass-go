@@ -1,0 +1,34 @@
+#cloud-config
+ssh_pwauth: false
+disable_root: true
+package_update: true
+packages:
+  - rsync
+
+write_files:
+  - path: /etc/systemd/system/overpass-server.service
+    permissions: '0644'
+    content: |
+      [Unit]
+      Description=Overpass API and explorer
+      ConditionPathIsExecutable=/usr/local/bin/overpass-server
+      ConditionPathExists=/var/lib/overpass/data.db
+
+      [Service]
+      User=overpass
+      ExecStart=/usr/local/bin/overpass-server -data /var/lib/overpass/data.db -listen 127.0.0.1:8080 -max-query-time 45s -max-concurrent 2 -max-queued 4 -queue-timeout 5s
+      Restart=on-failure
+      RestartSec=3s
+      NoNewPrivileges=true
+      ProtectSystem=strict
+      ProtectHome=true
+      PrivateTmp=true
+
+      [Install]
+      WantedBy=multi-user.target
+
+runcmd:
+  - [adduser, --system, --group, --no-create-home, overpass]
+  - [install, -d, -m, '0755', /var/lib/overpass]
+  - [systemctl, daemon-reload]
+  - [systemctl, enable, overpass-server.service]

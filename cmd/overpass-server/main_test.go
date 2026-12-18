@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -183,6 +184,87 @@ func TestHTTPServerUsesNetworkDeadlinesWithoutWriteDeadline(t *testing.T) {
 	srv.Handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/not-an-endpoint", nil))
 	if w.Code != http.StatusNotFound {
 		t.Fatalf("unmounted endpoint status = %d", w.Code)
+	}
+}
+
+func TestExplorerRoutes(t *testing.T) {
+	db, err := boltstore.Open(makeDB(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	handler := newHTTPServer(db, defaultConfig(), t.Context()).Handler
+	for _, tc := range []struct {
+		method, url string
+		status      int
+		contentType string
+	}{
+		{"GET", "/?q=node%281%29%3Bout%3B", 200, "text/html"},
+		{"GET", "/changelog", 200, "text/html"},
+		{"HEAD", "/changelog", 200, "text/html"},
+		{"POST", "/changelog", 405, ""},
+		{"GET", "/license", 200, "text/html"},
+		{"HEAD", "/license", 200, "text/html"},
+		{"POST", "/license", 405, ""},
+		{"GET", "/assets/app.js", 200, "javascript"},
+		{"GET", "/assets/tabs.js", 200, "javascript"},
+		{"GET", "/assets/map.js", 200, "javascript"},
+		{"GET", "/assets/tiles.js", 200, "javascript"},
+		{"GET", "/assets/style.css", 200, "text/css"},
+		{"GET", "/llms.txt", 200, "text/plain"},
+		{"HEAD", "/", 200, "text/html"},
+		{"POST", "/", 405, ""},
+		{"GET", "/assets/", 404, ""},
+		{"GET", "/assets/missing.js", 404, ""},
+		{"GET", "/web/index.html", 404, ""},
+	} {
+		t.Run(tc.method+" "+tc.url, func(t *testing.T) {
+			w := httptest.NewRecorder()
+			handler.ServeHTTP(w, httptest.NewRequest(tc.method, tc.url, nil))
+			if w.Code != tc.status {
+				t.Fatalf("status = %d, want %d", w.Code, tc.status)
+			}
+			if got := w.Header().Get("Content-Type"); !strings.Contains(got, tc.contentType) {
+				t.Errorf("Content-Type = %q, want %q", got, tc.contentType)
+			}
+			if tc.status == http.StatusOK && (w.Body.Len() == 0) != (tc.method == "HEAD") {
+				t.Errorf("unexpected body length %d", w.Body.Len())
+			}
+		})
+	}
+}
+
+func TestExplorerPages(t *testing.T) {
+	db, err := boltstore.Open(makeDB(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	handler := newHTTPServer(db, defaultConfig(), t.Context()).Handler
+	for _, tc := range []struct {
+		path string
+		want []string
+	}{
+		{"/", []string{`href="/changelog"`, `href="/license"`, `href="https://github.com/ebuckley/overpass-go"`}},
+		{"/changelog", []string{`<h1>Changelog</h1>`, `<h2>`, `<li>`, `<code>`, `href="/"`, `href="/license"`, `href="https://github.com/ebuckley/overpass-go"`}},
+		{"/license", []string{`AGPL-3.0-or-later`, `Roland Olbricht`, `href="https://github.com/drolbr/Overpass-API"`, `href="https://github.com/ebuckley/overpass-go/blob/main/LICENSE"`, `href="https://github.com/ebuckley/overpass-go/releases"`, `href="/"`}},
+	} {
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, tc.path, nil))
+		for _, want := range tc.want {
+			if !strings.Contains(w.Body.String(), want) {
+				t.Errorf("%s is missing %q", tc.path, want)
+			}
+		}
+	}
+}
+
+func TestLicenseSourceArchive(t *testing.T) {
+	const sourceURL = "https://github.com/ebuckley/overpass-go/releases/download/v0.1.0/overpass-go_v0.1.0_source.tar.gz"
+	w := httptest.NewRecorder()
+	licenseHandler(sourceURL).ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/license", nil))
+	if !strings.Contains(w.Body.String(), `href="`+sourceURL+`"`) {
+		t.Fatal("license page is missing the source archive for the release")
 	}
 }
 
@@ -451,5 +533,35 @@ func TestDrainGracefulAndForcedCloseAreBounded(t *testing.T) {
 				close(release)
 			}
 		})
+	}
+}
+
+func TestExplorerSource(t *testing.T) {
+	for _, tc := range []struct{ notice, source string }{
+		{"", "OpenStreetMap"},
+		{"Data from Overture Maps Foundation. Bus routes and their members are from OpenStreetMap contributors.", "Overture"},
+	} {
+		w := httptest.NewRecorder()
+		explorerHandler(tc.notice, "local")(w, httptest.NewRequest(http.MethodGet, "/", nil))
+		if !strings.Contains(w.Body.String(), `data-source="`+tc.source+`"`) {
+			t.Errorf("expected %s explorer for %q", tc.source, tc.notice)
+		}
+	}
+}
+
+func TestExplorerTiles(t *testing.T) {
+	for _, tiles := range []string{defaultConfig().tiles, "local", "https://tiles.example.org/path/"} {
+		w := httptest.NewRecorder()
+		explorerHandler("Data from Overture Maps Foundation", tiles)(w, httptest.NewRequest(http.MethodGet, "/?q=private", nil))
+		page := w.Body.String()
+		if !strings.Contains(page, `data-tiles="`+strings.TrimRight(tiles, "/")+`"`) {
+			t.Errorf("missing tile configuration for %q", tiles)
+		}
+		if strings.Contains(page, "© OpenStreetMap contributors") != (tiles != "local") {
+			t.Errorf("wrong basemap attribution for %q", tiles)
+		}
+		if got := w.Header().Get("Referrer-Policy"); got != "strict-origin-when-cross-origin" {
+			t.Errorf("unexpected referrer policy %q", got)
+		}
 	}
 }

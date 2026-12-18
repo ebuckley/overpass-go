@@ -56,6 +56,7 @@ type Options struct {
 	AreaTimestamp string
 	Generator     string
 	JSONP         string
+	Attribution   string
 	// Limits is a caller ceiling. Query settings can lower it but cannot raise it.
 	Limits resource.Limits
 }
@@ -118,7 +119,7 @@ func (p *PreparedQuery) Run(txn store.Transaction, w io.Writer, opts Options) (*
 	if p == nil {
 		return &Result{Errors: diagnostics.NewErrorOutput()}, nil
 	}
-	cfg, err := p.format.Configure(output.HandlerOptions{JSONP: opts.JSONP})
+	cfg, err := p.format.Configure(output.HandlerOptions{JSONP: opts.JSONP, Attribution: opts.Attribution})
 	if err != nil {
 		errs := p.errors.Clone()
 		errs.AddEncodingError(err.Error())

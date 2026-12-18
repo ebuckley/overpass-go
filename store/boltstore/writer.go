@@ -201,10 +201,19 @@ func NewWriterWithOptions(path string, osmBase string, opts WriterOptions) (*Wri
 // can learn the stamp from its header only after the writer exists. Like a
 // Put method, this method defers a write fault to Close.
 func (w *Writer) SetOSMBase(osmBase string) {
+	w.setMetadata(metaOSMBase, osmBase)
+}
+
+// SetAttribution records the source notice before Close.
+func (w *Writer) SetAttribution(notice string) {
+	w.setMetadata(metaAttribution, notice)
+}
+
+func (w *Writer) setMetadata(key []byte, value string) {
 	if w.err != nil || w.meta == nil {
 		return
 	}
-	if err := w.meta.Put(metaOSMBase, []byte(osmBase)); err != nil {
+	if err := w.meta.Put(key, []byte(value)); err != nil {
 		w.fail(err)
 	}
 }

@@ -170,7 +170,10 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithCancel(executionContext)
 	defer cancel()
 	writer := &responseWriter{w: w, response: w, cancel: cancel, idle: h.opts.WriteIdle}
-	_, runErr := prepared.Run(tx, writer, engine.Options{Context: ctx, Timestamp: h.db.OSMBase(), Limits: h.opts.Limits, JSONP: input.parameters["jsonp"]})
+	_, runErr := prepared.Run(tx, writer, engine.Options{
+		Context: ctx, Timestamp: h.db.OSMBase(), Attribution: h.db.Attribution(),
+		Limits: h.opts.Limits, JSONP: input.parameters["jsonp"],
+	})
 	if runErr != nil || writer.err != nil {
 		// Output can already be partial. The selected document cannot safely be
 		// replaced with an XHTML error at this point.

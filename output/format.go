@@ -56,31 +56,45 @@ func Lookup(name string) (Format, bool) {
 
 // HandlerOptions are request options that affect document framing.
 type HandlerOptions struct {
-	JSONP string
+	JSONP       string
+	Attribution string
 }
 
 // Config is a validated handler configuration.
-type Config struct{ jsonp string }
+type Config struct {
+	jsonp       string
+	attribution string
+}
+
+const osmAttribution = "The data included in this document is from www.openstreetmap.org. The data is made available under ODbL."
 
 // Configure validates options before a handler writes output. XML ignores
 // JSONP, as output_xml_factory.cc does. JSONP validation ports
 // output_json_factory.cc:38-54.
 func (f Format) Configure(opts HandlerOptions) (Config, error) {
 	if f != FormatJSON {
-		return Config{}, nil
+		return Config{attribution: opts.Attribution}, nil
 	}
 	for _, r := range opts.JSONP {
 		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '_' || r == '.') {
 			return Config{}, fmt.Errorf(`Parameter "jsonp" must contain only letters, digits, or the underscore.`)
 		}
 	}
-	return Config{jsonp: opts.JSONP}, nil
+	return Config{jsonp: opts.JSONP, attribution: opts.Attribution}, nil
 }
 
 // NewHandler constructs a new request-local handler.
 func (f Format) NewHandler(w io.Writer, cfg Config) Handler {
 	if f == FormatJSON {
-		return NewJSON(w, cfg.jsonp)
+		handler := NewJSON(w, cfg.jsonp)
+		if cfg.attribution != "" {
+			handler.attribution = cfg.attribution
+		}
+		return handler
 	}
-	return NewXML(w)
+	handler := NewXML(w)
+	if cfg.attribution != "" {
+		handler.attribution = cfg.attribution
+	}
+	return handler
 }

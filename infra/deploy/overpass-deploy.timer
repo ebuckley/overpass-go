@@ -1,0 +1,10 @@
+[Unit]
+Description=Check GitHub for Overpass releases every five minutes
+
+[Timer]
+OnBootSec=1min
+OnUnitInactiveSec=5min
+Unit=overpass-deploy.service
+
+[Install]
+WantedBy=timers.target

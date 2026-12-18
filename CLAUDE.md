@@ -13,6 +13,9 @@ Read these sources before you change behavior:
 
 - `PLAN.md` is the status record and lists intentional simplifications. Add a
   status entry when you complete planned work.
+- Add user-visible changes to the newest unreleased section in `CHANGELOG.md`.
+  The website and release artifacts use this file. Follow the release steps in
+  `README.md` before creating a version tag.
 - `../Overpass-API/doc/statements_rewrite_spec.md` defines the contracts,
   statement behavior, and source-test analysis. The reference C++ source is in
   `../Overpass-API/src/overpass_api/`. If the sibling checkout is absent, do not

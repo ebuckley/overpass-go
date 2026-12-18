@@ -1,6 +1,5 @@
-// Command overpass-server opens one existing read-only database, creates the
-// /api/interpreter handler, configures one HTTP server from flags, and turns
-// process signals into staged shutdown.
+// Command overpass-server opens one existing read-only database, serves the
+// explorer and /api/interpreter, and handles staged shutdown.
 //
 // It does not inspect queries, alter answers, ingest, migrate, repair, or
 // reload data. The interpreter package owns HTTP request behavior, and engine
@@ -8,14 +7,18 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"embed"
 	"errors"
 	"flag"
 	"fmt"
+	"html/template"
 	"net"
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -25,7 +28,7 @@ import (
 )
 
 type config struct {
-	data, listen                         string
+	data, listen, tiles                  string
 	maxQueryTime                         time.Duration
 	maxQuerySize                         uint64
 	maxConcurrent, maxQueued             int
@@ -36,6 +39,7 @@ type config struct {
 
 func defaultConfig() config {
 	return config{
+		tiles:  "https://tile.openstreetmap.org",
 		listen: "127.0.0.1:8080", maxQueryTime: 3 * time.Minute,
 		maxQuerySize: 536870912, maxConcurrent: 2, maxQueued: 8,
 		queueTimeout: 30 * time.Second, writeIdle: 30 * time.Second,
@@ -49,6 +53,7 @@ func parseFlags(args []string) (config, error) {
 	fs := flag.NewFlagSet("overpass-server", flag.ContinueOnError)
 	fs.StringVar(&c.data, "data", "", "existing overpass-go database (required)")
 	fs.StringVar(&c.listen, "listen", c.listen, "HTTP listen address")
+	fs.StringVar(&c.tiles, "tiles", c.tiles, "OSM-compatible raster tile base URL or local for offline maps")
 	fs.DurationVar(&c.maxQueryTime, "max-query-time", c.maxQueryTime, "query execution time ceiling")
 	fs.Uint64Var(&c.maxQuerySize, "max-query-size", c.maxQuerySize, "query retained-element ceiling")
 	fs.IntVar(&c.maxConcurrent, "max-concurrent", c.maxConcurrent, "active queries")
@@ -153,8 +158,39 @@ func closeAfterShutdown(db interface{ Close() error }, forced bool, runErr error
 	return runErr
 }
 
+//go:embed web
+var explorer embed.FS
+
+var explorerPage = template.Must(template.ParseFS(explorer, "web/index.html"))
+
+func explorerHandler(attribution, tiles string) http.HandlerFunc {
+	// The importer records Overture provenance in the database attribution.
+	// Mixed imports also credit OSM for bus routes.
+	source := "OpenStreetMap"
+	if strings.HasPrefix(attribution, "Data from Overture Maps Foundation") {
+		source = "Overture"
+	}
+	var page bytes.Buffer
+	if err := explorerPage.Execute(&page, struct{ Source, Tiles string }{source, strings.TrimRight(tiles, "/")}); err != nil {
+		panic(err)
+	}
+	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Referrer-Policy", "strict-origin-when-cross-origin")
+		http.ServeContent(w, r, "index.html", time.Time{}, bytes.NewReader(page.Bytes()))
+	}
+}
+
 func newHTTPServer(db *boltstore.DB, c config, shutdownContext context.Context) *http.Server {
 	mux := http.NewServeMux()
+	mux.HandleFunc("GET /{$}", explorerHandler(db.Attribution(), c.tiles))
+	mux.HandleFunc("GET /changelog", changelogHandler())
+	mux.HandleFunc("GET /license", licenseHandler(releaseSourceURL))
+	mux.HandleFunc("GET /llms.txt", func(w http.ResponseWriter, r *http.Request) {
+		http.ServeFileFS(w, r, explorer, "web/llms.txt")
+	})
+	mux.HandleFunc("GET /assets/{file}", func(w http.ResponseWriter, r *http.Request) {
+		http.ServeFileFS(w, r, explorer, "web/"+r.PathValue("file"))
+	})
 	mux.Handle("/api/interpreter", interpreter.New(db, interpreter.Options{
 		Context:       shutdownContext,
 		Limits:        resource.Limits{Timeout: c.maxQueryTime, ElementLimit: c.maxQuerySize},

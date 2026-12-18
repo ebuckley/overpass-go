@@ -16,10 +16,11 @@ import (
 // C++ writes to std::cout unconditionally and ignores write failures, this
 // writes to any io.Writer and keeps the first error for Err to report.
 type XML struct {
-	w          io.Writer
-	err        error
-	check      func()
-	iterations uint64
+	w           io.Writer
+	err         error
+	check       func()
+	iterations  uint64
+	attribution string
 
 	// Generator fills the <osm generator="..."> attribute. The C++ builds
 	// it as "Overpass API " + version + " " + first 8 of the source hash
@@ -31,7 +32,7 @@ type XML struct {
 
 // NewXML returns an XML handler writing to w.
 func NewXML(w io.Writer) *XML {
-	return &XML{w: w, Generator: "Overpass API"}
+	return &XML{w: w, Generator: "Overpass API", attribution: osmAttribution}
 }
 
 // Err reports the first write error, if any.
@@ -61,8 +62,7 @@ func (x *XML) print(s string) {
 func (x *XML) WriteHeader(timestamp, areaTimestamp string) {
 	x.print("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<osm version=\"0.6\"" +
 		" generator=\"" + x.Generator + "\">\n" +
-		"<note>The data included in this document is from www.openstreetmap.org. " +
-		"The data is made available under ODbL.</note>\n")
+		"<note>" + EscapeXML(x.attribution) + "</note>\n")
 	x.print("<meta osm_base=\"" + timestamp + "\"")
 	if areaTimestamp != "" {
 		x.print(" areas=\"" + areaTimestamp + "\"")
