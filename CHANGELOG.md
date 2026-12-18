@@ -72,6 +72,6 @@ embeddable library, a local query command, and an HTTP interpreter service.
 - The HTTP command serves `/api/interpreter` only. It opens a fixed database
   and does not reload it when the file at that path is replaced.
 
-See [PLAN.md](PLAN.md) for detailed implementation status and deliberate
-compatibility differences, and the [ingestion benchmark](docs/ingest-sort-benchmark.md)
+See [compatibility](docs/compatibility.md) for current limitations and
+behavior differences, and the [ingestion benchmark](docs/ingest-sort-benchmark.md)
 for measured memory, disk, and loading-time trade-offs.
