@@ -76,3 +76,65 @@ func TestOvertureDirectoryAndOSMBusRoutes(t *testing.T) {
 		t.Fatalf("building rings missing: %+v", building)
 	}
 }
+
+func TestUpdateNZ(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "data.db")
+	input := dataInput{path: "-", format: "overture-nz", overtureRelease: "2026-11-18.0"}
+	runUpdate := func() error {
+		return runWithWriterOptions(input, "", "", target, nil, "ql", "", false, boltstore.WriterOptions{})
+	}
+	cache := func(broken bool) string {
+		t.Helper()
+		path := filepath.Join(target+".overture", input.overtureRelease)
+		if err := os.MkdirAll(path, 0755); err != nil {
+			t.Fatal(err)
+		}
+		for _, kind := range []string{"address", "bathymetry", "infrastructure", "land", "land_cover", "land_use", "water", "building", "building_part", "division", "division_area", "division_boundary", "place", "segment", "connector"} {
+			feature := `{"type":"Feature","id":"` + kind + `","geometry":{"type":"Point","coordinates":[172,-43]},"properties":{"type":"` + kind + `"}}`
+			if kind == "water" && broken {
+				feature = "{"
+			}
+			if err := os.WriteFile(filepath.Join(path, kind+".geojsonseq"), []byte(feature), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return path
+	}
+	path := cache(false)
+	if err := runUpdate(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatal("default cache left after success")
+	}
+	first, err := os.Stat(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cache(true)
+	if err := runUpdate(); err != nil {
+		t.Fatal("expected unchanged release to skip cache", err)
+	}
+	input.overtureRelease = "2026-12-16.0"
+	cache(true)
+	if err := runUpdate(); err == nil {
+		t.Fatal("accepted corrupt input")
+	}
+	after, err := os.Stat(target)
+	if err != nil || !os.SameFile(first, after) {
+		t.Fatal("unchanged or failed import replaced database", err)
+	}
+	cache(false)
+	if err := runUpdate(); err != nil {
+		t.Fatal(err)
+	}
+	db, err := boltstore.Open(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if db.Attribution() != input.attribution() {
+		t.Fatal(db.Attribution())
+	}
+}

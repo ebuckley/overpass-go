@@ -101,8 +101,8 @@ func writerOptions(memory, temp string) (boltstore.WriterOptions, error) {
 
 func main() {
 	dataPath := flag.String("data", "-", "extract or database to query; \"-\" is stdin")
-	dataFormat := flag.String("data-format", "auto", "input format: auto, overture-places (file), or overture (directory)")
-	overtureRelease := flag.String("overture-release", "", "Overture release name for the source notice")
+	dataFormat := flag.String("data-format", "auto", "input format: auto, overture-places (file), overture (directory), or overture-nz (download and index)")
+	overtureRelease := flag.String("overture-release", "", "Overture release (overture-nz defaults to latest)")
 	busRoutesFrom := flag.String("bus-routes-from", "", "OSM database with bus routes to add to an Overture import")
 	queryPath := flag.String("q", "", "file to read the query from, instead of the argument")
 	asXML := flag.String("lang", "ql", "query language: \"ql\" or \"xml\"")
@@ -147,8 +147,14 @@ func runWithWriterOptions(input dataInput, queryPath, savePath, indexPath string
 	if lang != "ql" && lang != "xml" {
 		return fmt.Errorf("unknown query language %q: use \"ql\" or \"xml\"", lang)
 	}
+	if input.format == "overture-nz" {
+		if indexPath == "" || savePath != "" || queryPath != "" || len(args) > 0 || timestamp != "" {
+			return fmt.Errorf("overture-nz requires -index and does not accept queries, -timestamp or -save")
+		}
+		return updateNZ(input, indexPath, verbose, options)
+	}
 	if input.format != "auto" && input.format != "overture-places" && input.format != "overture" {
-		return fmt.Errorf("unknown data format %q: use auto, overture-places, or overture", input.format)
+		return fmt.Errorf("unknown data format %q: use auto, overture-places, overture, or overture-nz", input.format)
 	}
 	if input.busRoutesFrom != "" && input.format != "overture" {
 		return fmt.Errorf("-bus-routes-from requires -data-format overture")

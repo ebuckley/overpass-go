@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Overpass Explorer</title>
+<link rel="stylesheet" href="/assets/style.css">
+<link rel="help" href="/llms.txt">
+<script type="module" src="/assets/app.js"></script>
+</head>
+<body data-source="{{.Source}}" data-tiles="{{.Tiles}}">
+<header class="explorer-header">
+  <h1><svg viewBox="0 0 32 32" aria-hidden="true"><path fill="#0069ed" d="M1 7 10 3v22l-9 4zm11-4 8 4v22l-8-4zm10 4 9-4v22l-9 4z"/></svg>Overpass <span>Explorer</span></h1>
+  <a class="header-link" href="/changelog">Changelog</a>
+  <a class="header-link" href="https://github.com/ebuckley/overpass-go">GitHub</a>
+  <a class="header-link" href="/license">License</a>
+  <button id="help" aria-label="Query guide" data-icon="book"><span>Query guide</span></button>
+  <button id="copy" class="outline" data-icon="link">Copy link</button>
+</header>
+<main>
+  <section id="workspace" aria-label="Visualization">
+    <canvas tabindex="0" aria-label="Query map. Arrow keys pan, plus and minus zoom. All records are in Results."></canvas>
+    <div id="data" hidden tabindex="0"></div>
+    <div class="switch" role="group" aria-label="View">
+      <button data-icon="map" data-view="map">Map</button>
+      <button data-icon="table" data-view="table">Table</button>
+      <button data-icon="code" data-view="json">JSON</button>
+    </div>
+    <div id="controls">
+      <button data-icon="fit" title="Fit results" aria-label="Fit results" id="fit"></button>
+      <div>
+        <button data-icon="plus" aria-label="Zoom in" id="plus"></button>
+        <button data-icon="minus" aria-label="Zoom out" id="minus"></button>
+      </div>
+    </div>
+    <footer>
+      {{if eq .Source "Overture"}}<a href="https://docs.overturemaps.org/attribution/">Overture Maps</a>{{end}}
+      {{if or (ne .Tiles "local") (eq .Source "OpenStreetMap")}}<a href="https://www.openstreetmap.org/copyright">© OpenStreetMap contributors</a>{{end}}
+      <span id="credit"></span>
+    </footer>
+    <div id="loading" role="status"></div>
+    <div id="notice" role="status"></div>
+  </section>
+  <aside>
+    <section id="editor">
+      <div class="bar"><h2><label for="query">Query</label></h2>
+        <button id="rename" title="Rename query" aria-label="Rename query" data-icon="rename"></button>
+        <button popovertarget="examples" id="choose">Examples <i data-icon="down"></i></button>
+        <div popover id="examples"></div>
+      </div>
+      <div class="tabbar">
+        <div id="tabs" role="tablist" aria-label="Queries"></div>
+        <button id="newQuery" data-icon="plus" title="New query" aria-label="New query"></button>
+        <button id="closeQuery" data-icon="close" title="Close query" aria-label="Close query"></button>
+      </div>
+      <div id="saveWarning" role="status" hidden>Changes could not be saved. Copy your queries before leaving.</div>
+      <div class="code" id="queryPanel" role="tabpanel">
+        <pre id="lines" aria-hidden="true"></pre><pre id="syntax" aria-hidden="true"></pre>
+        <textarea id="query" wrap="off" spellcheck="false" autocorrect="off" autocapitalize="off" aria-describedby="hint"></textarea>
+      </div>
+      <div class="scope">
+        <label><input type="checkbox" id="live" checked> Search as map moves</label>
+        <button id="bounds" popovertarget="extent" data-icon="fit">Map bounds</button>
+        <div id="extent" popover>
+          <b>Visible map bounds</b>
+          <p>South, west, north, east</p>
+          <code id="coordinates"></code>
+          <p>Use <code>(&#123;&#123;bbox}})</code> in place of a radius or coordinate box. Run the query to apply it.</p>
+          <button id="insert" class="outline">Insert at cursor</button>
+        </div>
+      </div>
+      <div class="actions"><span id="hint">Overpass QL · {{.Source}}</span>
+        <button id="run" aria-keyshortcuts="Control+Enter Meta+Enter"><i data-icon="play"></i>Run query <kbd>Ctrl ↵</kbd></button>
+      </div>
+    </section>
+    <section id="results">
+      <div class="bar"><h2>Results</h2><span id="count" role="status"></span><span id="time"></span>
+        <button data-icon="download" id="download" title="Download JSON" aria-label="Download JSON"></button>
+      </div>
+      <div id="filters"><label><i data-icon="search"></i><input type="search" placeholder="Filter results" aria-label="Filter results"></label>
+        <select id="type" aria-label="Element type"><option value="">All types</option><option value="node">Nodes</option><option value="way">Ways</option><option value="relation">Relations</option></select>
+      </div>
+      <div id="list"></div>
+    </section>
+    <section id="detail" hidden aria-label="Element details">
+      <button id="back" data-icon="left">Results</button>
+      <div id="record"></div>
+    </section>
+  </aside>
+</main>
+<dialog aria-labelledby="title">
+  <div class="bar"><h2 id="title">Query guide</h2><button data-icon="close" aria-label="Close"></button></div>
+  <p>This server queries a local <strong>{{.Source}}</strong> extract. Each server opens one database. Use a server with the matching extract for each query.{{if ne .Tiles "local"}} The background map uses separate OpenStreetMap tiles. Blue features show your query results.{{end}}</p>
+  <h3>Find coffee shops on the map</h3>
+  <pre></pre>
+  <button class="outline" id="try">Run in this area</button>
+  <ol>
+    <li><code>[out:json];</code> asks for the format the explorer reads.</li>
+    <li><code>node(&#123;&#123;bbox}})-&gt;.a;</code> saves points in the visible rectangle to a set called <code>.a</code>.</li>
+    <li><code>node.a[…];</code> keeps points whose tags match the filter. Select a result to discover more tags.</li>
+    <li><code>out geom 100;</code> returns up to 100 results with geometry. Zoom in if you reach the limit.</li>
+  </ol>
+  <details open>
+    <summary>OpenStreetMap and Overture</summary>
+    <p><b>OpenStreetMap (OSM)</b> uses community-maintained tags. A café can be a point or a building outline. Try <code>nwr</code> to include nodes, ways and relations.</p>
+    <p><b>Overture</b> places are imported as nodes. Search the primary category with <code>overture:taxonomy</code>. The numeric ID belongs to this import. Use <code>overture:id</code> to identify the source feature.</p>
+    <table>
+      <thead><tr><th>Find</th><th>OSM filter</th><th>Overture filter</th></tr></thead>
+      <tbody>
+        <tr><td>Cafés</td><td>[amenity=cafe]</td><td>["overture:taxonomy"="coffee_shop"]</td></tr>
+        <tr><td>Restaurants</td><td>[amenity=restaurant]</td><td>["overture:taxonomy"="restaurant"]</td></tr>
+        <tr><td>Roads</td><td>[highway]</td><td>["overture:type"="segment"][highway]</td></tr>
+        <tr><td>Buildings</td><td>[building]</td><td>["overture:type"="building"]</td></tr>
+      </tbody>
+    </table>
+    <p>A Places-only import has no road or building layers. Bus routes in the combined NZ database come from OSM. See JSON under <code>osm3s.copyright</code> for source details.</p>
+  </details>
+  <details>
+    <summary>Points, paths and relationships</summary>
+    <p><code>node</code> finds points. A <code>way</code> joins ordered nodes into a path or outline. A <code>rel</code> groups members by role, for example stops and paths on a bus route.</p>
+    <pre>[out:json];
+node(&#123;&#123;bbox}})-&gt;.a;
+way(bn.a)[highway=cycleway];
+out geom 100;</pre>
+    <button class="outline" id="tryWays">Run cycleways</button>
+    <p><code>way(bn.a)</code> finds ways containing a node from <code>.a</code>. They can extend outside the box. Select a way or relation and follow a node or member ID to inspect it.</p>
+  </details>
+  <details>
+    <summary>Combine tags and search names</summary>
+    <p><code>[name]</code> requires a name. <code>[name="Boat Shed Cafe"]</code> matches exactly. <code>[name~"Cafe|Coffee",i]</code> matches either word, ignoring case.</p>
+    <p>Put filters next to one another to require both. In the coffee query, use this third line to narrow results by name.</p>
+    <pre id="nameFilter"></pre>
+    <p>End each statement with a semicolon. Press Ctrl or ⌘ and Enter to run your changes.</p>
+  </details>
+  <details>
+    <summary>Map bounds, fixed boxes and distances</summary>
+    <p>With <code>&#123;&#123;bbox}}</code>, the explorer sends the map edges as south, west, north, east in decimal degrees. Open <b>Map bounds</b> to see these values or insert the placeholder. Turn off <b>Search as map moves</b> to refresh only when you run the query. Live search pauses while you edit or when the area is too large.</p>
+    <p>For a fixed area, replace the second line with either of these statements.</p>
+    <pre>node(-43.54,172.62,-43.52,172.65)-&gt;.a;</pre>
+    <p>Or search within 800 metres of a latitude and longitude.</p>
+    <pre>node(around:800,-43.532,172.6362)-&gt;.a;</pre>
+    <p>Copy link saves the last query, its bounds, the map position, filters and selected element. Opening it reruns the query on the same server.</p>
+  </details>
+  <a href="/llms.txt">URL format and agent instructions</a>
+</dialog>
+</body>
+</html>

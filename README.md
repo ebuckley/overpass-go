@@ -24,6 +24,10 @@ go install github.com/ebuckley/overpass-go/cmd/overpass-diff@main
 Use a release tag instead of `main` to pin a version. After the first stable
 release, `@latest` selects the latest stable version.
 
+Run `nix develop` or `nix-shell` for a development shell with Go, OpenTofu,
+and the Oracle Cloud CLI. See the [OCI stack](infra/oci/README.md) for the
+Sydney deployment.
+
 ## Library
 
 ```sh
@@ -33,7 +37,8 @@ go get github.com/ebuckley/overpass-go@main
 Import `github.com/ebuckley/overpass-go/engine` for `RunQL`, `RunXML`,
 `PrepareQL`, and `PrepareXML`. The `store` package provides the storage
 interfaces, and `store/boltstore` provides persistent storage. The root of
-the module has no Go package; import the package you need.
+the module provides the embedded changelog. Import the package you need for
+query execution or storage.
 
 The library and commands use the same AGPL-3.0-or-later license.
 
@@ -51,6 +56,93 @@ curl -X POST \
   -d '[out:json][timeout:25];way(around:1000,-43.5320,172.6362)[highway];out geom;' \
   http://localhost:8080/api/interpreter
 ```
+
+## Explore the database
+
+Open [Overpass Explorer](http://127.0.0.1:8080/) after starting the server.
+The UI is embedded in the binary. The blue results come from your local
+database. The browser loads visible background tiles directly from
+OpenStreetMap and reuses cached tiles as you navigate. The tile service
+receives the viewed tile coordinates and page origin. Query text and
+results stay on your server and browser.
+
+Use **+** to start a query and the pencil to rename the active tab. With a
+tab focused, use the arrow keys to switch tabs. The browser saves tab names,
+query text and the active tab in local storage, separately for OpenStreetMap
+and Overture. **×** removes the active tab from storage. Switching tabs brings
+back the last results and map position until you reload the page. After a
+reload, select **Run query** to get results again. Opening a shared link
+runs the linked query and keeps your other tabs.
+
+- For offline use, pass `-tiles local` to `overpass-server`. This also disables
+  all external tile requests. The local background uses up to 5,000 ways from
+  the current database at street zoom levels. It is also the fallback when all
+  visible tiles fail to load.
+- For another OSM-compatible tile host use `-tiles https://tiles.example.org`.
+  The browser appends `/{z}/{x}/{y}.png`. Before deploying publicly, review
+  the [OpenStreetMap tile usage policy](https://operations.osmfoundation.org/policies/tiles/)
+  and choose a provider suitable for the expected traffic and attribution.
+
+Start with **Examples**, edit the Overpass QL and press Ctrl/⌘ + Enter.
+Select a result on the map or in the list to inspect tags, nodes and members.
+Following a member runs a separate query. Use Back in the browser to return.
+The list filters also apply to the map and table. JSON and the download retain
+the complete response. The examples target Christchurch, New Zealand. The editor shows the loaded
+source and offers different examples for OpenStreetMap and Overture. To run
+both, start a second server with a different `-listen` address and `-data` path.
+Keep the server address in shared links so the query uses the right extract.
+
+### Query the visible map
+
+The opening example uses `{{bbox}}` in the query editor. **Map bounds** shows
+the current coordinates and can insert the placeholder at the cursor.
+For OpenStreetMap cafés, try this query.
+
+```overpass
+[out:json];
+node({{bbox}})->.a;
+node.a["amenity"="cafe"];
+out geom 100;
+```
+
+The second line collects visible nodes. The third filters their tags. On an
+Overture import use `node.a["overture:taxonomy"="coffee_shop"];` instead.
+For cycleways containing a visible node use `way(bn.a)[highway=cycleway];`.
+Ways and relation members can extend outside the box. The output limit caps
+the number of records returned, so zoom in for more detail.
+
+With **Search as map moves** enabled, the explorer refreshes after a pause
+in panning or zooming. It pauses automatic searches while you edit and for
+large areas. Turn the option off to run only on demand. A literal box or
+radius stays fixed. The explorer expands the placeholder before calling
+`/api/interpreter`. For direct API calls supply numeric coordinates in
+south, west, north, east order, for example
+`node(-43.54,172.62,-43.52,172.65)->.a;`.
+
+### Links for agents
+
+Read [the agent guide](http://127.0.0.1:8080/llms.txt) on the running server.
+For example, to give someone an interactive map of a way and its nodes:
+
+```python
+from urllib.parse import urlencode
+
+params = {
+    "q": "[out:json];way(4830781);(._;>;);out geom;",
+    "select": "way/4830781",
+}
+print("http://127.0.0.1:8080/?" + urlencode(params))
+```
+
+Use a server address the recipient can reach. Links default to the map and
+results list. Optional parameters include `view=table`, `view=json`,
+`map=latitude,longitude,zoom`, `type=node` and `filter=text`.
+For viewport queries include `{{bbox}}` in `q` and supply `map` to set the
+initial view. Use `live=0` for manual refresh. **Copy link** also captures
+the last executed rectangle in `bbox` so another screen can reproduce the
+same query, along with the current selection.
+Links contain the query in plain text and rerun it against the loaded database.
+Keep queries bounded and use IDs from that extract.
 
 ## Query Overture Places
 
@@ -78,22 +170,64 @@ from it. [Overture attribution and licensing](https://docs.overturemaps.org/attr
 
 ## Build the New Zealand Overture database
 
-The downloader selects features from all six Overture themes that intersect
-Overture's New Zealand land and territorial country areas. It searches both
-sides of the antimeridian and keeps complete feature geometries. Each file is
-published when its download finishes, so a rerun of the same release reuses
-completed files.
+The Go `overpass` binary downloads GeoParquet directly from Overture and
+indexes all 15 feature types across six themes. It selects features intersecting
+New Zealand's land or territorial waters on either side of the antimeridian
+and keeps their complete geometries. The host needs no Python, DuckDB, or Go
+installation when using a prebuilt binary.
 
 ```sh
-python -m pip install 'overturemaps>=2.1.2,<3'
-python scripts/download-overture-nz.py --release 2026-11-18.0 --output dist/overture-nz
-
-# Use a current-format database built from the Geofabrik NZ PBF for bus routes.
-go run ./cmd/overpass -data-format overture -overture-release 2026-11-18.0 \
-  -data dist/overture-nz/2026-11-18.0 -bus-routes-from nz.osm.pbf.v4.db \
-  -index dist/overture-nz/nz-2026-11-18.0.db -index-temp dist/overture-nz -v
-go run ./cmd/overpass-server -data dist/overture-nz/nz-2026-11-18.0.db
+overpass -data-format overture-nz -index data.db -index-temp . -v
+overpass-server -data data.db
 ```
+
+The default release is `latest` from the Overture catalog. Pin the release and
+keep the GeoJSON sequences for offline rebuilds with the following command.
+This example also imports bus routes from an existing Geofabrik NZ database.
+
+```sh
+overpass -data-format overture-nz -overture-release 2026-11-18.0 \
+  -data dist/overture-nz -bus-routes-from nz.osm.pbf.v4.db \
+  -index data.db -index-temp . -v
+```
+
+With `-data DIR`, use a dedicated cache. Completed files in `DIR/<release>/`
+are trusted and reused. Without it, downloads resume under `data.db.overture/<release>/`
+and the command removes the sequences after successful publication. The indexer
+atomically replaces the database after the build succeeds. Rerunning the same
+release skips the build unless bus route inclusion changes or the route database
+has a newer modification time. Use a fresh output path to force a rebuild.
+To index retained files directly, use `-data-format overture -data DIR/<release>`
+and specify the same `-overture-release` and optional bus database.
+
+### Schedule updates on Linux
+
+For the systemd host with user and group `overpass`, build for its architecture
+and copy the two files to the host. For example, from the repository root
+for the ARM64 instance, with `host=ubuntu@INSTANCE_IP` set in your shell, run
+
+```sh
+CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -o bin/overpass ./cmd/overpass
+scp bin/overpass scripts/update-overture-nz.sh "$host:"
+ssh "$host" 'sudo install -m 0755 overpass update-overture-nz.sh /usr/local/bin/'
+```
+
+Run `sudo /usr/local/bin/update-overture-nz.sh` once on the host and add this
+daily check to root's crontab with `sudo crontab -e`.
+
+```cron
+17 3 * * * /usr/local/bin/update-overture-nz.sh
+```
+
+The wrapper uses `flock` to prevent overlapping jobs. It sets read permissions
+on `/var/lib/overpass/data.db` and restarts `overpass-server` on first use
+and after replacement. It retries failed restarts on the next run. For bus
+routes, append `-bus-routes-from /var/lib/overpass/osm.db` to both invocations.
+Keep that source separate from the served database. Allow space for both
+databases during replacement (about 22 GiB each in November 2026), roughly
+10 GiB of sequences, index sort files and any separate OSM source.
+
+### Query the NZ database
 
 - Roads are Overture segments. Query `way["overture:type"="segment"][highway]`
   with a spatial filter and `out geom;`.
@@ -170,6 +304,18 @@ and version tag pushes. It saves `.ci/` logs even when a check fails. After
 CI passes, it builds all release platforms, including on pull requests.
 
 ## Releases
+
+Maintain [CHANGELOG.md](CHANGELOG.md) with each user-visible change. Add
+entries to the newest unreleased version section in the same change as the
+implementation. Before tagging a stable release, replace `Unreleased` in
+that version's heading with its release date. Start a new unreleased version
+section for subsequent changes and keep previous entries.
+
+The server embeds this file at build time and renders it at `/changelog`.
+Every release includes the same Markdown file in its source and binary
+archives, as a separate download, and in the GitHub release notes alongside
+the automatically generated notes. Deploy the new server binary to update
+the website.
 
 Each successful push or merge to `main` creates a tag and GitHub prerelease
 named `v0.0.0-main.<commit-timestamp>.<run-number>`. These builds do not replace

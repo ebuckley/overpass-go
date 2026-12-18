@@ -1,0 +1,12 @@
+[Unit]
+Description=Deploy the latest successful Overpass main release
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /usr/local/libexec/overpass-deploy.py
+StateDirectory=overpass-deploy
+StateDirectoryMode=0700
+TimeoutStartSec=10min
+Environment=PYTHONUNBUFFERED=1
