@@ -13,7 +13,6 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"html/template"
 	"net"
 	"net/http"
 	"os"
@@ -161,7 +160,7 @@ func closeAfterShutdown(db interface{ Close() error }, forced bool, runErr error
 //go:embed web
 var explorer embed.FS
 
-var explorerPage = template.Must(template.ParseFS(explorer, "web/index.html"))
+var explorerPage = webPage("index.html")
 
 func explorerHandler(attribution, tiles string) http.HandlerFunc {
 	// The importer records Overture provenance in the database attribution.
@@ -176,6 +175,7 @@ func explorerHandler(attribution, tiles string) http.HandlerFunc {
 	}
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Referrer-Policy", "strict-origin-when-cross-origin")
+		w.Header().Set("Cache-Control", "no-store")
 		http.ServeContent(w, r, "index.html", time.Time{}, bytes.NewReader(page.Bytes()))
 	}
 }
@@ -188,9 +188,8 @@ func newHTTPServer(db *boltstore.DB, c config, shutdownContext context.Context) 
 	mux.HandleFunc("GET /llms.txt", func(w http.ResponseWriter, r *http.Request) {
 		http.ServeFileFS(w, r, explorer, "web/llms.txt")
 	})
-	mux.HandleFunc("GET /assets/{file}", func(w http.ResponseWriter, r *http.Request) {
-		http.ServeFileFS(w, r, explorer, "web/"+r.PathValue("file"))
-	})
+	mux.HandleFunc("GET /assets/{file}", serveAsset)
+	mux.HandleFunc("GET /assets/{version}/{file}", serveAsset)
 	mux.Handle("/api/interpreter", interpreter.New(db, interpreter.Options{
 		Context:       shutdownContext,
 		Limits:        resource.Limits{Timeout: c.maxQueryTime, ElementLimit: c.maxQuerySize},

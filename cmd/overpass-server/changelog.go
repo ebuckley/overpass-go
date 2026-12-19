@@ -10,7 +10,7 @@ import (
 	"github.com/yuin/goldmark"
 )
 
-var changelogPage = template.Must(template.ParseFS(explorer, "web/changelog.html"))
+var changelogPage = webPage("changelog.html")
 
 func changelogHandler() http.HandlerFunc {
 	var content bytes.Buffer
@@ -23,6 +23,7 @@ func changelogHandler() http.HandlerFunc {
 		panic(err)
 	}
 	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
 		http.ServeContent(w, r, "changelog.html", time.Time{}, bytes.NewReader(page.Bytes()))
 	}
 }
