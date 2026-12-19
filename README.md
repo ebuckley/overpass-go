@@ -283,6 +283,15 @@ go run ./cmd/overpass-diff \
 
 ## Continuous integration
 
+For a quick check while iterating, run the geometry tests from the repository root.
+
+```sh
+go test ./geometry
+```
+
+Replace `./geometry` with the relative path to the package you're working on.
+This checks only that package and does not replace full CI.
+
 Run the complete local CI gate with one command:
 
 ```sh
