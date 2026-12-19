@@ -102,6 +102,11 @@ table{border-collapse:collapse;width:100%;font-size:13px;text-align:left}
 th,td{padding:10px;border-bottom:1px solid var(--line);vertical-align:top;min-width:120px}
 td button{color:var(--blue);height:auto;padding:0}
 td:last-child{overflow-wrap:anywhere;min-width:250px}
+#data td:nth-child(2){overflow-wrap:anywhere}
+#data dl{grid-template-columns:min(38%,16em) 1fr;line-height:1.4}
+#data dt,#data dd{padding:3px 8px 3px 0}
+#data dl>:nth-child(-n+2){border-top:0}
+#data summary{cursor:pointer;color:var(--blue);padding:4px 0;width:fit-content}
 dialog{border:none;border-radius:15px;width:min(480px,95%);padding:24px;line-height:1.55;color:inherit}
 dialog::backdrop{background:#0b18254d}
 dialog .bar button{margin-left:auto}

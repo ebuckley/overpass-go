@@ -207,6 +207,7 @@ func TestExplorerRoutes(t *testing.T) {
 		{"HEAD", "/license", 200, "text/html"},
 		{"POST", "/license", 405, ""},
 		{"GET", "/assets/app.js", 200, "javascript"},
+		{"GET", "/assets/attributes.js", 200, "javascript"},
 		{"GET", "/assets/tabs.js", 200, "javascript"},
 		{"GET", "/assets/map.js", 200, "javascript"},
 		{"GET", "/assets/tiles.js", 200, "javascript"},
