@@ -1,4 +1,4 @@
-import {attributeList,appendTags} from './attributes.js'
+import {attributeList,preview,columnLabels,selectColumns} from './attributes.js'
 import {createTabs} from './tabs.js'
 import {createMap} from './map.js'
 
@@ -123,7 +123,7 @@ $('#help').onclick = () => $('dialog').showModal()
 $('dialog button').onclick = () => $('dialog').close()
 if (/Mac|iPhone|iPad/.test(navigator.platform)) $('kbd').textContent = '⌘ ↵'
 
-const list = $('#list'), data = $('#data'), search = $('input'), type = $('#type')
+const list = $('#list'), data = $('#data'), search = $('#filters input'), type = $('#type')
 const runButton = $('#run'), runLabel = [...runButton.childNodes]
 const id = e => e.type+'/'+e.id
 const title = e => e.tags?.name || e.tags?.ref || id(e)
@@ -187,6 +187,7 @@ function syncURL(push=false) {
     params.set('bbox',queryBounds)
     if (!live.checked) params.set('live','0')
   }
+  if (columns && view === 'table') params.set('columns',JSON.stringify([...columns]))
   if (search.value) params.set('filter',search.value)
   if (type.value) params.set('type',type.value)
   history[push ? 'pushState' : 'replaceState']({explorer:true},'','?'+params)
@@ -210,6 +211,8 @@ $('#download').onclick = () => {
 }
 
 function inspect(index,focus=true) {
+  data.querySelector('[aria-current]')?.removeAttribute('aria-current')
+  data.querySelector('[data-index="'+index+'"]')?.setAttribute('aria-current','true')
   selected = index
   map.highlight(-1)
   map.select(matches.indexOf(index))
@@ -249,37 +252,118 @@ $('#back').onclick = () => {
   ;(row || search).focus()
 }
 
-function renderView() {
+const picker = $('#picker'), findTag = $('#picker input')
+let columns, tagKeys
+picker.onbeforetoggle = event => {
+  if (event.newState === 'closed') return
+  populateChoices()
+  const rect = $('#columns').getBoundingClientRect()
+  picker.style.top = rect.bottom+6+'px'
+  picker.style.right = innerWidth-rect.right+'px'
+  findTag.value = ''
+  findTag.oninput()
+}
+findTag.oninput = () => {
+  const term = findTag.value.trim().toLowerCase()
+  for (const label of $('#choices').children) label.hidden = !label.textContent.toLowerCase().includes(term)
+}
+
+function setupColumns() {
+  tagKeys = new Map()
+  for (const e of elements) {
+    for (const key of Object.keys(e.tags || {})) {
+      if (key !== 'name') tagKeys.set(key,(tagKeys.get(key)||0)+1)
+    }
+  }
+  tagKeys = new Map([...tagKeys].sort((a,b)=>b[1]-a[1] || a[0].localeCompare(b[0])))
+  columns = selectColumns(tagKeys,columns)
+}
+
+function populateChoices() {
+  const choices = $('#choices')
+  choices.replaceChildren()
+  for (const [key,count] of tagKeys) {
+    const label = make('label'), box = make('input')
+    box.type = 'checkbox'
+    box.checked = columns.has(key)
+    box.onchange = () => {
+      if (box.checked) columns = new Set([key,...columns])
+      else columns.delete(key)
+      updateColumns()
+    }
+    box.value = key
+    label.append(box,make('span',key),make('small',count))
+    choices.append(label)
+  }
+}
+$('#resetColumns').onclick = () => {
+  columns = selectColumns(tagKeys)
+  for (const box of document.querySelectorAll('#choices input')) box.checked = columns.has(box.value)
+  updateColumns()
+}
+
+function updateColumns() {
+  const {scrollTop,scrollLeft} = data
+  renderView(data.querySelector('tbody').rows.length)
+  data.scrollTop = scrollTop
+  data.scrollLeft = scrollLeft
+  syncURL()
+}
+
+function renderView(initialRows = 100) {
+  if (view === 'table' && doc && !tagKeys) setupColumns()
+  $('#columns').hidden = view !== 'table' || !doc || !tagKeys.size
   data.hidden = view === 'map'
   $('#controls').hidden = $('footer').hidden = !data.hidden
   document.querySelectorAll('[data-view]').forEach(button =>
     button.setAttribute('aria-pressed',button.dataset.view === view))
   data.replaceChildren()
+  data.scrollLeft = 0
   if (!doc || data.hidden) return
   if (view === 'json') {
     data.append(make('pre',JSON.stringify(doc,null,2)))
     return
   }
   const table = make('table'), head = table.createTHead().insertRow()
-  for (const text of ['Element','Name','Tags']) head.append(make('th',text))
+  const keys = [...columns]
+  head.append(make('th','Element'))
+  for (const [key,label] of columnLabels(keys)) {
+    const th = make('th',label)
+    th.title = key
+    head.append(th)
+  }
+  table.setAttribute('aria-label','Query results')
   const body = table.createTBody()
   let offset = 0
   const more = make('button','Show more')
-  function appendRows() {
-    for (const i of matches.slice(offset,offset+100)) {
+  function appendRows(limit = 100) {
+    for (const i of matches.slice(offset,offset+limit)) {
       const e = elements[i], row = body.insertRow()
-      const button = make('button',id(e))
+      row.dataset.index = i
+      if (selected === i) row.setAttribute('aria-current','true')
+      const button = make('button'), name = e.tags?.name
+      button.append(make('span',name || id(e)))
+      if (name) button.append(make('small',id(e)))
+      button.title = name || id(e)
       button.onclick = ()=>inspect(i)
       row.insertCell().append(button)
-      row.insertCell().textContent = e.tags?.name || '—'
-      appendTags(row.insertCell(),e.tags)
+      for (const key of keys) {
+        const cell = row.insertCell()
+        if (!Object.hasOwn(e.tags || {},key)) {
+          cell.append(make('small','—'))
+          continue
+        }
+        const value = e.tags[key]
+        cell.append(make('span',preview(key,value)))
+        cell.title = value
+      }
     }
-    offset += 100
+    offset += limit
     more.hidden = offset >= matches.length
   }
-  more.onclick = appendRows
+  more.onclick = () => appendRows()
   data.append(table,more)
-  appendRows()
+  appendRows(initialRows)
 }
 document.querySelectorAll('[data-view]').forEach(button => button.onclick = () => {
   view = button.dataset.view
@@ -371,6 +455,7 @@ function displayResults(time,camera) {
     $('#credit').append(link)
   }
   if (copyright && !/overture|openstreetmap/i.test(copyright)) $('#credit').textContent = copyright
+  tagKeys = null
   filter(camera)
 }
 
@@ -397,6 +482,13 @@ async function run(ql, params, refresh = false) {
   executed = ql
   if (!refresh) {
     view = ['table','json'].includes(params?.get('view')) ? params.get('view') : 'map'
+    columns = null
+    if (params?.has('columns')) {
+      try {
+        const keys = JSON.parse(params.get('columns'))
+        if (Array.isArray(keys) && keys.every(k=>typeof k === 'string')) columns = new Set(keys)
+      } catch {} // Ignore malformed column preferences in shared links.
+    }
     search.value = params?.get('filter') || ''
     type.value = params?.get('type') || ''
   }
@@ -455,7 +547,7 @@ function switchTab(tab,previous,opening) {
   if (previous) {
     previous.editor = query
     previous.session = {
-      doc,executed,queryBounds,view,selected,camera:map.view(),live:live.checked,
+      doc,executed,queryBounds,view,columns,selected,camera:map.view(),live:live.checked,
       term:search.value,type:type.value,time:$('#time').textContent
     }
   }
@@ -479,6 +571,7 @@ function switchTab(tab,previous,opening) {
   tab.session = null
   executed = state?.executed
   queryBounds = state?.queryBounds
+  columns = state?.columns
   view = state?.view || 'map'
   live.checked = state?.live ?? true
   search.value = state?.term || ''

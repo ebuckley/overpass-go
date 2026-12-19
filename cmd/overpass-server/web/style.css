@@ -100,13 +100,37 @@ footer{bottom:0;right:0;background:#ffffffdb;font-size:11px;padding:4px 8px;colo
 #data pre{font-size:13px;line-height:1.6}
 table{border-collapse:collapse;width:100%;font-size:13px;text-align:left}
 th,td{padding:10px;border-bottom:1px solid var(--line);vertical-align:top;min-width:120px}
-td button{color:var(--blue);height:auto;padding:0}
-td:last-child{overflow-wrap:anywhere;min-width:250px}
-#data td:nth-child(2){overflow-wrap:anywhere}
-#data dl{grid-template-columns:min(38%,16em) 1fr;line-height:1.4}
-#data dt,#data dd{padding:3px 8px 3px 0}
-#data dl>:nth-child(-n+2){border-top:0}
-#data summary{cursor:pointer;color:var(--blue);padding:4px 0;width:fit-content}
+#columns{position:absolute;right:20px;top:22px;color:#394353}
+#picker{margin:0;padding:10px 12px;width:min(315px,94vw);border:1px solid var(--line);border-radius:10px;box-shadow:var(--float);color:inherit}
+#resetColumns{margin-left:auto;color:var(--blue)}
+#picker input[type=search]{border:1px solid #c8cdd3;border-radius:6px;padding:8px;margin:6px 0}
+#picker input[type=search]:focus{border-color:var(--blue)}
+#choices{max-height:45dvh;overflow:auto}
+#choices label{display:flex;gap:8px;align-items:center;min-height:35px;padding:4px;font-size:13px;cursor:pointer;overflow-wrap:anywhere}
+#choices label:hover{background:#f1f7ff}
+#choices input{accent-color:var(--blue);width:16px;height:16px;flex:none;margin:0}
+#choices small{margin-left:auto;color:var(--muted)}
+#data:has(table){padding:6px 0 0;container-type:inline-size}
+#data table{border-collapse:separate;border-spacing:0;line-height:1.4}
+#data th,#data td{min-width:150px;padding:0 14px;vertical-align:middle}
+#data th{position:sticky;top:0;z-index:2;background:#f5f7fa;color:#475264;height:38px;border-top:1px solid var(--line);font-weight:600;overflow-wrap:anywhere}
+#data td{height:56px;background:white}
+#data :is(td,th):first-child{position:sticky;left:0;border-right:1px solid var(--line);padding-left:20px}
+#data th:first-child{z-index:3}
+#data td:first-child{z-index:1}
+#data tr:is(:hover,:focus-within) td{background:#f5f9ff}
+#data tr[aria-current] td{background:#eaf3ff}
+#data tr[aria-current] td:first-child{box-shadow:inset 3px 0 var(--blue)}
+#data td button{display:block;padding:0;text-align:left;height:54px;width:100%;background:none;color:var(--blue);line-height:1.55}
+#data td span,#data td small{display:block;max-width:clamp(160px,23cqw,300px);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#data td small{font-size:12px;color:var(--muted);font-weight:400}
+#data td:first-child span{max-width:clamp(190px,26cqw,350px);font-size:14px}
+#data>button{margin:10px auto;color:var(--blue)}
+@container (width < 600px){
+  #data :is(th,td):first-child{padding-inline:10px;min-width:0}
+  #data td:first-child :is(span,small){max-width:43cqw}
+  #data td:first-child small{font-size:11px}
+}
 dialog{border:none;border-radius:15px;width:min(480px,95%);padding:24px;line-height:1.55;color:inherit}
 dialog::backdrop{background:#0b18254d}
 dialog .bar button{margin-left:auto}
@@ -123,6 +147,8 @@ dialog pre{background:#f6f7f9;overflow:auto;padding:14px;border-radius:8px;font-
   .code{height:119px;margin:5px 0 9px}
   .code>*{font-size:12px;padding-top:8px}
   #results .bar{padding-block:7px}
+  #columns{top:12px;right:10px}
+  #columns span{display:none}
   .switch{top:10px;left:10px}
   .switch button{padding:0 8px;gap:6px}
   #controls{top:10px;right:10px}

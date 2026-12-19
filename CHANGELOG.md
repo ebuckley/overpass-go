@@ -53,6 +53,9 @@ service, and an interactive map explorer.
   saved query tabs, map-bound searches, examples, and map, table, and JSON
   views. Inspect element tags and geometry, follow members, download results,
   and share links that reproduce a query and map view.
+- Compare results in compact table rows. Search for tag columns, choose
+  which ones to show, and share the selection in a link. Select an element
+  to read its full tags. The results filter now searches names, IDs, and tags.
 - Use offline map backgrounds or configure an OSM-compatible raster tile
   provider. The explorer also serves a query and link guide at `/llms.txt`.
 - Open the changelog from the Explorer header at `/changelog`. The page

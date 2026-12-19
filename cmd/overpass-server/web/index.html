@@ -26,6 +26,15 @@
       <button data-icon="table" data-view="table">Table</button>
       <button data-icon="code" data-view="json">JSON</button>
     </div>
+    <button id="columns" class="outline" popovertarget="picker" aria-label="Tag columns" hidden>
+      <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="2" y="3" width="16" height="14" rx="2"/><path d="M7 3v14M13 3v14"/></svg>
+      <span>Columns</span>
+    </button>
+    <div id="picker" popover>
+      <div class="bar"><strong>Tag columns</strong><button id="resetColumns">Reset</button></div>
+      <input type="search" placeholder="Find a tag" aria-label="Find a tag">
+      <div id="choices"></div>
+    </div>
     <div id="controls">
       <button data-icon="fit" title="Fit results" aria-label="Fit results" id="fit"></button>
       <div>
