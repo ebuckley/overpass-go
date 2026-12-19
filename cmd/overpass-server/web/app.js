@@ -10,6 +10,7 @@ const make = (tag, text = '') => {
 }
 
 const paths = {
+  more:'M4 12h.1M12 12h.1M20 12h.1',
   rename:'M4 16L16 4l4 4L8 20H4z M13 7l4 4',
   book:'M12 6Q7 3 2 5v15q5-2 10 1 5-3 10-1V5q-5-2-10 1v15',
   link:'M10 13a5 5 0 0 0 7 0l4-4a5 5 0 0 0-7-7l-2 2 M14 11a5 5 0 0 0-7 0l-4 4a5 5 0 0 0 7 7l2-2',
@@ -34,7 +35,7 @@ function icon(name) {
   svg.setAttribute('viewBox','0 0 24 24')
   svg.setAttribute('aria-hidden','true')
   svg.setAttribute('stroke','currentColor')
-  svg.setAttribute('stroke-width','1.8')
+  svg.setAttribute('stroke-width',name === 'more' ? '3.5' : '1.8')
   svg.setAttribute('stroke-linecap','round')
   svg.setAttribute('stroke-linejoin','round')
   svg.setAttribute('fill',name === 'play' ? 'currentColor' : 'none')
@@ -92,7 +93,13 @@ function scrollEditor() {
   syntax.scrollLeft = query.scrollLeft
   lines.scrollTop = syntax.scrollTop = query.scrollTop
 }
+let editing = false
+function updateDraftStatus() {
+  $('#stale').hidden = !doc || query.value === executed
+}
 function editQuery() {
+  updateDraftStatus()
+  $('#error').textContent = ''
   tabs.edit(query.value)
   clearTimeout(timer)
   waiting = false
@@ -132,19 +139,21 @@ const live = $('#live')
 let waiting = false, loadingBase = false, queryBounds
 function showLoading() {
   $('#copy').disabled = !doc || waiting || !!request
-  $('#loading').textContent = waiting || request ? 'Loading results…' : loadingBase ? 'Loading map…' : ''
+  $('#loading').textContent = waiting || request ? 'Loading results…' : (loadingBase && data.hidden) ? 'Loading map…' : ''
 }
-const map = createMap($('canvas'), i => inspect(matches[i]), moved, busy => {
+const map = createMap($('canvas'), i => {
+  if (editing) showView('map')
+  inspect(matches[i])
+}, moved, busy => {
   loadingBase = busy
   showLoading()
 })
 function moved(resized = false) {
   if ($('#extent').matches(':popover-open')) $('#coordinates').textContent = map.bounds()
+  if (resized) return
   if (!executed?.includes(token) || !live.checked || query.value !== executed) {
-    if (!resized) {
-      clearTimeout(timer)
-      timer = setTimeout(syncURL,200)
-    }
+    clearTimeout(timer)
+    timer = setTimeout(syncURL,200)
     return
   }
   clearTimeout(timer)
@@ -196,8 +205,8 @@ $('#copy').onclick = async () => {
   syncURL()
   try {
     await navigator.clipboard.writeText(location.href)
-    $('#copy').replaceChildren(icon('link'),'Copied')
-    setTimeout(()=>$('#copy').replaceChildren(icon('link'),'Copy link'),1800)
+    $('#copy').replaceChildren(icon('link'),make('span','Copied'))
+    setTimeout(()=>$('#copy').replaceChildren(icon('link'),make('span','Copy link')),1800)
   } catch {
     prompt('Copy visualization URL',location.href)
   }
@@ -216,7 +225,7 @@ function inspect(index,focus=true) {
   selected = index
   map.highlight(-1)
   map.select(matches.indexOf(index))
-  $('#results').hidden = index >= 0
+  $('#results').hidden = view === 'map' && index >= 0
   $('#detail').hidden = index < 0
   if (index < 0) return
   const element = elements[index], record = $('#record')
@@ -246,10 +255,10 @@ function inspect(index,focus=true) {
   }
 }
 $('#back').onclick = () => {
-  const row = list.querySelector('[data-index="'+selected+'"]')
+  const row = (view === 'table' ? data : list).querySelector('[data-index="'+selected+'"]')
   inspect(-1)
   syncURL()
-  ;(row || search).focus()
+  ;(row?.querySelector('button') || row || search).focus()
 }
 
 const picker = $('#picker'), findTag = $('#picker input')
@@ -259,7 +268,7 @@ picker.onbeforetoggle = event => {
   populateChoices()
   const rect = $('#columns').getBoundingClientRect()
   picker.style.top = rect.bottom+6+'px'
-  picker.style.right = innerWidth-rect.right+'px'
+  picker.style.right = Math.min(innerWidth-rect.right,Math.max(4,innerWidth-319))+'px'
   findTag.value = ''
   findTag.oninput()
 }
@@ -311,15 +320,26 @@ function updateColumns() {
 }
 
 function renderView(initialRows = 100) {
-  if (view === 'table' && doc && !tagKeys) setupColumns()
-  $('#columns').hidden = view !== 'table' || !doc || !tagKeys.size
-  data.hidden = view === 'map'
+  const active = editing ? 'query' : view
+  $('#queryPanel').dataset.viewMode = active
+  $('#editor').hidden = !editing
+  $('#results').hidden = active === 'map' && selected >= 0
+  $('#copy').hidden = editing
+  updateDraftStatus()
+  if (active === 'table' && doc && !tagKeys) setupColumns()
+  $('#columns').hidden = active !== 'table' || !doc || !tagKeys.size
+  data.hidden = editing || view === 'map'
+  showLoading()
   $('#controls').hidden = $('footer').hidden = !data.hidden
   document.querySelectorAll('[data-view]').forEach(button =>
-    button.setAttribute('aria-pressed',button.dataset.view === view))
+    button.setAttribute('aria-pressed',button.dataset.view === active))
   data.replaceChildren()
   data.scrollLeft = 0
-  if (!doc || data.hidden) return
+  if (data.hidden) return
+  if (!doc) {
+    data.append(make('p',request ? 'Running…' : 'Run the query to see results.'))
+    return
+  }
   if (view === 'json') {
     data.append(make('pre',JSON.stringify(doc,null,2)))
     return
@@ -345,7 +365,8 @@ function renderView(initialRows = 100) {
       button.append(make('span',name || id(e)))
       if (name) button.append(make('small',id(e)))
       button.title = name || id(e)
-      button.onclick = ()=>inspect(i)
+      // Keyboard activation of the element button also bubbles to the row.
+      row.onclick = () => inspect(i)
       row.insertCell().append(button)
       for (const key of keys) {
         const cell = row.insertCell()
@@ -365,10 +386,17 @@ function renderView(initialRows = 100) {
   data.append(table,more)
   appendRows(initialRows)
 }
-document.querySelectorAll('[data-view]').forEach(button => button.onclick = () => {
-  view = button.dataset.view
+function showView(next) {
+  editing = next === 'query'
+  if (!editing) view = next
   renderView()
-  syncURL()
+  if (editing) {
+    query.focus({preventScroll:true})
+    scrollEditor()
+  } else syncURL()
+}
+document.querySelectorAll('[data-view]').forEach(button => {
+  button.onclick = () => showView(button.dataset.view)
 })
 
 function filter(state) {
@@ -421,7 +449,11 @@ function filter(state) {
   appendRows()
   renderView()
 }
-search.oninput = type.onchange = () => { filter(); syncURL() }
+search.oninput = type.onchange = () => {
+  if (selected >= 0) inspect(-1)
+  filter()
+  syncURL()
+}
 
 // Shared links can replay the original rectangle on a different-sized screen.
 // Only accept geographic coordinates for substitution into the query.
@@ -478,10 +510,12 @@ async function run(ql, params, refresh = false) {
     if (params) map.setData([],params.get('map') || (saved && map.viewForBounds(saved)) || defaultView)
     else map.setData([],'keep')
   } else map.setData([],null)
-  queryBounds = inView ? saved || map.bounds() : null
+  // A hidden map fills the data pane and has different dimensions.
+  const previousArea = !params && !refresh && !data.hidden && queryBounds
+  queryBounds = inView ? saved || previousArea || map.bounds() : null
   executed = ql
   if (!refresh) {
-    view = ['table','json'].includes(params?.get('view')) ? params.get('view') : 'map'
+    if (params) view = ['table','json'].includes(params?.get('view')) ? params.get('view') : 'map'
     columns = null
     if (params?.has('columns')) {
       try {
@@ -492,6 +526,7 @@ async function run(ql, params, refresh = false) {
     search.value = params?.get('filter') || ''
     type.value = params?.get('type') || ''
   }
+  $('#error').textContent = ''
   resetResults('Running…')
   runButton.textContent = 'Cancel'
   if (!params && !refresh) syncURL(true)
@@ -518,8 +553,9 @@ async function run(ql, params, refresh = false) {
     if (!raw.trimStart().startsWith('{')) throw Error('Start your query with [out:json]; to visualize the result.')
     doc = JSON.parse(raw)
     if (doc.remark) throw Error(doc.remark)
+    if (!refresh && query.value === ql) editing = false
     displayResults(Math.round(performance.now()-start)+' ms',params?.get('map'))
-    if (refresh) syncURL()
+    syncURL()
     const key = params?.get('select')
     if (key) {
       const i = elements.findIndex(e => id(e) === key)
@@ -530,6 +566,11 @@ async function run(ql, params, refresh = false) {
     if (controller !== request) return
     doc = null
     const canceled = controller.signal.aborted
+    if (!refresh || !canceled) {
+      editing = true
+      $('#error').textContent = canceled ? 'Query canceled.' : error.message
+      renderView()
+    }
     $('#count').textContent = canceled ? 'Canceled' : 'Query failed'
     $('#notice').textContent = !canceled && inView ? (error.message.startsWith('Zoom in') ? 'Zoom in to resume live search' : 'Query failed') : ''
     list.append(make('p',canceled ? 'Query canceled.' : error.message))
@@ -547,7 +588,7 @@ function switchTab(tab,previous,opening) {
   if (previous) {
     previous.editor = query
     previous.session = {
-      doc,executed,queryBounds,view,columns,selected,camera:map.view(),live:live.checked,
+      doc,executed,queryBounds,view,editing,columns,selected,camera:map.view(),live:live.checked,
       term:search.value,type:type.value,time:$('#time').textContent
     }
   }
@@ -572,6 +613,8 @@ function switchTab(tab,previous,opening) {
   executed = state?.executed
   queryBounds = state?.queryBounds
   columns = state?.columns
+  editing = !opening && (!state?.doc || state.editing)
+  $('#error').textContent = ''
   view = state?.view || 'map'
   live.checked = state?.live ?? true
   search.value = state?.term || ''

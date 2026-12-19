@@ -66,10 +66,11 @@ OpenStreetMap and reuses cached tiles as you navigate. The tile service
 receives the viewed tile coordinates and page origin. Query text and
 results stay on your server and browser.
 
-Use **+** to start a query and the pencil to rename the active tab. With a
+Use **+** to start a query. Use the **⋯** menu to rename, duplicate or close
+the active tab. Closing a tab removes it from browser storage. With a
 tab focused, use the arrow keys to switch tabs. The browser saves tab names,
 query text and the active tab in local storage, separately for OpenStreetMap
-and Overture. **×** removes the active tab from storage. Switching tabs brings
+and Overture. Switching tabs brings
 back the last results and map position until you reload the page. After a
 reload, select **Run query** to get results again. Opening a shared link
 runs the linked query and keeps your other tabs.
@@ -83,8 +84,10 @@ runs the linked query and keeps your other tabs.
   the [OpenStreetMap tile usage policy](https://operations.osmfoundation.org/policies/tiles/)
   and choose a provider suitable for the expected traffic and attribution.
 
-Start with **Examples**, edit the Overpass QL and press Ctrl/⌘ + Enter.
-Select a result on the map or in the list to inspect tags, nodes and members.
+Open **Query** to edit Overpass QL or choose **Examples**. Press Ctrl/⌘ + Enter
+to run the query and return to the last result view. Switch between **Map**,
+**Table** and **JSON** to review the results. Select a map feature, list item
+or any cell in a table row to inspect all tags, attributes, nodes and members.
 Following a member runs a separate query. Use Back in the browser to return.
 The list filters also apply to the map and table. JSON and the download retain
 the complete response. The examples target Christchurch, New Zealand. The editor shows the loaded

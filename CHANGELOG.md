@@ -53,15 +53,18 @@ service, and an interactive map explorer.
   saved query tabs, map-bound searches, examples, and map, table, and JSON
   views. Inspect element tags and geometry, follow members, download results,
   and share links that reproduce a query and map view.
+- Switch between saved queries at the top of Explorer. Use Query to edit
+  beside a map preview. Run the query to return to Map, Table, or JSON.
+  Select any table cell to see the same tags and attributes as on the map.
 - Compare results in compact table rows. Search for tag columns, choose
   which ones to show, and share the selection in a link. Select an element
   to read its full tags. The results filter now searches names, IDs, and tags.
 - Use offline map backgrounds or configure an OSM-compatible raster tile
   provider. The explorer also serves a query and link guide at `/llms.txt`.
-- Open the changelog from the Explorer header at `/changelog`. The page
+- Open the changelog from the Explorer menu at `/changelog`. The page
   renders the release history embedded in the server binary, so it matches
   the deployed build.
-- Open the GitHub repository and software license from the Explorer header.
+- Open the GitHub repository and software license from the Explorer menu.
   The license page credits the original Overpass API and links to the source
   archive for published server releases.
 - `overpass-diff`: compare a local server with a public Overpass service using

@@ -29,21 +29,15 @@ aside,#results{display:flex;flex-direction:column;min-height:0;min-width:0}
 aside{grid-area:1/1;border-right:1px solid var(--line);background:white;overflow:auto}
 #editor{padding:15px var(--pad) 17px;border-bottom:1px solid var(--line)}
 h2{font-size:17px;letter-spacing:-.025em}
-#rename{padding:0 8px;color:var(--muted);margin-left:-8px}
 #rename svg{width:15px}
-.tabbar,#tabs{display:flex;align-items:center}
-.tabbar{border-bottom:1px solid var(--line);margin-top:3px}
 #tabs{position:relative;overflow-x:auto;overscroll-behavior-x:contain;scrollbar-width:thin}
 #tabs button{display:block;flex:none;max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border-radius:6px 6px 0 0;color:var(--muted)}
-#tabs [aria-selected=true]{background:#eef5ff;color:#005bc9;box-shadow:inset 0 -2px var(--blue)}
-.tabbar>button{flex:none;width:35px;color:var(--muted)}
 #newQuery{color:var(--blue)}
-#closeQuery{margin-left:auto}
 #saveWarning{margin-top:8px;color:#963515;font-size:13px}
-#choose{margin-left:auto;margin-right:-8px;gap:4px}
+#choose{margin-right:-8px;gap:4px}
 #examples{position:fixed;margin:0;padding:6px;background:white;border:1px solid var(--line);box-shadow:var(--float);border-radius:12px;color:inherit}
 #examples button{width:100%;justify-content:flex-start;height:40px}
-.code{position:relative;height:clamp(126px,18vh,210px);background:#f7f8fa;border:1px solid var(--line);border-radius:10px;overflow:hidden;margin:10px 0 12px}
+.code{position:relative;background:#f7f8fa;border:1px solid var(--line);border-radius:10px;overflow:hidden;margin:10px 0 12px}
 .code>*{position:absolute;inset:0;white-space:pre;overflow:hidden;padding:13px 0 13px 40px;font:13px/1.75 ui-monospace,"SFMono-Regular",Consolas,"Liberation Mono",monospace}
 #lines{width:32px;text-align:right;padding-right:6px;padding-left:0;color:#717784}
 #syntax,textarea{left:40px;padding-left:0}
@@ -51,7 +45,7 @@ textarea{background:transparent;color:transparent;caret-color:var(--ink);resize:
 textarea::selection{color:transparent;background:#70b7ff55}
 .kw{color:#7637b6}.str{color:#087853}.num{color:#095ebd}
 .actions,#time,#count{color:var(--muted);font-size:12px}
-#run{background:var(--blue);color:white;margin-left:auto;height:37px;padding:0 13px}
+#run{background:var(--blue);color:white;height:37px;padding:0 13px}
 #run:hover{background:#0154bd}
 #run svg{width:13px}
 kbd{font-size:12px;font-family:inherit;color:#fff;border-left:1px solid #ffffff56;padding-left:9px;font-weight:400}
@@ -84,9 +78,8 @@ dt{color:var(--muted)}
 #record a{display:block}
 #workspace{isolation:isolate;position:relative;min-width:0;background:#efeeea}
 canvas{display:block;width:100%;height:100%;position:absolute;touch-action:none;cursor:grab}
-.switch,#controls,#notice,footer,#data{position:absolute}
-.switch,#controls>*,#notice{background:white;box-shadow:var(--float);border-radius:11px}
-.switch{left:20px;top:20px;padding:4px;gap:1px}
+#controls,#notice,footer,#data{position:absolute}
+#controls>*,#notice{background:white;box-shadow:var(--float);border-radius:11px}
 .switch button{height:32px;color:#525962}
 .switch button[aria-pressed=true]{background:#eaf3ff;color:#005bc9}
 #controls{right:20px;top:20px}
@@ -96,11 +89,10 @@ canvas{display:block;width:100%;height:100%;position:absolute;touch-action:none;
 footer{bottom:0;right:0;background:#ffffffdb;font-size:11px;padding:4px 8px;color:#434951;max-width:65%}
 #notice:empty{display:none}
 #notice{bottom:36px;left:50%;transform:translateX(-50%);padding:12px 16px;max-width:90%;width:max-content;font-size:13px}
-#data{inset:0;background:white;padding:16px 20px;border-top:70px solid white}
+#data{inset:0;background:white;padding:16px 20px}
 #data pre{font-size:13px;line-height:1.6}
 table{border-collapse:collapse;width:100%;font-size:13px;text-align:left}
 th,td{padding:10px;border-bottom:1px solid var(--line);vertical-align:top;min-width:120px}
-#columns{position:absolute;right:20px;top:22px;color:#394353}
 #picker{margin:0;padding:10px 12px;width:min(315px,94vw);border:1px solid var(--line);border-radius:10px;box-shadow:var(--float);color:inherit}
 #resetColumns{margin-left:auto;color:var(--blue)}
 #picker input[type=search]{border:1px solid #c8cdd3;border-radius:6px;padding:8px;margin:6px 0}
@@ -110,11 +102,11 @@ th,td{padding:10px;border-bottom:1px solid var(--line);vertical-align:top;min-wi
 #choices label:hover{background:#f1f7ff}
 #choices input{accent-color:var(--blue);width:16px;height:16px;flex:none;margin:0}
 #choices small{margin-left:auto;color:var(--muted)}
-#data:has(table){padding:6px 0 0;container-type:inline-size}
+#data:has(table){padding:0;container-type:inline-size}
 #data table{border-collapse:separate;border-spacing:0;line-height:1.4}
 #data th,#data td{min-width:150px;padding:0 14px;vertical-align:middle}
 #data th{position:sticky;top:0;z-index:2;background:#f5f7fa;color:#475264;height:38px;border-top:1px solid var(--line);font-weight:600;overflow-wrap:anywhere}
-#data td{height:56px;background:white}
+#data td{height:56px;background:white;cursor:pointer}
 #data :is(td,th):first-child{position:sticky;left:0;border-right:1px solid var(--line);padding-left:20px}
 #data th:first-child{z-index:3}
 #data td:first-child{z-index:1}
@@ -144,16 +136,11 @@ dialog pre{background:#f6f7f9;overflow:auto;padding:14px;border-radius:8px;font-
   #workspace{height:42dvh;min-height:255px}
   aside{overflow:visible;border:0}
   #editor{padding-block:8px 12px}
-  .code{height:119px;margin:5px 0 9px}
   .code>*{font-size:12px;padding-top:8px}
   #results .bar{padding-block:7px}
-  #columns{top:12px;right:10px}
   #columns span{display:none}
-  .switch{top:10px;left:10px}
-  .switch button{padding:0 8px;gap:6px}
   #controls{top:10px;right:10px}
-  #data{padding:10px;border-top-width:56px}
-  aside:has(#detail:not([hidden])) #editor{display:none}
+  #data{padding:10px}
 }
 @media(max-width:370px){h1 span,.switch svg{display:none}}
 @media(forced-colors:active){#syntax{display:none}textarea{color:CanvasText}}
@@ -217,10 +204,80 @@ footer a{color:inherit}
 }
 @media(max-width:600px){
   header{height:auto;min-height:var(--head);flex-wrap:wrap;padding-block:6px}
-  .explorer-header h1{flex-basis:100%;margin-right:0}
 }
 @media(max-width:370px){
-  .explorer-header h1 span{display:inline}
   .brand span{display:none}
   header .header-link,header button{padding-inline:5px}
+}
+
+/* Each query tab owns its editor and result views. */
+body:has(.explorer-header){display:flex;flex-direction:column;height:100dvh}
+.explorer-header{background:#f6f8fb;flex:none;height:51px;min-height:0;flex-wrap:nowrap;padding:0 12px 0 var(--pad);gap:4px}
+.explorer-header h1{margin-right:18px;font-size:17px;flex:none}
+.explorer-header h1 svg{width:24px;height:24px}
+#tabs{height:100%;display:flex;min-width:0}
+#tabs button{height:100%;padding-inline:19px;max-width:215px;border-radius:0;border-right:1px solid var(--line)}
+#tabs button:first-child{border-left:1px solid var(--line)}
+#tabs [aria-selected=true]{background:white;color:var(--ink);box-shadow:inset 0 3px var(--blue)}
+#menu{margin-left:auto}
+#options{inset:46px 10px auto auto;margin:0;width:190px;padding:6px;border:1px solid var(--line);border-radius:10px;box-shadow:var(--float);color:inherit}
+#options :is(button,a){display:flex;width:100%;justify-content:flex-start;padding:0 12px}
+#options hr{border:0;border-top:1px solid var(--line)}
+#queryPanel{flex:1;min-height:0;display:flex;flex-direction:column}
+.toolbar{display:flex;align-items:center;padding:8px var(--pad);gap:10px;border-bottom:1px solid var(--line)}
+.switch{margin-right:auto;gap:2px}
+.switch button{height:35px}
+#run span{margin-left:-5px}
+#stale,#saveWarning,#error{color:#963515;font-size:13px}
+#saveWarning,#error:not(:empty){padding:10px;background:#fff6ec;overflow:auto;max-height:20vh;overflow-wrap:anywhere}
+#queryPanel main{flex:1;min-height:0;height:auto;position:relative}
+#workspace{min-height:0;grid-column:2}
+[data-view-mode=query] main{grid-template-columns:57% 1fr}
+[data-view-mode=query] aside :is(#results,#detail){display:none}
+#editor{flex:1;display:flex;flex-direction:column;min-height:290px;border:none;padding-block:10px}
+#hint{margin-right:auto;font-weight:550;color:var(--muted);font-size:13px}
+#editor .bar{gap:2px}
+#editor .code{flex:1;margin:8px 0 14px;border-radius:6px;background:#fafbfd}
+.code>*{font-size:15px;line-height:1.8}
+.scope{margin:0}
+:is([data-view-mode=table],[data-view-mode=json]) main{display:flex;flex-direction:column}
+:is([data-view-mode=table],[data-view-mode=json]) #workspace{flex:1;order:2}
+:is([data-view-mode=table],[data-view-mode=json]) canvas{visibility:hidden}
+:is([data-view-mode=table],[data-view-mode=json]) aside{border:0;overflow:visible}
+:is([data-view-mode=table],[data-view-mode=json]) #results{min-height:0;flex:auto;flex-direction:row;align-items:center;border-bottom:1px solid var(--line)}
+:is([data-view-mode=table],[data-view-mode=json]) #results .bar{padding-block:8px}
+:is([data-view-mode=table],[data-view-mode=json]) #list,[data-view-mode=json] #filters{display:none}
+[data-view-mode=table] #filters{padding:0 var(--pad);border:0;margin-left:auto}
+[data-view-mode=table] main:has(#detail:not([hidden])){--inspector:clamp(320px,31vw,470px);padding-left:var(--inspector)}
+[data-view-mode=table] #detail{position:absolute;inset:0 auto 0 0;width:var(--inspector);background:white;border-right:1px solid var(--line);z-index:3}
+@media(max-width:1000px){
+  [data-view-mode=table] main:has(#detail:not([hidden])){--inspector:100%;padding-left:0}
+  [data-view-mode=table] main:has(#detail:not([hidden])) :is(#workspace,#results){visibility:hidden}
+}
+[data-view-mode=json] #detail{display:none}
+@media(max-width:900px){
+  #copy span,#columns span,kbd,.explorer-header h1 span{display:none}
+  .toolbar{flex-wrap:wrap;gap:4px}
+  #stale{order:3;width:100%;text-align:center}
+}
+@media(max-width:760px){
+  .explorer-header h1{font-size:0;gap:0;margin-right:0}
+  #tabs button{max-width:145px;padding-inline:12px}
+  .toolbar{padding:6px}
+  .switch button{padding:0 7px;font-size:12px}
+  .switch svg,#run span{display:none}
+  #run,#columns,#copy{padding:0 7px;gap:5px}
+  #workspace{height:40dvh;flex:none}
+  [data-view-mode=query] #workspace{order:2;height:30%}
+  aside{flex:1;overflow:auto}
+  :is([data-view-mode=table],[data-view-mode=json]) aside{flex:none}
+  [data-view-mode=table] #results{flex-wrap:wrap}
+  [data-view-mode=table] #filters{width:100%;padding-bottom:6px}
+  #editor .code>*{font-size:13px}
+  #editor{padding-block:4px}
+  #editor .code{margin-block:4px}
+}
+@media(max-width:390px){
+  .switch button{padding-inline:5px}
+  #run svg{display:none}
 }

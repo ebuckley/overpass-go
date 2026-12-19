@@ -11,17 +11,23 @@
 <body data-source="{{.Source}}" data-tiles="{{.Tiles}}">
 <header class="explorer-header">
   <h1><svg viewBox="0 0 32 32" aria-hidden="true"><path fill="#0069ed" d="M1 7 10 3v22l-9 4zm11-4 8 4v22l-8-4zm10 4 9-4v22l-9 4z"/></svg>Overpass <span>Explorer</span></h1>
-  <a class="header-link" href="/changelog">Changelog</a>
-  <a class="header-link" href="https://github.com/ebuckley/overpass-go">GitHub</a>
-  <a class="header-link" href="/license">License</a>
-  <button id="help" aria-label="Query guide" data-icon="book"><span>Query guide</span></button>
-  <button id="copy" class="outline" data-icon="link">Copy link</button>
+  <div id="tabs" role="tablist" aria-label="Queries"></div>
+  <button id="newQuery" data-icon="plus" title="New query" aria-label="New query"></button>
+  <button id="menu" popovertarget="options" data-icon="more" aria-label="Query and site options"></button>
+  <div popover id="options">
+    <button id="rename" data-icon="rename">Rename query</button>
+    <button id="duplicate" data-icon="plus">Duplicate query</button>
+    <button id="closeQuery" data-icon="close">Close query</button>
+    <hr>
+    <a class="header-link" href="/changelog">Changelog</a>
+    <a class="header-link" href="https://github.com/ebuckley/overpass-go">GitHub</a>
+    <a class="header-link" href="/license">License</a>
+  </div>
 </header>
-<main>
-  <section id="workspace" aria-label="Visualization">
-    <canvas tabindex="0" aria-label="Query map. Arrow keys pan, plus and minus zoom. All records are in Results."></canvas>
-    <div id="data" hidden tabindex="0"></div>
+<div id="queryPanel" role="tabpanel">
+  <div class="toolbar">
     <div class="switch" role="group" aria-label="View">
+      <button data-icon="rename" data-view="query">Query</button>
       <button data-icon="map" data-view="map">Map</button>
       <button data-icon="table" data-view="table">Table</button>
       <button data-icon="code" data-view="json">JSON</button>
@@ -30,6 +36,15 @@
       <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="2" y="3" width="16" height="14" rx="2"/><path d="M7 3v14M13 3v14"/></svg>
       <span>Columns</span>
     </button>
+    <span id="stale" role="status" hidden>Results from previous run</span>
+    <button id="copy" class="outline" data-icon="link" aria-label="Copy link"> <span>Copy link</span></button>
+    <button id="run" aria-keyshortcuts="Control+Enter Meta+Enter"><i data-icon="play"></i>Run <span>query</span> <kbd>Ctrl ↵</kbd></button>
+  </div>
+  <div id="saveWarning" role="status" hidden>Changes could not be saved. Copy your queries before leaving.</div>
+  <main>
+  <section id="workspace" aria-label="Visualization">
+    <canvas tabindex="0" aria-label="Query map. Arrow keys pan, plus and minus zoom. All records are in Results."></canvas>
+    <div id="data" hidden tabindex="0"></div>
     <div id="picker" popover>
       <div class="bar"><strong>Tag columns</strong><button id="resetColumns">Reset</button></div>
       <input type="search" placeholder="Find a tag" aria-label="Find a tag">
@@ -52,20 +67,14 @@
   </section>
   <aside>
     <section id="editor">
-      <div class="bar"><h2><label for="query">Query</label></h2>
-        <button id="rename" title="Rename query" aria-label="Rename query" data-icon="rename"></button>
+      <div class="bar"><label for="query" id="hint">Overpass QL · {{.Source}}</label>
+        <button id="help" aria-label="Query guide" data-icon="book"><span>Query guide</span></button>
         <button popovertarget="examples" id="choose">Examples <i data-icon="down"></i></button>
         <div popover id="examples"></div>
       </div>
-      <div class="tabbar">
-        <div id="tabs" role="tablist" aria-label="Queries"></div>
-        <button id="newQuery" data-icon="plus" title="New query" aria-label="New query"></button>
-        <button id="closeQuery" data-icon="close" title="Close query" aria-label="Close query"></button>
-      </div>
-      <div id="saveWarning" role="status" hidden>Changes could not be saved. Copy your queries before leaving.</div>
-      <div class="code" id="queryPanel" role="tabpanel">
+      <div class="code">
         <pre id="lines" aria-hidden="true"></pre><pre id="syntax" aria-hidden="true"></pre>
-        <textarea id="query" wrap="off" spellcheck="false" autocorrect="off" autocapitalize="off" aria-describedby="hint"></textarea>
+        <textarea id="query" wrap="off" spellcheck="false" autocorrect="off" autocapitalize="off"></textarea>
       </div>
       <div class="scope">
         <label><input type="checkbox" id="live" checked> Search as map moves</label>
@@ -78,9 +87,7 @@
           <button id="insert" class="outline">Insert at cursor</button>
         </div>
       </div>
-      <div class="actions"><span id="hint">Overpass QL · {{.Source}}</span>
-        <button id="run" aria-keyshortcuts="Control+Enter Meta+Enter"><i data-icon="play"></i>Run query <kbd>Ctrl ↵</kbd></button>
-      </div>
+      <div id="error" role="alert"></div>
     </section>
     <section id="results">
       <div class="bar"><h2>Results</h2><span id="count" role="status"></span><span id="time"></span>
@@ -97,6 +104,7 @@
     </section>
   </aside>
 </main>
+</div>
 <dialog aria-labelledby="title">
   <div class="bar"><h2 id="title">Query guide</h2><button data-icon="close" aria-label="Close"></button></div>
   <p>This server queries a local <strong>{{.Source}}</strong> extract. Each server opens one database. Use a server with the matching extract for each query.{{if ne .Tiles "local"}} The background map uses separate OpenStreetMap tiles. Blue features show your query results.{{end}}</p>

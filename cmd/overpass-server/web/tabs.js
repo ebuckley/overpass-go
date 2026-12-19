@@ -100,6 +100,13 @@ export function createTabs(onSwitch) {
     save()
   }
 
+  $('#options').onclick = event => {
+    if (event.target.closest('button')) $('#options').hidePopover()
+  }
+  $('#duplicate').onclick = () => {
+    add(current.text,current.name+' copy')
+    $('#query').focus()
+  }
   $('#newQuery').onclick = newQuery
   $('#closeQuery').onclick = close
   $('#rename').onclick = rename
