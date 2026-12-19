@@ -1,0 +1,40 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Table tag regression</title>
+<link rel="stylesheet" href="../web/style.css">
+<div id="data">
+  <p>Running…</p>
+  <table><tbody></tbody></table>
+</div>
+<script type="module">
+import {appendTags} from '../web/attributes.js'
+
+const status = document.querySelector('p')
+function check(condition,message) {
+  if (!condition) {
+    status.textContent = message
+    throw new Error(message)
+  }
+}
+function render(tags) {
+  const cell = document.querySelector('tbody').insertRow().insertCell()
+  appendTags(cell,tags)
+  return cell
+}
+check(!render().children.length,'Missing tags should leave the cell empty')
+const tags = {name:'Coffee',amenity:'cafe',note:'a=b · c'}
+const short = render(tags)
+check(short.querySelectorAll('dd').length === 3 && !short.querySelector('details'),'Unexpected disclosure')
+const value = '<b>text</b>' + 'x'.repeat(200)
+const large = render({...tags,'contact:website':value,brand:'Local'})
+const details = large.querySelector('details')
+check(!details.open && details.firstElementChild.textContent === '2 more tags','Incorrect collapsed count')
+check(large.querySelectorAll(':scope > dl > dd').length === 3,'Incorrect preview size')
+details.querySelector('summary').click()
+check(details.open && details.querySelector('dt').textContent === 'contact:website','Missing key')
+check(details.querySelector('dd').textContent === value && !details.querySelector('b'),'Value changed')
+check(details.querySelectorAll('dd').length === 2,'Missing remaining tags')
+details.querySelector('summary').click()
+check(!details.open,'Could not collapse')
+status.textContent = 'Passed'
+</script>

@@ -1,3 +1,4 @@
+import {attributeList,appendTags} from './attributes.js'
 import {createTabs} from './tabs.js'
 import {createMap} from './map.js'
 
@@ -218,10 +219,7 @@ function inspect(index,focus=true) {
   const element = elements[index], record = $('#record')
   record.replaceChildren(make('h2',title(element)),make('small',id(element)))
   function attributes(heading, values) {
-    const dl = make('dl')
-    for (const [key,value] of Object.entries(values)) {
-      dl.append(make('dt',key),make('dd',typeof value === 'object' ? JSON.stringify(value) : value))
-    }
+    const dl = attributeList(Object.entries(values))
     if (dl.children.length) record.append(make('h3',heading),dl)
   }
   const {tags,nodes,members,geometry,...fields} = element
@@ -274,7 +272,7 @@ function renderView() {
       button.onclick = ()=>inspect(i)
       row.insertCell().append(button)
       row.insertCell().textContent = e.tags?.name || '—'
-      row.insertCell().textContent = Object.entries(e.tags||{}).map(pair=>pair.join('=')).join(' · ')
+      appendTags(row.insertCell(),e.tags)
     }
     offset += 100
     more.hidden = offset >= matches.length
