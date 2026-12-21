@@ -225,6 +225,7 @@ function inspect(index,focus=true) {
   selected = index
   map.highlight(-1)
   map.select(matches.indexOf(index))
+  $('#locate').hidden = !map.hasSelectionGeometry()
   $('#results').hidden = view === 'map' && index >= 0
   $('#detail').hidden = index < 0
   if (index < 0) return
@@ -253,6 +254,12 @@ function inspect(index,focus=true) {
     $('#back').focus()
     syncURL()
   }
+}
+$('#locate').onclick = () => {
+  showView('map')
+  map.fitSelection()
+  syncURL()
+  $('canvas[tabindex]').focus()
 }
 $('#back').onclick = () => {
   const row = (view === 'table' ? data : list).querySelector('[data-index="'+selected+'"]')
