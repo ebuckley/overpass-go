@@ -53,6 +53,7 @@ service, and an interactive map explorer.
   saved query tabs, map-bound searches, examples, and map, table, and JSON
   views. Inspect element tags and geometry, follow members, download results,
   and share links that reproduce a query and map view.
+- Use Show on map in table details to frame and highlight a mapped element.
 - Load Explorer scripts and styles from versioned URLs so cached files
   from a previous deployment cannot break the page layout.
 - Switch between saved queries at the top of Explorer. Use Query to edit

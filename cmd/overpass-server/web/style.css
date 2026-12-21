@@ -68,7 +68,8 @@ input::placeholder{color:var(--muted)}
 .row svg:last-child{margin-left:auto;color:#858a92;width:15px}
 #list p,#more{margin:16px var(--pad);overflow-wrap:anywhere;line-height:1.5}
 #detail{padding:12px var(--pad) 30px}
-#back{margin:0 0 9px -10px;color:var(--blue)}
+#detail .bar{justify-content:space-between;margin:0 0 9px -10px;color:var(--blue)}
+[data-view-mode=map] #locate{display:none}
 #record{overflow-wrap:anywhere;line-height:1.5}
 #record h2{font-size:20px}
 h3{font-size:14px;margin:20px 0 8px}

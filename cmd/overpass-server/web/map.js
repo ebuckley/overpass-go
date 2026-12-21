@@ -12,7 +12,15 @@ function shapes(element, nodes) {
   const parts = []
   for (const member of element.members || [element]) {
     const line = member.geometry?.map(project) || member.nodes?.map(id => nodes.get(id))
-    if (line?.some(Boolean)) parts.push(line)
+    if (line?.some(Boolean)) {
+      // Split at missing vertices so isolated coordinates still draw as points.
+      let start = 0
+      for (let i = 0; i <= line.length; i++) {
+        if (line[i]) continue
+        if (i > start) parts.push(start === 0 && i === line.length ? line : line.slice(start,i))
+        start = i + 1
+      }
+    }
     else {
       const p = project(member) || project(member.center) || (member.type === 'node' && nodes.get(member.ref))
       if (p) parts.push([p])
@@ -207,15 +215,20 @@ export function createMap(canvas, onSelect, onMove, onLoading) {
     if (active) {
       brush.beginPath()
       brush.arc(20,20,16,0,2*Math.PI)
+      if (active === 'selected') {
+        brush.strokeStyle = 'white'
+        brush.lineWidth = 7
+        brush.stroke()
+      }
       brush.fillStyle = '#0069ed22'
       brush.strokeStyle = blue
-      brush.lineWidth = 1.5
+      brush.lineWidth = active === 'selected' ? 3 : 1.5
       brush.fill()
       brush.stroke()
     }
     brush.beginPath()
     brush.arc(20,20,active ? 8 : 6,0,2*Math.PI)
-    brush.fillStyle = blue
+    brush.fillStyle = active === 'selected' ? '#003979' : blue
     brush.strokeStyle = 'white'
     brush.lineWidth = 2
     brush.shadowColor = '#09254a66'
@@ -248,6 +261,13 @@ export function createMap(canvas, onSelect, onMove, onLoading) {
           pen = !!p
         }
         if (line[0] && line.at(-1) && line[0][0] === line.at(-1)[0] && line[0][1] === line.at(-1)[1]) ctx.fill()
+        if (active === 'selected') {
+          ctx.strokeStyle = 'white'
+          ctx.lineWidth = 10
+          ctx.stroke()
+          ctx.strokeStyle = '#003979'
+          ctx.lineWidth = 6
+        }
         ctx.stroke()
       }
     }
@@ -261,8 +281,8 @@ export function createMap(canvas, onSelect, onMove, onLoading) {
       ctx.setTransform(dpr,0,0,dpr,0,0)
       ctx.clearRect(0,0,width,height)
       shapesByIndex.forEach((_,i) => drawFeature(i,false))
-      drawFeature(selected,true)
-      drawFeature(hovered,true)
+      if (hovered !== selected) drawFeature(hovered,true)
+      drawFeature(selected,'selected')
       const meters = 40075016.7*Math.cos(latitude(y)*rad)/scale()
       const unit = 10 ** Math.floor(Math.log10(meters*100))
       const distance = unit * [5,2,1].find(n => n*unit <= meters*100)
@@ -277,13 +297,17 @@ export function createMap(canvas, onSelect, onMove, onLoading) {
     })
   }
 
-  function fit() {
-    auto = true
-    const {left,top,right,bottom} = extent(shapesByIndex.flat())
+  function fit(parts) {
+    auto = !parts
+    const {left,top,right,bottom} = extent(parts || shapesByIndex.flat())
     if (Number.isFinite(left)) {
       x = (left+right)/2
       y = (top+bottom)/2
-      zoom = clamp(Math.log2(Math.min(width/(right-left),height/(bottom-top)) * .78 / 256),0,17)
+      // Read the new layout immediately after leaving Table, before ResizeObserver runs.
+      const w = canvas.clientWidth, h = canvas.clientHeight
+      const available = parts ? Math.max(w - 128,w * .5) : w * .78
+      const pixels = Math.min(available/(right-left),h * .78/(bottom-top))
+      zoom = clamp(Math.log2(pixels / 256),0,17)
     }
     update()
   }
@@ -412,6 +436,10 @@ export function createMap(canvas, onSelect, onMove, onLoading) {
         zoom = z
         update()
       } else fit()
+    },
+    hasSelectionGeometry() { return !!shapesByIndex[selected]?.length },
+    fitSelection() {
+      if (shapesByIndex[selected]?.length) fit(shapesByIndex[selected])
     },
     select(i) { selected = i; redraw() },
     highlight(i) { hovered = i; redraw() },
